@@ -46,7 +46,8 @@ procedure CheckButtonPixels;
 var
   Screen, DC, Bitmap, OldBitmap: THandle;
   Bounds: TRect;
-  Y, Borders: Integer;
+  X, Y, Borders, VisibleInk, HiddenInk: Integer;
+  SavedCaption: String;
   NormalColor, HoverColor, PressedColor: Cardinal;
 begin
   Screen := UiGetDC(0); DC := UiCreateDC(Screen); Bitmap := UiCreateBitmap(Screen, ScaleX(100), ScaleY(30)); OldBitmap := SelectObject(DC, Bitmap);
@@ -72,6 +73,21 @@ begin
     DrawBrandButton(WizardForm.CancelButton, DC, Bounds, False, $0040, clWhite);
     HoverColor := UiGetPixel(DC, Bounds.Right div 2, ScaleY(4));
     CheckUi(NormalColor <> HoverColor, 'Cancel hover color missing');
+    SavedCaption := WizardForm.NextButton.Caption;
+    WizardForm.NextButton.Caption := '&Install';
+    SendMessage(WizardForm.NextButton.Handle, $0128, $00020002, 0);
+    DrawBrandButton(WizardForm.NextButton, DC, Bounds, True, 0, clWhite);
+    VisibleInk := 0;
+    for X := 1 to Bounds.Right - 2 do
+      for Y := 1 to Bounds.Bottom - 2 do
+        if UiGetPixel(DC, X, Y) = $001F2729 then VisibleInk := VisibleInk + 1;
+    DrawBrandButton(WizardForm.NextButton, DC, Bounds, True, $0100, clWhite);
+    HiddenInk := 0;
+    for X := 1 to Bounds.Right - 2 do
+      for Y := 1 to Bounds.Bottom - 2 do
+        if UiGetPixel(DC, X, Y) = $001F2729 then HiddenInk := HiddenInk + 1;
+    WizardForm.NextButton.Caption := SavedCaption;
+    CheckUi(VisibleInk > HiddenInk, 'Keyboard cue underline is not hidden by ODS_NOACCEL');
   finally
     SelectObject(DC, OldBitmap); DeleteObject(Bitmap); UiDeleteDC(DC); UiReleaseDC(0, Screen);
   end;

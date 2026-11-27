@@ -1537,6 +1537,21 @@ pub fn export_diagnostics_with_installer_log(
             let visited = visit_lines(snapshot, |line| {
                 if let Some(category) = safe_detail_category(line) {
                     categories.insert(category.to_owned());
+                    if category == "LANGUAGE_RESTART_FAILED" {
+                        let text = String::from_utf8_lossy(line);
+                        if let Some(code) = text
+                            .split("win32=")
+                            .nth(1)
+                            .and_then(|value| value.split_whitespace().next())
+                        {
+                            if !code.is_empty()
+                                && code.len() <= 10
+                                && code.bytes().all(|byte| byte.is_ascii_digit())
+                            {
+                                categories.insert(format!("LANGUAGE_RESTART_WIN32_{code}"));
+                            }
+                        }
+                    }
                 }
                 Ok(())
             });
@@ -1808,7 +1823,8 @@ fn capture_log_snapshot(root: &Path) -> (Vec<SnapshotFile>, Vec<SnapshotFile>, S
                     }
                 };
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name == "manager.log"
+                if name == "installer-language.log"
+                    || name == "manager.log"
                     || name == "database.log"
                     || name == "application.log"
                     || name.starts_with("migration-")
@@ -2428,10 +2444,14 @@ fn safe_record_counts(counts: BTreeMap<String, u32>) -> BTreeMap<String, u32> {
 
 fn safe_detail_category(line: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(line).to_ascii_lowercase();
-    if text.contains("release file inventory differs from its manifest") {
+    if text.contains("installer.language.restart.failed") {
+        Some("LANGUAGE_RESTART_FAILED")
+    } else if text.contains("release file inventory differs from its manifest") {
         Some("RELEASE_INVENTORY_MISMATCH")
     } else if text.contains("release file failed integrity verification") {
         Some("RELEASE_FILE_HASH_MISMATCH")
+    } else if text.contains("existing installation verification exceeded its time limit") {
+        Some("EXISTING_RELEASE_VERIFICATION_TIMEOUT")
     } else if text.contains("release verification exceeded its time limit") {
         Some("RELEASE_VERIFICATION_TIMEOUT")
     } else if text.contains("eaddrinuse") || text.contains("address already in use") {
@@ -2703,6 +2723,22 @@ mod tests {
         assert!(text.contains("safe error category: RELEASE_INVENTORY_MISMATCH"));
         assert!(!text.contains("private-customer"));
         assert!(!text.contains("secret"));
+        fs::remove_file(output).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_includes_language_restart_code_without_private_details() {
+        let root = temp_root("language-restart");
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("logs/installer-language.log"), "installer.language.restart.failed language=italian win32=5 C:\\private-user\\installer.exe\n").unwrap();
+        let output =
+            std::env::temp_dir().join(format!("NGTManager-diagnostics-{}.txt", unique_test_id()));
+        export_diagnostics(&root, &output).unwrap();
+        let text = fs::read_to_string(&output).unwrap();
+        assert!(text.contains("LANGUAGE_RESTART_FAILED"));
+        assert!(text.contains("LANGUAGE_RESTART_WIN32_5"));
+        assert!(!text.contains("private-user"));
         fs::remove_file(output).unwrap();
         fs::remove_dir_all(root).unwrap();
     }

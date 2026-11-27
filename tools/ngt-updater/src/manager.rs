@@ -1547,6 +1547,9 @@ fn failure_code(message: &str) -> String {
     if message.starts_with("Release file failed integrity verification") {
         return "RELEASE_FILE_HASH_MISMATCH".to_owned();
     }
+    if message.starts_with("Existing installation verification exceeded its time limit") {
+        return "EXISTING_RELEASE_VERIFICATION_TIMEOUT".to_owned();
+    }
     if message.starts_with("Release verification exceeded its time limit") {
         return "RELEASE_VERIFICATION_TIMEOUT".to_owned();
     }
@@ -3781,6 +3784,7 @@ fn wait_for_runtime_stop(
     probe_release: Option<&Path>,
     allow_verified_legacy_recovery: bool,
     recovery_operation_id: Option<&str>,
+    progress: Option<&InstallProgress>,
 ) -> Result<File, String> {
     let lock_path = root.join("state").join("run.lock");
     let deadline = Instant::now() + Duration::from_secs(90);
@@ -3812,6 +3816,7 @@ fn wait_for_runtime_stop(
                         probe_release,
                         allow_verified_legacy_recovery,
                         recovery_operation_id,
+                        progress,
                     )?;
                     match fs::symlink_metadata(root.join("data/postgres/postmaster.pid")) {
                         Ok(_) if !allow_verified_legacy_recovery => return Err("A PostgreSQL process marker is still present; its shutdown could not be confirmed.".to_owned()),
@@ -3841,6 +3846,7 @@ fn ensure_previous_runtime_confirmed(root: &Path) -> Result<(), String> {
         Instant::now() + Duration::from_secs(30),
         None,
         false,
+        None,
         None,
     )
 }
@@ -3890,6 +3896,7 @@ fn ensure_previous_runtime_confirmed_until(
     probe_release: Option<&Path>,
     allow_verified_legacy_recovery: bool,
     recovery_operation_id: Option<&str>,
+    progress: Option<&InstallProgress>,
 ) -> Result<(), String> {
     let path = root.join("state/runtime/run-state.json");
     let metadata = match fs::symlink_metadata(&path) {
@@ -3911,6 +3918,7 @@ fn ensure_previous_runtime_confirmed_until(
             deadline,
             probe_release,
             allow_verified_legacy_recovery,
+            progress,
         );
     }
     let bytes = match fs::read(&path) {
@@ -3929,7 +3937,7 @@ fn ensure_previous_runtime_confirmed_until(
                 "The previous runtime stop state is invalid; installation was cancelled.".to_owned()
             })?;
             preserve_invalid_runtime_state(root, operation_id, &bytes)?;
-            ensure_legacy_runtime_confirmed(root, deadline, probe_release, true)?;
+            ensure_legacy_runtime_confirmed(root, deadline, probe_release, true, progress)?;
             let mut recovered =
                 RuntimeRunRecord::new(format!("recovery-{operation_id}"), "maintenance-recovery");
             mark_runtime_recovered(
@@ -3974,11 +3982,12 @@ fn ensure_previous_runtime_confirmed_until(
             deadline,
             probe_release,
             allow_verified_legacy_recovery,
+            progress,
         )
     } else if allow_verified_legacy_recovery {
         let recovery_started = Instant::now();
         let original_phase = record.phase.clone();
-        ensure_legacy_runtime_confirmed(root, deadline, probe_release, true)?;
+        ensure_legacy_runtime_confirmed(root, deadline, probe_release, true, progress)?;
         mark_runtime_recovered(
             &mut record,
             &original_phase,
@@ -4082,6 +4091,7 @@ fn ensure_legacy_runtime_confirmed(
     deadline: Instant,
     probe_release: Option<&Path>,
     allow_verified_recovery: bool,
+    progress: Option<&InstallProgress>,
 ) -> Result<(), String> {
     let Some(config) = read_config(root)? else {
         return Ok(());
@@ -4116,7 +4126,28 @@ fn ensure_legacy_runtime_confirmed(
         return Err("The legacy runtime paths do not belong to this installation; installation was cancelled.".to_owned());
     }
 
-    let manifest = verify_release_until(&release, None, Some(deadline))?;
+    if let Some(progress) = progress {
+        progress.set_phase("existing_release_verification");
+    }
+    // File verification and process shutdown have independent budgets.
+    let stop_budget = deadline.saturating_duration_since(Instant::now());
+    let manifest = verify_release_until(
+        &release,
+        progress,
+        Some(Instant::now() + Duration::from_secs(600)),
+    )
+    .map_err(|error| {
+        if failure_code(&error) == "RELEASE_VERIFICATION_TIMEOUT" {
+            "Existing installation verification exceeded its time limit.".to_owned()
+        } else {
+            error
+        }
+    })?;
+    if let Some(progress) = progress {
+        progress.set_phase("stop_runtime");
+        progress.check_cancel()?;
+    }
+    let deadline = Instant::now() + stop_budget;
     if manifest.version != config.version {
         return Err("The legacy runtime version does not match its installation record; installation was cancelled.".to_owned());
     }
@@ -6595,7 +6626,13 @@ fn install_package(
         }
         write_maintenance(&root, &id, true)?;
         progress.set_phase("stop_runtime");
-        let _runtime_lock = wait_for_runtime_stop(&root, Some(&candidate_stage), true, Some(&id))?;
+        let _runtime_lock = wait_for_runtime_stop(
+            &root,
+            Some(&candidate_stage),
+            true,
+            Some(&id),
+            Some(&progress),
+        )?;
         progress.check_cancel()?;
         ensure_port_available(APPLICATION_PORT)?;
         ensure_port_available(DATABASE_PORT)?;
@@ -6706,6 +6743,8 @@ fn install_package(
             progress.set_phase_failure_with_code("recovery", &failure_code(&error));
             let recovery = rollback_transaction(&root, &mut transaction);
             if let Err(recovery_error) = recovery {
+                progress
+                    .set_phase_failure_with_code("recovery_failed", &failure_code(&recovery_error));
                 progress.finish_failure("recovery_failed");
                 transaction.failure = Some("recovery_failed".to_owned());
                 transaction.stage = Stage::Failed;
@@ -7030,7 +7069,19 @@ fn can_abandon_candidate(root: &Path, transaction: &Transaction) -> Result<bool,
         ] {
             let active = fs::read(config.active_release.join(relative));
             let stable = fs::read(root.join(relative));
-            if !matches!((active, stable), (Ok(a), Ok(b)) if a == b) {
+            let unchanged = match (active, stable) {
+                (Ok(a), Ok(b)) => a == b,
+                (Err(a), Err(b))
+                    if matches!(
+                        relative,
+                        "assets/ngt-studio-light.ico" | "assets/ngt-studio-dark.ico"
+                    ) =>
+                {
+                    a.kind() == io::ErrorKind::NotFound && b.kind() == io::ErrorKind::NotFound
+                }
+                _ => false,
+            };
+            if !unchanged {
                 return Ok(false);
             }
         }
@@ -7058,7 +7109,7 @@ fn rollback_transaction(root: &Path, transaction: &mut Transaction) -> Result<()
     let _runtime_lock = if abandon {
         None
     } else {
-        Some(wait_for_runtime_stop(root, None, false, None)?)
+        Some(wait_for_runtime_stop(root, None, false, None, None)?)
     };
     if transaction.migration_started {
         if let Some(backup_root) = transaction.backup_root.clone() {
@@ -9535,6 +9586,51 @@ fn require_transition(current: &Stage, next: &Stage) -> Result<(), String> {
 }
 
 fn validate_result_file_path(path: &Path, arguments: &[String]) -> Result<(), String> {
+    if matches!(
+        arguments.first().map(String::as_str),
+        Some("reserve-update" | "start-update" | "clear-update-lock" | "update-process")
+    ) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        let id = name
+            .strip_prefix("ngt-manager-command-")
+            .and_then(|name| name.strip_suffix(".txt"))
+            .ok_or("The command result file name is invalid.")?;
+        if id.len() != 36
+            || id.bytes().enumerate().any(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte != b'-'
+                } else {
+                    !byte.is_ascii_hexdigit()
+                }
+            })
+        {
+            return Err("The command result file ID is invalid.".to_owned());
+        }
+        let temporary = fs::canonicalize(std::env::temp_dir())
+            .map_err(|_| "The temporary directory is unavailable.")?;
+        let parent = path
+            .parent()
+            .ok_or("The command result directory is invalid.")?;
+        if is_reparse(
+            &fs::symlink_metadata(parent)
+                .map_err(|_| "The command result directory is unavailable.")?,
+        ) || fs::canonicalize(parent)
+            .map_err(|_| "The command result directory is unavailable.")?
+            != temporary
+        {
+            return Err(
+                "The command result file must be in the current user's temporary directory."
+                    .to_owned(),
+            );
+        }
+        return match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            _ => Err("The command result file cannot be safely created.".to_owned()),
+        };
+    }
     validate_setup_output_path(
         path,
         arguments,
@@ -10107,6 +10203,34 @@ mod tests {
         assert!(validate_progress_file_path(&wrong_name, &arguments).is_err());
         assert!(validate_process_id_file_path(&wrong_name, &arguments).is_err());
         let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn command_result_files_accept_web_protocol_without_allowing_overwrites() {
+        let path = std::env::temp_dir().join(format!(
+            "ngt-manager-command-{:08x}-0000-4000-8000-123456789abc.txt",
+            std::process::id()
+        ));
+        for command in [
+            "reserve-update",
+            "start-update",
+            "clear-update-lock",
+            "update-process",
+        ] {
+            validate_result_file_path(&path, &[command.to_owned()]).unwrap();
+        }
+        assert!(validate_result_file_path(&path, &["open".to_owned()]).is_err());
+        assert!(validate_progress_file_path(&path, &["start-update".to_owned()]).is_err());
+        assert!(validate_result_file_path(
+            &path.with_file_name("ngt-manager-command-invalid.txt"),
+            &["start-update".to_owned()]
+        )
+        .is_err());
+        write_setup_result(&path, "SUCCESS\n{}").unwrap();
+        assert!(validate_result_file_path(&path, &["start-update".to_owned()]).is_err());
+        assert!(write_setup_result(&path, "ERROR\nreplacement").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "SUCCESS\n{}");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -11174,6 +11298,89 @@ mod tests {
         assert!(write_maintenance(&root, "different-task", false).is_err());
         assert!(write_maintenance(&root, "different-task", true).is_err());
         write_maintenance(&root, "candidate-test", false).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn legacy_file_verification_does_not_inherit_an_expired_shutdown_deadline() {
+        let root = std::env::temp_dir().join(format!("ngt-independent-budgets-{}", unique_id()));
+        let release = root.join("releases/old");
+        fs::create_dir_all(&release).unwrap();
+        for directory in ["base", "global", "pg_wal"] {
+            fs::create_dir_all(root.join("data/postgres").join(directory)).unwrap();
+        }
+        fs::write(root.join("data/postgres/PG_VERSION"), "17").unwrap();
+        fs::write(root.join("data/postgres/global/pg_control"), "control").unwrap();
+        fs::write(release.join("file.txt"), "verified bytes").unwrap();
+        fs::write(
+            release.join("studio-release.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "version":"2.0.26", "commit":"a".repeat(40),
+                "files":{"file.txt":format!("{:x}", Sha256::digest(b"verified bytes"))}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let config = ManagerConfig {
+            format_version: CONFIG_VERSION,
+            repository: "JayWangsj/ngt1".into(),
+            version: "2.0.26".into(),
+            install_root: root.clone(),
+            data_root: root.join("data"),
+            active_release: release,
+            maintenance: false,
+        };
+        write_config(&root, &config).unwrap();
+        let error = ensure_legacy_runtime_confirmed(
+            &root,
+            Instant::now() - Duration::from_secs(121),
+            None,
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error, "The legacy shutdown check exceeded its time limit.");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pre_migration_abandonment_accepts_legacy_without_theme_icons_but_rejects_replacement() {
+        let root = std::env::temp_dir().join(format!("ngt-manager-legacy-abandon-{}", unique_id()));
+        let release = root.join("releases/old");
+        fs::create_dir_all(release.join("tools")).unwrap();
+        fs::create_dir_all(root.join("tools")).unwrap();
+        fs::create_dir_all(release.join("assets")).unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        for name in [
+            "tools/NGTManager.exe",
+            "tools/NGTUpdater.exe",
+            "assets/ngt-studio.ico",
+        ] {
+            fs::write(release.join(name), "original").unwrap();
+            fs::write(root.join(name), "original").unwrap();
+        }
+        let config = ManagerConfig {
+            format_version: CONFIG_VERSION,
+            repository: "JayWangsj/ngt1".into(),
+            version: "2.0.23".into(),
+            install_root: root.clone(),
+            data_root: root.join("data"),
+            active_release: release,
+            maintenance: false,
+        };
+        write_config(&root, &config).unwrap();
+        let transaction = create_transaction(
+            &root,
+            Operation::Update,
+            "legacy-test".into(),
+            Some(config),
+            PostgresDirectoryState::Missing,
+        )
+        .unwrap();
+        assert!(can_abandon_candidate(&root, &transaction).unwrap());
+        fs::write(root.join("tools/NGTManager.exe"), "replacement").unwrap();
+        assert!(!can_abandon_candidate(&root, &transaction).unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #error AppVersion is required
 #endif
 #ifndef PackageDirectory
@@ -287,6 +287,7 @@ var
   OwnedPen: Boolean;
   TextBounds: TRect;
   Text: String;
+  TextFlags: Cardinal;
 begin
   ClearBrush := CreateSolidBrush(Background);
   FillRect(DC, Bounds, ClearBrush); DeleteObject(ClearBrush);
@@ -309,7 +310,10 @@ begin
   SetBkMode(DC, 1); SetTextColor(DC, $001F2729);
   OldFont := SelectObject(DC, SendMessage(Button.Handle, $0031, 0, 0));
   Text := Button.Caption; TextBounds := Bounds;
-  DrawText(DC, Text, Length(Text), TextBounds, $0001 or $0004 or $0020);
+  TextFlags := $0001 or $0004 or $0020;
+  if ((State and $0100) <> 0) or ((SendMessage(Button.Handle, $0129, 0, 0) and 2) <> 0) then
+    TextFlags := TextFlags or $00100000;
+  DrawText(DC, Text, Length(Text), TextBounds, TextFlags);
   SelectObject(DC, OldFont); SelectObject(DC, OldBrush); SelectObject(DC, OldPen);
   DeleteObject(Brush); if OwnedPen then DeleteObject(Pen);
 end;
@@ -1225,7 +1229,7 @@ end;
 function InitializeSetup: Boolean;
 var
   Form: TSetupForm;
-  SelectedLanguage, Arguments, Argument: String;
+  SelectedLanguage, Arguments, Argument, SourcePath, LanguageLog: String;
   I, ResultCode: Integer;
 begin
   Result := True;
@@ -1234,16 +1238,49 @@ begin
     if Pos('/lang=', Lowercase(ParamStr(I))) = 1 then Exit;
   Form := CreateLanguageDialog;
   try
-    if Form.ShowModal <> mrOk then
+    while True do
     begin
-      Result := False;
-      Exit;
-    end;
-    case LanguageChoice.ItemIndex of
-      0: SelectedLanguage := 'chinesesimplified';
-      1: SelectedLanguage := 'italian';
-    else
-      SelectedLanguage := 'english';
+      if Form.ShowModal <> mrOk then
+      begin
+        Result := False;
+        Exit;
+      end;
+      case LanguageChoice.ItemIndex of
+        0: SelectedLanguage := 'chinesesimplified';
+        1: SelectedLanguage := 'italian';
+      else
+        SelectedLanguage := 'english';
+      end;
+      if SelectedLanguage = ActiveLanguage then Exit;
+      Arguments := '';
+      for I := 1 to ParamCount do
+      begin
+        Argument := ParamStr(I);
+        if (Pos('/lang=', Lowercase(Argument)) <> 1) and
+          (Pos('/ngtlanguageselected=', Lowercase(Argument)) <> 1) then
+          Arguments := Arguments + ' ' + AddQuotes(Argument);
+      end;
+      SourcePath := ExpandConstant('{srcexe}');
+      LanguageAccept.Enabled := False;
+      LanguageCancel.Enabled := False;
+      ResultCode := 2;
+      if FileExists(SourcePath) and Exec(SourcePath, Arguments + ' /LANG=' + SelectedLanguage +
+        ' /NGTLanguageSelected=1', ExtractFileDir(SourcePath), SW_SHOWNORMAL, ewNoWait, ResultCode) then
+      begin
+        Log('installer.language.restart.completed language=' + SelectedLanguage);
+        Result := False;
+        Exit;
+      end;
+      Log('installer.language.restart.failed language=' + SelectedLanguage + ' win32=' + IntToStr(ResultCode));
+      LanguageLog := ExpandConstant('{localappdata}\NGTManager\logs\installer-language.log');
+      if ForceDirectories(ExtractFileDir(LanguageLog)) then
+        SaveStringToFile(LanguageLog, 'installer.language.restart.failed language=' + SelectedLanguage +
+          ' win32=' + IntToStr(ResultCode) + #13#10, True);
+      MsgBox(UiText('无法切换安装语言，请重试。错误编号：',
+        'Impossibile cambiare lingua. Riprova. Codice errore: ',
+        'Unable to switch language. Please retry. Error code: ') + IntToStr(ResultCode), mbError, MB_OK);
+      LanguageAccept.Enabled := True;
+      LanguageCancel.Enabled := True;
     end;
   finally
     if OriginalLanguageProc <> 0 then
@@ -1253,23 +1290,6 @@ begin
       LanguageDialogHandle := 0;
     end;
     Form.Free;
-  end;
-  if SelectedLanguage <> ActiveLanguage then
-  begin
-    Arguments := '';
-    for I := 1 to ParamCount do
-    begin
-      Argument := ParamStr(I);
-      if (Pos('/lang=', Lowercase(Argument)) <> 1) and
-        (Pos('/ngtlanguageselected=', Lowercase(Argument)) <> 1) then
-        Arguments := Arguments + ' ' + AddQuotes(Argument);
-    end;
-    if not Exec(ExpandConstant('{srcexe}'), Arguments + ' /LANG=' + SelectedLanguage +
-      ' /NGTLanguageSelected=1', '', SW_SHOWNORMAL, ewNoWait, ResultCode) then
-      MsgBox(UiText('无法切换安装语言，请重新打开安装器。',
-        'Impossibile cambiare lingua. Riapri il programma di installazione.',
-        'Unable to switch language. Please reopen the installer.'), mbError, MB_OK);
-    Result := False;
   end;
 end;
 
@@ -1326,6 +1346,7 @@ begin
   else if Phase = 'windows_compatibility_check' then Result := UiText('正在检查 Windows 兼容性', 'Verifica della compatibilità di Windows', 'Checking Windows compatibility')
   else if Phase = 'runtime_state_preflight' then Result := UiText('正在检查上次运行状态', 'Verifica della sessione precedente', 'Checking the previous NGTManager session')
   else if Phase = 'package_source_verification' then Result := UiText('正在校验离线安装包', 'Verifica del pacchetto offline', 'Verifying the offline package')
+  else if Phase = 'existing_release_verification' then Result := UiText('正在验证现有安装', 'Verifica dell''installazione esistente', 'Verifying the existing installation')
   else if Phase = 'runtime_dependency_check' then Result := UiText('正在检查运行组件', 'Verifica dei componenti inclusi', 'Checking bundled runtime components')
   else if Phase = 'installation_path_check' then Result := UiText('正在检查安装目录', 'Verifica delle cartelle di installazione', 'Checking the installation folders')
   else if Phase = 'disk_usage_scan' then Result := UiText('正在计算所需空间', 'Calcolo dello spazio necessario', 'Measuring required space')
@@ -1359,7 +1380,7 @@ begin
   if Phase = 'complete' then IconName := 'success'
   else if (Phase = 'failed') or (Phase = 'recovery_failed') then IconName := 'error'
   else if (Phase = 'package_source_verification') or
-    (Phase = 'source_copy_verification') or (Phase = 'candidate_verification') then IconName := 'shield';
+    (Phase = 'source_copy_verification') or (Phase = 'existing_release_verification') or (Phase = 'candidate_verification') then IconName := 'shield';
   if InstallWarningActive and (IconName <> 'success') and (IconName <> 'error') then IconName := 'clock';
   if CurrentStageIcon = IconName then Exit;
   InstallStageImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\ngt-stage-' + IconName + '.bmp'));

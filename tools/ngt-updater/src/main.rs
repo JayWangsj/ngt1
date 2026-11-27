@@ -1135,14 +1135,15 @@ fn run_installer(args: &Args, installer: &Path, log_path: &Path) -> Result<ExitS
                                 if last_progress.as_ref() != Some(&progress) {
                                     progressed_at = now();
                                 }
-                                let (phase, files, bytes) = &progress;
+                                let (phase, files, bytes, total_files, total_bytes) = &progress;
                                 let _ = write_progress(
                                     args,
                                     "running",
                                     "installing",
                                     json!({
                                         "installerPhase": phase, "installerProgressAt": progressed_at,
-                                        "installerFiles": files, "installerBytes": bytes
+                                        "installerFiles": files, "installerBytes": bytes,
+                                        "installerTotalFiles": total_files, "installerTotalBytes": total_bytes
                                     }),
                                 );
                                 last_progress = Some(progress);
@@ -1155,9 +1156,9 @@ fn run_installer(args: &Args, installer: &Path, log_path: &Path) -> Result<ExitS
             }
         }
         if last_status_write.elapsed() >= Duration::from_secs(5) {
-            let (phase, files, bytes) = last_progress
+            let (phase, files, bytes, total_files, total_bytes) = last_progress
                 .clone()
-                .unwrap_or_else(|| ("unpacking".to_owned(), None, None));
+                .unwrap_or_else(|| ("unpacking".to_owned(), None, None, None, None));
             let _ = write_progress(
                 args,
                 "running",
@@ -1167,6 +1168,7 @@ fn run_installer(args: &Args, installer: &Path, log_path: &Path) -> Result<ExitS
                     "installerProgressAt": progressed_at,
                     "installerFiles": files,
                     "installerBytes": bytes,
+                    "installerTotalFiles": total_files, "installerTotalBytes": total_bytes,
                 }),
             );
             last_status_write = Instant::now();
@@ -1175,7 +1177,9 @@ fn run_installer(args: &Args, installer: &Path, log_path: &Path) -> Result<ExitS
     }
 }
 
-fn installer_progress(line: &str, update_id: &str) -> Option<(String, Option<u32>, Option<u64>)> {
+type InstallerProgress = (String, Option<u32>, Option<u64>, Option<u32>, Option<u64>);
+
+fn installer_progress(line: &str, update_id: &str) -> Option<InstallerProgress> {
     let (_, payload) = line.split_once("NGT_PROGRESS|")?;
     let mut fields = payload.trim_end().split('|');
     if fields.next()? != update_id {
@@ -1193,7 +1197,9 @@ fn installer_progress(line: &str, update_id: &str) -> Option<(String, Option<u32
     fields.next()?.parse::<u8>().ok()?;
     let files = fields.next().and_then(|n| n.parse().ok());
     let bytes = fields.next().and_then(|n| n.parse().ok());
-    Some((phase.to_owned(), files, bytes))
+    let total_files = fields.next().and_then(|n| n.parse().ok());
+    let total_bytes = fields.next().and_then(|n| n.parse().ok());
+    Some((phase.to_owned(), files, bytes, total_files, total_bytes))
 }
 
 #[cfg(feature = "acceptance-api")]
@@ -2580,7 +2586,13 @@ mod tests {
                 "18:41 NGT_PROGRESS|task|candidate_verification|44|434|0|212|1200|13300|230000000",
                 "task"
             ),
-            Some(("candidate_verification".into(), Some(212), Some(1200)))
+            Some((
+                "candidate_verification".into(),
+                Some(212),
+                Some(1200),
+                Some(13300),
+                Some(230000000)
+            ))
         );
         assert!(installer_progress("NGT_PROGRESS|previous|stop_runtime|2|5|0", "task").is_none());
         assert!(installer_progress("NGT_PROGRESS|task|invalid phase|2|5|0", "task").is_none());
