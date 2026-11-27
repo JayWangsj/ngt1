@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readFile,
+  readdir,
+  writeFile,
+} from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -397,7 +403,11 @@ function retryable(error) {
 // Draft Releases are the transport between isolated GitHub-hosted runners.
 // Recreate the local manifest from downloaded bytes instead of trusting
 // mutable remote metadata or an Actions artifact.
-export async function downloadDraft(api, directory, { tag, sha, version }) {
+export async function downloadDraft(
+  api,
+  directory,
+  { tag, sha, version, buildIdentity },
+) {
   if (
     tag !== "v" + version ||
     !/^v\d+\.\d+\.\d+$/.test(tag) ||
@@ -418,7 +428,8 @@ export async function downloadDraft(api, directory, { tag, sha, version }) {
     release.tag_name !== tag ||
     marker?.tag !== tag ||
     marker.sha !== expectedSha ||
-    marker.version !== version
+    marker.version !== version ||
+    (buildIdentity !== undefined && marker.buildIdentity !== buildIdentity)
   ) {
     throw new Error(
       "Draft Release is missing or has an unexpected identity marker.",
@@ -644,6 +655,54 @@ export async function publishRelease(
   );
 }
 
+export async function verifyPublicRelease(api, manifest, fetchImpl = fetch) {
+  assertManifest(manifest);
+  if ((await api.resolveTagCommit(manifest.tag)) !== manifest.sha) {
+    throw new Error(
+      "Public Release tag does not match the qualified Commit SHA.",
+    );
+  }
+  const release = await api.findRelease(manifest.tag);
+  if (
+    !release ||
+    release.draft ||
+    release.prerelease ||
+    !markerMatches(release, manifest)
+  ) {
+    throw new Error(
+      "Public Release does not match the qualified build identity.",
+    );
+  }
+  await verifyRemoteAssets(api, release, manifest, true);
+  for (const asset of manifest.assets) {
+    const response = await fetchImpl(
+      "https://github.com/" +
+        api.repository +
+        "/releases/download/" +
+        manifest.tag +
+        "/" +
+        asset.name,
+      { signal: AbortSignal.timeout(300000) },
+    );
+    if (!response.ok || !response.body) {
+      throw new Error(
+        "Public Release asset could not be downloaded: " + asset.name,
+      );
+    }
+    const hash = createHash("sha256");
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      hash.update(chunk);
+    }
+    if (size !== asset.size || hash.digest("hex") !== asset.sha256) {
+      throw new Error(
+        "Public Release asset failed SHA256 verification: " + asset.name,
+      );
+    }
+  }
+}
+
 export class GitHubReleaseApi {
   constructor({ token, repository = REPOSITORY, fetchImpl = fetch }) {
     if (!token)
@@ -844,6 +903,12 @@ export class GitHubReleaseApi {
     );
   }
 
+  async listRunArtifacts(runId) {
+    return this.json(
+      this.repoPath("/actions/runs/" + runId + "/artifacts?per_page=100"),
+    );
+  }
+
   async listRunJobs(runId) {
     return this.json(
       this.repoPath("/actions/runs/" + runId + "/jobs?per_page=100"),
@@ -969,7 +1034,7 @@ export async function requireReleaseReady(api, sha) {
   const required = [
     "Release Ready qualification",
     "Release Ready candidate build",
-    "Release Ready installer acceptance",
+    "Release Ready installer acceptance (2.0.26)",
     "Release Ready online-update acceptance",
     "Release Ready versioned backup import acceptance",
     "Release Ready",
@@ -986,6 +1051,65 @@ export async function requireReleaseReady(api, sha) {
     );
   }
   return run;
+}
+
+export async function requireReleaseReadyArtifacts(api, runId, sha, attempt) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1)
+    throw new Error("Candidate run attempt is missing.");
+  const { artifacts = [], total_count } = await api.listRunArtifacts(runId);
+  if (total_count > artifacts.length)
+    throw new Error("Candidate artifact inventory is incomplete.");
+  return Object.fromEntries(
+    Object.entries({
+      release_assets_id: "windows-candidate-" + sha + "-" + attempt,
+      acceptance_updater_id: "ngt-updater-acceptance-" + sha + "-" + attempt,
+    }).map(([key, name]) => {
+      const matches = artifacts.filter((artifact) => artifact.name === name);
+      const [artifact] = matches;
+      if (
+        matches.length !== 1 ||
+        artifact.expired !== false ||
+        !artifact.workflow_run ||
+        artifact.workflow_run.id !== runId ||
+        artifact.workflow_run.head_sha !== sha ||
+        !(Date.parse(artifact.expires_at) > Date.now()) ||
+        !Number.isSafeInteger(artifact.id) ||
+        artifact.id <= 0
+      ) {
+        throw new Error(
+          "Release Ready run " +
+            runId +
+            " has no unique, unexpired artifact " +
+            name +
+            ". Dispatch a fresh Release Ready run for this SHA.",
+        );
+      }
+      return [key, artifact.id];
+    }),
+  );
+}
+
+async function writeAssetSummary(title, manifest) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  await appendFile(
+    process.env.GITHUB_STEP_SUMMARY,
+    [
+      "## " + title,
+      "",
+      "- Version: " + manifest.tag,
+      "- Commit: " + manifest.sha,
+      "- Build identity: " + manifest.buildIdentity,
+      "",
+      "| Asset | SHA256 |",
+      "| --- | --- |",
+      ...manifest.assets.map(
+        (asset) => "| " + asset.name + " | " + asset.sha256 + " |",
+      ),
+      "",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
 }
 
 async function readExpectedPackageEnvironment() {
@@ -1024,6 +1148,9 @@ async function main() {
       throw new Error("manifest requires the Windows release asset directory.");
     const { tag, sha, version } = await readExpectedEnvironment(true);
     const manifest = await createLocalManifest(directory, tag, sha, version);
+    if (process.env.NGT_CANDIDATE_SUMMARY === "true") {
+      await writeAssetSummary("Release Ready candidate assets", manifest);
+    }
     console.log("Verified build identity " + manifest.buildIdentity);
     return;
   }
@@ -1058,6 +1185,15 @@ async function main() {
     console.log("Verified Windows package artifact " + manifest.buildIdentity);
     return;
   }
+  if (command === "verify-public") {
+    const { tag, sha, version } = await readExpectedEnvironment();
+    const manifest = JSON.parse(process.env.NGT_PUBLISHED_MANIFEST || "null");
+    assertManifest(manifest, { tag, sha, version });
+    const api = new GitHubReleaseApi({ token: process.env.GITHUB_TOKEN });
+    await verifyPublicRelease(api, manifest);
+    await writeAssetSummary("Verified public Release downloads", manifest);
+    return;
+  }
   if (command === "download-draft") {
     if (!directoryArg)
       throw new Error("download-draft requires an empty download directory.");
@@ -1069,6 +1205,7 @@ async function main() {
       tag,
       sha,
       version,
+      buildIdentity: process.env.NGT_EXPECTED_BUILD_IDENTITY,
     });
     console.log(
       "Downloaded and verified Draft Release " + manifest.buildIdentity,
@@ -1089,7 +1226,12 @@ async function main() {
     const { tag, sha, version } = await readExpectedEnvironment(
       command === "verify-artifact",
     );
-    await verifyArtifact(directory, manifest, { tag, sha, version });
+    await verifyArtifact(directory, manifest, {
+      tag,
+      sha,
+      version,
+      buildIdentity: process.env.NGT_EXPECTED_BUILD_IDENTITY,
+    });
     if (command === "verify-artifact") {
       console.log(
         "Verified exact-SHA release artifact " + manifest.buildIdentity,
@@ -1101,6 +1243,14 @@ async function main() {
     });
     if (command === "prepare-draft") {
       const draft = await prepareDraft(api, directory, manifest);
+      if (process.env.GITHUB_OUTPUT) {
+        await appendFile(
+          process.env.GITHUB_OUTPUT,
+          "build_identity=" + manifest.buildIdentity + "\n",
+          "utf8",
+        );
+      }
+      await writeAssetSummary("Verified Draft assets", manifest);
       console.log(
         "Verified resumable Draft Release " +
           draft.html_url +
@@ -1116,6 +1266,15 @@ async function main() {
     const release = await publishRelease(api, directory, manifest, {
       holdDraft: windowsPrereleaseVersion === version,
     });
+    if (process.env.GITHUB_OUTPUT) {
+      await appendFile(
+        process.env.GITHUB_OUTPUT,
+        release.draft || release.prerelease
+          ? "held_draft=true\n"
+          : "published_manifest=" + JSON.stringify(manifest) + "\n",
+        "utf8",
+      );
+    }
     console.log(
       release.draft
         ? "Verified Draft held for studio validation."
@@ -1136,23 +1295,36 @@ async function main() {
       timeoutMs:
         Number(process.env.NGT_VERIFY_TIMEOUT_MINUTES || 20) * 60 * 1000,
     });
-    const ready = requiresReleaseReady(tag)
-      ? await requireReleaseReady(api, sha)
-      : null;
+    const ready = await requireReleaseReady(api, sha);
+    const { windowsPrereleaseVersion } = JSON.parse(
+      await readFile("package.json", "utf8"),
+    );
+    console.log(
+      windowsPrereleaseVersion === version
+        ? "Publication mode: Draft pending studio validation."
+        : "Publication mode: public after production acceptance.",
+    );
+    const artifacts = await requireReleaseReadyArtifacts(
+      api,
+      ready.id,
+      sha,
+      ready.run_attempt,
+    );
     if (process.env.GITHUB_OUTPUT) {
-      const { appendFile } = await import("node:fs/promises");
+      const outputs = { ready_run_id: ready.id, ...artifacts };
       await appendFile(
         process.env.GITHUB_OUTPUT,
-        "run_id=" + result.run.id + "\n",
+        Object.entries(outputs)
+          .map(([key, value]) => key + "=" + value + "\n")
+          .join(""),
         "utf8",
       );
     }
     console.log(
       "Exact-SHA Verify MVP gates passed for run " +
         result.run.id +
-        (ready
-          ? "; Release Ready passed for run " + ready.id
-          : "; non-version tags use the formal Draft acceptance gates") +
+        "; Release Ready passed for run " +
+        ready.id +
         ".",
     );
     return;
@@ -1177,6 +1349,15 @@ async function main() {
       version,
       requireTag: false,
     });
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const runUrl =
+        "https://github.com/" + REPOSITORY + "/actions/runs/" + result.run.id;
+      await appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        "[Exact-SHA Verify MVP](" + runUrl + ") passed.\n",
+        "utf8",
+      );
+    }
     console.log(
       "Exact-SHA Verify MVP passed for Release Ready candidate: " +
         result.run.id,
@@ -1184,7 +1365,7 @@ async function main() {
     return;
   }
   throw new Error(
-    "Command must be manifest, package-manifest, verify-package, verify-artifact, download-draft, prepare-draft, publish, or qualify.",
+    "Command must be manifest, package-manifest, verify-package, verify-artifact, download-draft, prepare-draft, publish, verify-public, qualify, or qualify-candidate.",
   );
 }
 

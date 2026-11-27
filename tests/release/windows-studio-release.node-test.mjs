@@ -19,7 +19,9 @@ import {
   publishRelease,
   qualifyRelease,
   requireReleaseReady,
+  requireReleaseReadyArtifacts,
   requiresReleaseReady,
+  verifyPublicRelease,
   verifyArtifact,
   verifyWindowsPackageArtifact,
 } from "../../scripts/windows-studio-release.mjs";
@@ -471,7 +473,7 @@ test("Release Ready rejects missing, stale, and incomplete exact-SHA Windows run
   const required = [
     "Release Ready qualification",
     "Release Ready candidate build",
-    "Release Ready installer acceptance",
+    "Release Ready installer acceptance (2.0.26)",
     "Release Ready online-update acceptance",
     "Release Ready versioned backup import acceptance",
     "Release Ready",
@@ -641,8 +643,15 @@ test("release gates require exact candidate install, Rust update, and versioned 
     ]);
 
   assert.ok(release.includes("acceptance: production-update"));
-  assert.ok(release.includes("backup-import-acceptance"));
-  assert.ok(release.includes("versioned business backup format"));
+  assert.ok(ready.includes("backup-import-acceptance"));
+  assert.ok(
+    release.includes("requireReleaseReady") ||
+      release.includes("windows-studio-release.mjs qualify"),
+  );
+  assert.ok(
+    !release.includes("uses: ./.github/actions/build-windows-studio-candidate"),
+  );
+  assert.ok(ready.includes("versioned business backup format"));
   assert.ok(ready.includes("Require master and exact-SHA Verify MVP"));
   assert.ok(
     ready.includes(
@@ -888,5 +897,61 @@ test("real Git ancestry check reproduces the shallow-clone false negative", asyn
     fullClone,
     ["merge-base", "--is-ancestor", fullBaselineSha, unrelatedSha],
     1,
+  );
+});
+
+test("candidate promotion requires exact attempt artifacts and rejects expired or foreign inventory", async () => {
+  const sha = "a".repeat(40);
+  const artifacts = ["windows-candidate-", "ngt-updater-acceptance-"].map(
+    (prefix, index) => ({
+      id: index + 1,
+      name: prefix + sha + "-2",
+      expired: false,
+      expires_at: new Date(Date.now() + 60000).toISOString(),
+      workflow_run: { id: 12, head_sha: sha },
+    }),
+  );
+  const api = {
+    listRunArtifacts: async () => ({
+      artifacts,
+      total_count: artifacts.length,
+    }),
+  };
+  assert.deepEqual(await requireReleaseReadyArtifacts(api, 12, sha, 2), {
+    release_assets_id: 1,
+    acceptance_updater_id: 2,
+  });
+  await assert.rejects(() => requireReleaseReadyArtifacts(api, 12, sha, 1));
+  artifacts[0].expired = true;
+  await assert.rejects(() => requireReleaseReadyArtifacts(api, 12, sha, 2));
+  artifacts[0].expired = false;
+  artifacts[0].workflow_run.head_sha = "b".repeat(40);
+  await assert.rejects(() => requireReleaseReadyArtifacts(api, 12, sha, 2));
+});
+
+test("public verification hashes all promoted bytes rather than trusting release metadata", async (t) => {
+  const { assets, manifest } = await makeFixture(t);
+  const api = makeApi();
+  api.repository = "JayWangsj/ngt1";
+  await prepareDraft(api, assets, manifest);
+  await publishRelease(api, assets, manifest);
+  const serve = async (url) =>
+    new Response(
+      await readFile(
+        path.join(
+          assets,
+          decodeURIComponent(new URL(url).pathname.split("/").pop()),
+        ),
+      ),
+    );
+  await verifyPublicRelease(api, manifest, serve);
+  await assert.rejects(
+    () =>
+      verifyPublicRelease(
+        api,
+        manifest,
+        async () => new Response("altered bytes"),
+      ),
+    /SHA256/,
   );
 });

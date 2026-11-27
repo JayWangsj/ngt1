@@ -20,6 +20,12 @@ runs:
         target: x86_64-pc-windows-msvc
         components: clippy, rustfmt
         rust-src-dir: tools/ngt-updater
+        cache-targets: false
+        cache-on-failure: false
+        cache-key: windows-x64-${{ hashFiles('tools/ngt-updater/Cargo.lock', 'tools/ngt-updater/Cargo.toml', '.cargo/config.toml') }}
+        cache-directories: |
+          ${{ runner.temp }}/ngt-updater-cargo
+          ${{ runner.temp }}/ngt-updater-acceptance-cargo
     - name: Test GitHub CLI authentication source precedence
       shell: powershell
       run: ./scripts/run-windows-studio-acceptance-as-standard-user.ps1 -Acceptance production-update -AuthMatrixOnly

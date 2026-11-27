@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [ValidateSet("online-update", "installer", "production-update")]
   [string]$Acceptance,
@@ -331,6 +331,7 @@ $parameters = switch ($Acceptance) {
     @{
       InstallerPath = Join-Path $env:GITHUB_WORKSPACE "release-assets\ngt-studio-windows-setup-v$candidateVersion.exe"
       ExpectedVersion = $candidateVersion
+      BaselineVersion = $env:NGT_INSTALLER_BASELINE_VERSION
     }
   }
 }

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$InstallerPath,
   [Parameter(Mandatory = $true)]
@@ -7,7 +7,10 @@ param(
   [switch]$ProductionUpdaterAcceptance,
   [string]$CandidateDirectory = "",
   [string]$AcceptanceUpdaterPath = "",
-  [string]$AcceptanceProgressPath = ""
+  [string]$AcceptanceProgressPath = "",
+  [string]$BaselineVersion = "",
+  [string]$BaselineInstallerPath = "",
+  [string]$BaselineSha256 = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -80,6 +83,11 @@ function Invoke-NgtManagerCommand {
   $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
   $startInfo.FileName = $ManagerPath
   $startInfo.Arguments = [string]::Join(" ", $Arguments)
+  $commandResultPath = $null
+  if ($Arguments[0] -in @("reserve-update", "start-update", "clear-update-lock", "update-process")) {
+    $commandResultPath = Join-Path ([System.IO.Path]::GetTempPath()) ("ngt-manager-command-" + [guid]::NewGuid().ToString() + ".txt")
+    $startInfo.Arguments += ' --result-file "' + $commandResultPath + '"'
+  }
   $startInfo.WorkingDirectory = $WorkingDirectory
   $startInfo.UseShellExecute = $false
   $startInfo.CreateNoWindow = $true
@@ -161,8 +169,16 @@ function Invoke-NgtManagerCommand {
     $stdout = [string]::Join([Environment]::NewLine, $stdoutLines)
     $stderr = [string]::Join([Environment]::NewLine, $stderrLines)
     $text = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join [Environment]::NewLine
+    if ($commandResultPath) {
+      if (-not (Test-Path -LiteralPath $commandResultPath -PathType Leaf)) { throw "The native manager did not publish its command result." }
+      $nativeResult = [System.IO.File]::ReadAllText($commandResultPath)
+      if ($nativeResult.StartsWith("SUCCESS`n")) { $text = $nativeResult.Substring(8) }
+      elseif ($nativeResult.StartsWith("ERROR`n")) { $text = $nativeResult.Substring(6) }
+      else { throw "The native manager command result has an invalid protocol." }
+    }
     return [pscustomobject]@{ ExitCode = [int]$process.ExitCode; Text = $text.Trim() }
   } finally {
+    if ($commandResultPath) { Remove-Item -LiteralPath $commandResultPath -Force -ErrorAction SilentlyContinue }
     if ($outputReadStarted) { try { $process.CancelOutputRead() } catch { } }
     if ($errorReadStarted) { try { $process.CancelErrorRead() } catch { } }
     foreach ($sourceIdentifier in @($stdoutSource, $stderrSource)) {
@@ -326,6 +342,42 @@ try {
     }
   }
   $installationAttempted = $true
+  $baselineBusinessCode = $null
+  $baselineBusinessSnapshot = Join-Path $env:RUNNER_TEMP "baseline-business.json"
+  if ($BaselineVersion) {
+    if ($BaselineVersion -notin @("2.0.25", "2.0.26")) { throw "Unsupported published compatibility baseline." }
+    $baselineDirectory = Join-Path $env:RUNNER_TEMP "baseline-assets"
+    New-Item -ItemType Directory -Path $baselineDirectory -Force | Out-Null
+    $baselineName = "ngt-studio-windows-setup-v$BaselineVersion.exe"
+    $baselinePath = Join-Path $baselineDirectory $baselineName
+    if ($BaselineInstallerPath) {
+      if ($BaselineSha256 -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $BaselineInstallerPath -Algorithm SHA256).Hash -ine $BaselineSha256) {
+        throw "Recorded local baseline checksum is invalid."
+      }
+      Copy-Item -LiteralPath $BaselineInstallerPath -Destination $baselinePath
+    } else {
+      if ($BaselineVersion -ne "2.0.26") { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
+      $baselineUrl = "https://github.com/JayWangsj/ngt1/releases/download/v$BaselineVersion/$baselineName"
+      Invoke-WebRequest -Uri $baselineUrl -OutFile $baselinePath -UseBasicParsing
+      $checksum = (Invoke-WebRequest -Uri ($baselineUrl + ".sha256") -UseBasicParsing).Content.Trim()
+      $checksumMatch = [regex]::Match($checksum, '^([a-fA-F0-9]{64})\s+(.+)$')
+      if (-not $checksumMatch.Success -or $checksumMatch.Groups[2].Value.Trim() -cne $baselineName -or
+          (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash -ine $checksumMatch.Groups[1].Value) {
+        throw "Published baseline checksum is invalid."
+      }
+    }
+    $baselineLog = Join-Path $env:RUNNER_TEMP "baseline-installer.log"
+    $baselineInstaller = Start-Process -FilePath $baselinePath -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$baselineLog") -WindowStyle Hidden -PassThru
+    Wait-NgtInstallerProcess -Process $baselineInstaller -Description "Published baseline installer" -TimeoutMinutes 15 -ProgressPaths @($baselineLog)
+    if ($baselineInstaller.ExitCode -ne 0) { throw "Published baseline installation failed." }
+    $baselineConfiguration = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
+    if ($baselineConfiguration.version -cne $BaselineVersion) { throw "Published baseline version mismatch." }
+    $baselineBusinessCode = "CI-BASELINE-" + [guid]::NewGuid().ToString("N")
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $baselineConfiguration.activeRelease -Action "seed" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
+    # Exercise the legacy path which previously spent the shutdown budget hashing files.
+    $baselineRunState = Join-Path $installRoot "state\runtime\run-state.json"
+    if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
+  }
   $acceptanceStageStartedAt = [DateTime]::UtcNow
   Write-NgtAcceptanceProgress -Phase "candidate-installation" -Stage "running-installer" -StageStartedAt $acceptanceStageStartedAt
   Write-Output "Starting the verified Windows installer; progress will be reported from its install logs."
@@ -359,6 +411,10 @@ try {
   }
   if (-not (Test-Path -LiteralPath (Join-Path $releaseRoot "runtime\node.exe"))) {
     throw "The installed release is missing its verified Node runtime."
+  }
+  if ($baselineBusinessCode) {
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
+    Write-Output "Published v$BaselineVersion compatibility and business-data preservation passed."
   }
   $statusCommand = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("status") -WorkingDirectory $installRoot
   $statusResult = $statusCommand.Text
@@ -652,8 +708,8 @@ try {
         }
       }
     }
-    $managerPath = Join-Path $installRoot "tools\NGTManager.exe"
-    $testBaselineVersion = "$ExpectedVersion-acceptance.0"
+  $managerPath = Join-Path $installRoot "tools\NGTManager.exe"
+    $testBaselineVersion = "0.0.0-acceptance.0"
     $configuration.version = $testBaselineVersion
     [System.IO.File]::WriteAllText(
       $configurationPath,
@@ -678,6 +734,31 @@ try {
       -Code $businessCode -SnapshotPath $businessSnapshotPath
 
     $updateStatusPath = Join-Path $installRoot "state\update-status.json"
+    if ($OnlineUpdateAcceptance) {
+      $previousHeadless = $env:NGT_MANAGER_ACCEPTANCE_HEADLESS
+      try {
+        $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
+        $webUpdateProcess = Start-Process -FilePath $managerPath -ArgumentList "run" -WorkingDirectory $installRoot -WindowStyle Hidden -PassThru
+        $webDeadline = [DateTime]::UtcNow.AddSeconds(60)
+        do {
+          try {
+            $webHealth = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/health" -TimeoutSec 2
+            if ($webHealth.status -eq "ok" -and $webHealth.buildCommit -eq $env:GITHUB_SHA) { break }
+          } catch { }
+          if ($webUpdateProcess.HasExited) { throw "The installed runtime exited before the real web update probe." }
+          Start-Sleep -Milliseconds 500
+        } while ([DateTime]::UtcNow -lt $webDeadline)
+        if (-not $webHealth -or $webHealth.status -ne "ok") { throw "The real web update probe runtime did not become ready." }
+        Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
+        $webOutput = & node (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") $ExpectedVersion
+        if ($LASTEXITCODE -ne 0) { throw "The real browser update-entry acceptance failed." }
+        $startStatus = ($webOutput | Out-String) | ConvertFrom-Json
+        $updateId = [string]$startStatus.updateId
+      } finally {
+        if ($null -eq $previousHeadless) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
+        else { $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousHeadless }
+      }
+    } else {
     $updateId = [guid]::NewGuid().ToString()
     $acceptanceStageStartedAt = [DateTime]::UtcNow
     Write-NgtAcceptanceProgress -Phase "online-update" -Stage "reserving-update" -StageStartedAt $acceptanceStageStartedAt
@@ -727,6 +808,8 @@ try {
         $startStatus.updateId -ne $updateId -or
         $startStatus.executorConfirmed -ne $true) {
       throw "NGTManager could not start the Rust online updater."
+    }
+
     }
 
     $updateDeadline = [DateTime]::UtcNow.AddMinutes(20)

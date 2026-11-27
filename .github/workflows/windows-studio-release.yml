@@ -18,6 +18,10 @@ jobs:
     name: Release qualification
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      ready_run_id: ${{ steps.qualify.outputs.ready_run_id }}
+      release_assets_id: ${{ steps.qualify.outputs.release_assets_id }}
+      acceptance_updater_id: ${{ steps.qualify.outputs.acceptance_updater_id }}
     permissions:
       actions: read
       contents: read
@@ -29,58 +33,52 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Validate tag and exact-SHA Verify MVP
+      - name: Validate tag, exact-SHA checks, and candidate artifacts
+        id: qualify
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NGT_VERIFY_TIMEOUT_MINUTES: "20"
         run: node scripts/windows-studio-release.mjs qualify
 
-  build:
-    name: Rebuild and stage verified Windows Release
+  stage:
+    name: Stage qualified Windows candidate as Draft
     needs: qualify
-    runs-on: windows-2022
-    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      build_identity: ${{ steps.stage.outputs.build_identity }}
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
-      - uses: ./.github/actions/build-windows-studio-candidate
-      - name: Upload verified assets directly to a Draft Release
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Download the qualified candidate assets
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.qualify.outputs.release_assets_id }}
+          run-id: ${{ needs.qualify.outputs.ready_run_id }}
+          github-token: ${{ github.token }}
+          path: release-assets
+      - name: Verify and stage the same bytes in a Draft Release
+        id: stage
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        shell: powershell
+          NGT_READY_RUN_ID: ${{ needs.qualify.outputs.ready_run_id }}
         run: |
-          node scripts/windows-studio-release.mjs prepare-draft "$env:RUNNER_TEMP\ngt-windows-release-assets"
-          if ($LASTEXITCODE -ne 0) { throw "Direct Draft Release upload failed." }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ngt-updater-acceptance-${{ github.sha }}
-          path: ${{ runner.temp }}/ngt-updater-acceptance/NGTUpdater.exe
-          if-no-files-found: error
-          retention-days: 3
-
-  online-update-acceptance:
-    name: Disposable Windows online-update acceptance
-    needs: [qualify, build]
-    runs-on: windows-2022
-    timeout-minutes: 65
-    permissions:
-      # GitHub exposes draft releases only to users with push access.
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-      - uses: ./.github/actions/windows-studio-acceptance
-        with:
-          mode: draft
-          acceptance: online-update
+          printf "Candidate run: %s/%s/actions/runs/%s\n\n" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$NGT_READY_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/windows-studio-release.mjs prepare-draft release-assets
 
   production-updater-acceptance:
     name: Disposable Windows production updater and GitHub Release acceptance
-    needs: [qualify, build]
+    needs: stage
+    env:
+      NGT_EXPECTED_BUILD_IDENTITY: ${{ needs.stage.outputs.build_identity }}
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -94,75 +92,16 @@ jobs:
           mode: draft
           acceptance: production-update
 
-  installer-acceptance:
-    name: Disposable Windows installer acceptance
-    needs: [qualify, build]
-    runs-on: windows-2022
-    timeout-minutes: 45
-    permissions:
-      # GitHub exposes draft releases only to users with push access.
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-      - uses: ./.github/actions/windows-studio-acceptance
-        with:
-          mode: draft
-          acceptance: installer
-
-  backup-import-acceptance:
-    name: Exact-SHA versioned backup import acceptance
-    needs: qualify
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: ngt
-          POSTGRES_PASSWORD: ci-test-password
-          POSTGRES_DB: ngt_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U ngt -d ngt_test"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    env:
-      DATABASE_URL: postgresql://ngt:ci-test-password@localhost:5432/ngt_test?schema=public
-      AUTH_SECRET: ci-only-secret-for-backup-import-2026
-      AUTH_URL: http://localhost:3000
-      AUTH_TRUST_HOST: "true"
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.19.0
-          run_install: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm db:generate
-      - run: pnpm db:migrate
-      - name: Exercise every supported versioned business backup format
-        run: pnpm exec vitest run --config vitest.integration.config.ts tests/integration/business.test.ts -t "versioned data backup import"
-
   publish:
     name: Publish verified Release
-    needs:
-      [
-        qualify,
-        build,
-        online-update-acceptance,
-        production-updater-acceptance,
-        installer-acceptance,
-        backup-import-acceptance,
-      ]
+    needs: [qualify, stage, production-updater-acceptance]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      manifest: ${{ steps.publish.outputs.published_manifest }}
+      held_draft: ${{ steps.publish.outputs.held_draft }}
+    env:
+      NGT_EXPECTED_BUILD_IDENTITY: ${{ needs.stage.outputs.build_identity }}
     permissions:
       contents: write
     steps:
@@ -178,22 +117,37 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/windows-studio-release.mjs download-draft release-assets
       - name: Re-verify artifact, Draft identity, and every Release asset before publishing
+        id: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/windows-studio-release.mjs publish release-assets
 
+  verify-public:
+    name: Verify public Release downloads
+    needs: publish
+    if: needs.publish.outputs.held_draft != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the public tag and download each asset
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NGT_PUBLISHED_MANIFEST: ${{ needs.publish.outputs.manifest }}
+        run: node scripts/windows-studio-release.mjs verify-public
+
   release-metrics:
     name: Record Release run metrics
     needs:
-      [
-        qualify,
-        build,
-        online-update-acceptance,
-        production-updater-acceptance,
-        installer-acceptance,
-        backup-import-acceptance,
-        publish,
-      ]
+      [qualify, stage, production-updater-acceptance, publish, verify-public]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -18,8 +18,11 @@ that the packaged Rust updater downloads the exact installer, completes the
 update, and preserves the business database and seeded business data. The
 GitHub CLI token-source matrix runs in the Windows candidate build.
 
-The workflows no longer require historical installer baselines or a separate
-updater-test repository. Release Ready remains non-writing: it does not create
+The installer gate covers the published v2.0.26 baseline and a missing previous
+run-state record, retaining seeded business data. The isolated web-update test
+uses a synthetic lower core version and clicks the real installed web UI once;
+it does not mock the web API or replace the native result-file protocol. A
+separate updater-test repository is not required. Release Ready remains non-writing: it does not create
 tags, Draft Releases, public Releases, or GitHub repository refs. The formal
 tagged-release workflow retains the exact-SHA Verify MVP, Release Ready,
 publication, and asset-integrity gates.
@@ -53,3 +56,29 @@ after workshop qualification.
 
 Cloud acceptance uses a disposable hosted runner and a synthetic update
 baseline. Both real Windows checks are required before the Draft is published.
+
+## Candidate promotion and v2.0.27 recovery fixes
+
+Release Ready builds once. The tag workflow downloads the unique, unexpired
+candidate artifact by run ID and artifact ID, with a name scoped to the exact
+SHA and run attempt. It also requires the matching acceptance-updater artifact;
+the acceptance binary is never included in production packages. Artifacts are
+retained for seven days. Missing/expired artifacts block promotion; rerun Release
+Ready for the same SHA rather than rebuilding in the tag workflow. Installer,
+web-update and backup acceptance evidence is reused for these same bytes. The
+formal workflow still tests the production updater against the Draft and hashes
+all public downloads after publication. Deliberate Draft holds are explicit.
+
+The v2.0.25 baseline is a local candidate, not an existing public Release. Its
+retained local installer has SHA256
+`be245529cf2ea17b0fa33c0f3020e0b06f118992daeaeb12ae521f7f1c4bb921`.
+Use `BaselineVersion`, `BaselineInstallerPath` and `BaselineSha256` in the hosted
+installer acceptance when that exact file is provided. Do not invent a public
+v2.0.25 download or count synthetic metadata as real old-version qualification.
+
+Older installations whose web command rejects `--result-file` cannot download
+their own fix through that broken command. They need one manual **in-place**
+installation of the new candidate. Preserve data and backups; do not uninstall
+or replace files in the already published v2.0.26 Release. Real Win10 workshop
+qualification, old local-candidate acceptance and new cross-run Actions behavior
+remain separate evidence requirements until actually executed.

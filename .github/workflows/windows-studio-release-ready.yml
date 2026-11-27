@@ -50,19 +50,21 @@ jobs:
           NGT_RELEASE_READY: "true"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-candidate-${{ github.sha }}
+          name: windows-candidate-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ngt-windows-release-assets/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: ngt-updater-acceptance-${{ github.sha }}
+          name: ngt-updater-acceptance-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ngt-updater-acceptance/NGTUpdater.exe
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
   installer-acceptance:
-    name: Release Ready installer acceptance
+    name: Release Ready installer acceptance (2.0.26)
+    env:
+      NGT_INSTALLER_BASELINE_VERSION: "2.0.26"
     needs: build
     runs-on: windows-2022
     timeout-minutes: 45
@@ -92,7 +94,7 @@ jobs:
 
   backup-import-acceptance:
     name: Release Ready versioned backup import acceptance
-    needs: [qualify, build]
+    needs: qualify
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:

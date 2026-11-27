@@ -33,6 +33,7 @@ on:
       - "tests/release/windows-studio-release.node-test.mjs"
       - "tests/release/windows-studio-business-probe.node-test.mjs"
       - "tests/release/windows-studio-online-update-ui.mjs"
+      - "tests/release/windows-studio-start-update-ui.mjs"
       - "scripts/studio-runtime.ps1"
       - "scripts/windows-studio-common.ps1"
       - "scripts/windows-studio-install-coordination.ps1"
