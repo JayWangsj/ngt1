@@ -44,6 +44,8 @@ export type UpdateStatus = {
   installerProgressAt?: string;
   installerFiles?: number;
   installerBytes?: number;
+  installerTotalFiles?: number;
+  installerTotalBytes?: number;
   completedStages?: string[];
   skippedStages?: string[];
   failedStage?: string;
@@ -165,4 +167,45 @@ export function isUpdateTaskMonitorable(phase: UpdateTaskPhase) {
     "verifying",
     "rolling-back",
   ].includes(phase);
+}
+
+// A percentage always describes the current measured stage, never the whole update.
+export function updateProgress(
+  status: UpdateStatus | undefined,
+): number | null {
+  if (!status) return null;
+  let total: number | undefined;
+  let done: number | undefined;
+  if (status.stage === "downloading" && status.progressKnown === true) {
+    total = status.totalBytes;
+    done = status.bytesDownloaded;
+  } else if (status.stage === "installing" && status.installerTotalFiles) {
+    total = status.installerTotalFiles;
+    done = status.installerFiles;
+    if (
+      status.installerTotalBytes &&
+      status.installerBytes !== undefined &&
+      done !== undefined
+    ) {
+      const files = done / total;
+      const bytes = status.installerBytes / status.installerTotalBytes;
+      if (
+        Number.isFinite(files) &&
+        Number.isFinite(bytes) &&
+        files >= 0 &&
+        bytes >= 0
+      )
+        return Math.min(100, Math.floor((files + bytes) * 50));
+    }
+  }
+  if (
+    !total ||
+    total <= 0 ||
+    done === undefined ||
+    !Number.isFinite(total) ||
+    !Number.isFinite(done) ||
+    done < 0
+  )
+    return null;
+  return Math.min(100, Math.floor((done / total) * 100));
 }

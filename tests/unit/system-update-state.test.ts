@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  updateProgress,
   classifyUpdateCheck,
   classifyUpdateTask,
   getUpdateStepProgress,
@@ -118,5 +119,50 @@ describe("system update state", () => {
         ["reading-release", "downloading", "preparing-runtime", "installing"],
       ),
     ).toEqual({ completed: 2, total: 3, remaining: 1 });
+  });
+});
+
+describe("measured update progress", () => {
+  it("never promotes download completion to installation completion", () => {
+    expect(
+      updateProgress({
+        stage: "downloading",
+        progressKnown: true,
+        bytesDownloaded: 50,
+        totalBytes: 100,
+      }),
+    ).toBe(50);
+    expect(
+      updateProgress({
+        stage: "installing",
+        progressKnown: true,
+        bytesDownloaded: 100,
+        totalBytes: 100,
+      }),
+    ).toBeNull();
+    expect(
+      updateProgress({
+        stage: "installing",
+        installerFiles: 20,
+        installerTotalFiles: 100,
+        installerBytes: 60,
+        installerTotalBytes: 100,
+      }),
+    ).toBe(40);
+    expect(
+      updateProgress({
+        stage: "downloading",
+        bytesDownloaded: 50,
+        totalBytes: 100,
+      }),
+    ).toBeNull();
+    expect(
+      updateProgress({
+        stage: "downloading",
+        progressKnown: true,
+        bytesDownloaded: 50,
+        totalBytes: NaN,
+      }),
+    ).toBeNull();
   });
 });

@@ -3840,29 +3840,18 @@ test("settings detail pages use a scoped shell layout", async ({ page }) => {
   ).toBe(false);
 
   await page.goto("/settings/system-update");
-  const updatePanels = page.locator(".system-update-page > .panel");
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(updatePanels).toHaveCount(2);
-  expect(
-    await updatePanels.evaluateAll((elements) =>
-      elements.map((element) => getComputedStyle(element).padding),
-    ),
-  ).toEqual(["20px", "20px"]);
+  const updatePanel = page.getByRole("dialog");
+  await expect(updatePanel).toBeVisible();
+  await expect(updatePanel).not.toHaveAttribute("aria-modal", "true");
+  await expect(updatePanel.locator(".update-preferences")).toHaveCount(0);
 });
 
 test("settings action rows keep shared layout and responsive behavior", async ({
   page,
 }) => {
   await page.goto("/settings/system-update");
-  const updateAction = page.locator(".update-preferences .settings-action");
   await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(updateAction).toHaveCSS("display", "flex");
-  await expect(updateAction).toHaveCSS("gap", "24px");
-  await expect(updateAction).toHaveCSS("padding-bottom", "0px");
-  await expect(page.locator(".update-preferences .motion-switch")).toHaveCSS(
-    "width",
-    "46px",
-  );
+  await expect(page.locator(".update-preferences")).toHaveCount(0);
 
   await page.goto("/settings/data");
   const actions = page.locator(".settings-action");
@@ -7596,53 +7585,23 @@ test("system update page checks a private release and shows real progress", asyn
   if (await italianButton.isVisible()) await italianButton.click();
   const updateDialog = page.getByRole("dialog");
   await expect(updateDialog).toBeVisible();
-  const releaseCard = page.locator(".update-release-card");
-  await expect(releaseCard).toContainText("v1.11.58");
-  await expect(releaseCard).toContainText("Correzioni e miglioramenti");
-
+  const releaseCard = page.locator(".system-update-compact-content");
+  await expect(releaseCard).toContainText("1.11.58");
+  await expect(releaseCard).not.toContainText("Correzioni e miglioramenti");
   await releaseCard
-    .getByRole("button", { name: "Aggiorna ora", exact: true })
-    .click();
-  const confirmation = page.locator(".update-confirmation-step");
-  await expect(confirmation).toBeVisible();
-  await expect(confirmation).toContainText("Conferma aggiornamento");
-  await expect(confirmation).toContainText("1.11.58");
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await confirmation
-    .getByRole("button", { name: "Annulla", exact: true })
-    .click();
-  await expect(confirmation).toHaveCount(0);
-  await expect(updateDialog).toBeVisible();
-  expect(updateStarted).toBe(false);
-  await releaseCard
-    .getByRole("button", { name: "Aggiorna ora", exact: true })
-    .click();
-  await confirmation
     .getByRole("button", { name: "Aggiorna ora", exact: true })
     .click();
   await expect.poll(() => updateStarted).toBe(true);
+  await expect(page.locator(".update-confirmation-step")).toHaveCount(0);
   await expect(page.locator(".update-progress-track")).toHaveAttribute(
     "aria-valuenow",
     "50",
   );
-  await expect(page.locator(".download-progress-meta")).toContainText(
-    "7.6 MB/s",
-  );
-  await expect(page.locator(".download-progress-meta")).toContainText("15 s");
-  await expect(page.locator(".update-result-card")).toContainText(
-    "Aggiornamento non riuscito; la versione precedente è stata ripristinata e verificata.",
-    { timeout: 10_000 },
-  );
+  await expect(releaseCard.getByRole("alert")).toContainText("ripristinata", {
+    timeout: 10000,
+  });
   await page.locator(".update-diagnostics-toggle").click();
-  await expect(
-    page.locator(".update-stage-list li").filter({
-      hasText: "Avvio e verifica database",
-    }),
-  ).toHaveClass(/failed/);
-  await expect(page.locator(".update-diagnostics")).toContainText(
-    "Aggiornamento di prova interrotto.",
-  );
-  await expect(page.locator(".update-diagnostics")).toContainText(
+  await expect(page.locator(".update-log")).toContainText(
     "Rollback verificato in ambiente di prova.",
   );
 });
@@ -7673,7 +7632,9 @@ test("system update keeps the check action visible when an old run completed", a
   await expect(
     page.getByRole("button", { name: "Controlla aggiornamenti", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".update-release-card")).toContainText("v1.11.58");
+  await expect(page.locator(".system-update-compact-content")).toContainText(
+    "1.11.58",
+  );
   await expect(page.locator(".update-progress-card")).toHaveCount(0);
 });
 test("system update page offers browser fallback and confirms authorization", async ({
@@ -7740,7 +7701,9 @@ test("system update page offers browser fallback and confirms authorization", as
     exact: true,
   });
   if (await italianButton.isVisible()) await italianButton.click();
-  await expect(updateDialog.locator(".system-update-page")).toContainText(
+  await expect(
+    updateDialog.locator(".system-update-compact-content"),
+  ).toContainText(
     "Per controllare gli aggiornamenti, autorizza GitHub una sola volta.",
   );
   await updateDialog
@@ -7753,9 +7716,9 @@ test("system update page offers browser fallback and confirms authorization", as
   await expect(
     updateDialog.getByRole("link", { name: "Apri autorizzazione" }),
   ).toHaveAttribute("href", "https://github.com/login/device");
-  await expect(updateDialog.locator(".system-update-page")).toContainText(
-    "Il sistema è aggiornato.",
-  );
+  await expect(
+    updateDialog.locator(".system-update-compact-content"),
+  ).toContainText("Il sistema è aggiornato.");
   await expect.poll(() => authorizationStarts).toBe(1);
   await expect(updateDialog.locator(".github-auth-fallback")).toHaveCount(0);
   await expect(

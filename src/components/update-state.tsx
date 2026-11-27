@@ -419,8 +419,11 @@ export function UpdateStateProvider({
     refreshTaskRef.current = refreshTask;
   }, [checkForUpdates, refreshTask]);
 
+  const updateStartPending = useRef(false);
   const startUpdate = useCallback(
     async (targetVersion: string) => {
+      if (updateStartPending.current) return;
+      updateStartPending.current = true;
       setTask({ phase: "starting", message: "update_task_starting" });
       try {
         const response = await fetch("/api/system-update", {
@@ -440,8 +443,10 @@ export function UpdateStateProvider({
         const error =
           cause instanceof Error ? cause.message : "update_start_failed";
         if (error === "studio_update_in_progress") await refreshTask();
-        else setTask({ phase: "idle" });
+        else setTask({ phase: "failed", message: error });
         throw cause;
+      } finally {
+        updateStartPending.current = false;
       }
     },
     [refreshTask, startMonitoring],

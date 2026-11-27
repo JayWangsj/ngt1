@@ -1,74 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  CheckCircle2,
-  Circle,
-  Copy,
-  Download,
-  ExternalLink,
-  GitBranch,
-  LoaderCircle,
-  RefreshCw,
-  XCircle,
-} from "lucide-react";
+import { Copy, Download, GitBranch, RefreshCw } from "lucide-react";
 import { useLanguage, useMessages } from "./language";
 import { Button } from "./ui/button";
 import { useUpdateState } from "./update-state";
-import {
-  classifyUpdateTask,
-  getUpdateStepProgress,
-  shouldShowDownloadProgress,
-  shouldShowUpdateProgress,
-  type UpdateStatus,
-} from "@/lib/system-update-state";
-import {
-  readAutoUpdateCheck,
-  writeAutoUpdateCheck,
-} from "@/lib/update-preference";
-import settingsCardStyles from "./settings-card.module.css";
-import settingsActionStyles from "./settings-action.module.css";
-import motionSwitchStyles from "./ui/motion-switch.module.css";
+import { updateProgress, type UpdateStatus } from "@/lib/system-update-state";
 
 type GitHubAuth = {
   status: "opening" | "waiting";
   verificationUrl?: string;
   userCode?: string;
 };
-
-function formatBytes(value?: number) {
-  if (!value || value < 0) return "—";
-  const units = ["B", "KB", "MB", "GB"];
-  let amount = value;
-  let unit = 0;
-  while (amount >= 1024 && unit < units.length - 1) {
-    amount /= 1024;
-    unit += 1;
-  }
-  return `${amount >= 10 || unit === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[unit]}`;
-}
-
-function formatEta(seconds: number, messages: ReturnType<typeof useMessages>) {
-  if (seconds < 60)
-    return messages.updateEtaShort.replace("{seconds}", `${seconds}`);
-  return messages.updateEtaFormat
-    .replace("{minutes}", `${Math.floor(seconds / 60)}`)
-    .replace("{seconds}", `${seconds % 60}`);
-}
-
-function formatTimestamp(
-  value: string | undefined,
-  locale: string,
-): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "it-IT", {
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function manualInstallerUrl(
   url: string | undefined,
@@ -89,18 +32,20 @@ function manualInstallerUrl(
 }
 
 function errorMessage(value: string | undefined, fallback: string) {
+  if (/^manager_command_failed:[a-f0-9-]{36}$/.test(value || ""))
+    return `${fallback} (${value!.slice(23)})`;
   switch (value) {
     case "update_target_changed":
     case "update_no_longer_available":
-      return "target-changed";
+      return fallback;
     case "update_not_installable":
-      return "not-installable";
+      return fallback;
     case "studio_update_in_progress":
-      return "task-in-progress";
+      return fallback;
     case "studio_update_needs_manual_review":
-      return "task-verification-required";
+      return fallback;
     default:
-      return value || fallback;
+      return fallback;
   }
 }
 
@@ -138,19 +83,34 @@ function taskSummary(
   if (phase === "failed") return it.updateFailed;
   if (phase === "succeeded") return it.updateSuccess;
   if (phase === "superseded") return it.updateSuperseded;
-  if (phase === "running")
+  if (phase === "running") {
+    if (status?.stage === "installing" && status.installerPhase) {
+      if (
+        [
+          "package_source_verification",
+          "existing_release_verification",
+          "candidate_verification",
+        ].includes(status.installerPhase)
+      )
+        return it.updateStageVerifying;
+      if (
+        ["deploy_candidate", "candidate_file_copy"].includes(
+          status.installerPhase,
+        )
+      )
+        return it.updateStagePreparingRelease;
+      if (status.installerPhase === "backup_database")
+        return it.updateStageBackup;
+    }
     return stageLabel(status?.stage || "reading-release", it);
+  }
   return "";
 }
 
 export function SystemUpdate({
   currentVersion: fallbackVersion,
-  expanded,
-  onExpandedChange,
 }: {
   currentVersion: string;
-  expanded: boolean;
-  onExpandedChange: (expanded: boolean) => void;
 }) {
   const it = useMessages();
   const { locale } = useLanguage();
@@ -161,16 +121,13 @@ export function SystemUpdate({
     task,
     ensureChecked,
     checkForUpdates,
-    refreshTask,
     startUpdate: launchUpdate,
   } = useUpdateState();
-  const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [githubAuth, setGitHubAuth] = useState<GitHubAuth | null>(null);
   const [authPending, setAuthPending] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
   const [authError, setAuthError] = useState("");
   const [startError, setStartError] = useState("");
-  const [autoCheck, setAutoCheck] = useState(true);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [diagnostics, setDiagnostics] = useState<string | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
@@ -301,17 +258,12 @@ export function SystemUpdate({
       }
     };
     const controller = new AbortController();
-    const frame = window.requestAnimationFrame(() =>
-      setAutoCheck(readAutoUpdateCheck()),
-    );
     void ensureChecked();
-    void refreshTask();
     void loadAuthentication(controller.signal);
     return () => {
       controller.abort();
       authMonitor.current?.abort();
       authMonitor.current = null;
-      window.cancelAnimationFrame(frame);
     };
   }, [
     ensureChecked,
@@ -320,11 +272,9 @@ export function SystemUpdate({
     it.updateLoginSuccess,
     it.updateLoginWaiting,
     monitorGitHubLogin,
-    refreshTask,
   ]);
 
   async function beginGitHubLogin() {
-    onExpandedChange(true);
     if (authPending) return;
     if (info?.installed && !info.authRequired) {
       setGitHubAuth(null);
@@ -377,7 +327,6 @@ export function SystemUpdate({
   }
 
   async function confirmUpdate() {
-    setConfirmationOpen(false);
     setStartError("");
     try {
       await launchUpdate(info?.latestVersion || "");
@@ -392,7 +341,6 @@ export function SystemUpdate({
   }
 
   async function loadDiagnostics() {
-    onExpandedChange(true);
     setDiagnosticsOpen((open) => !open);
     if (diagnostics !== null) return;
     setDiagnosticsLoading(true);
@@ -407,11 +355,6 @@ export function SystemUpdate({
     } finally {
       setDiagnosticsLoading(false);
     }
-  }
-
-  function changeAutoCheck(enabled: boolean) {
-    writeAutoUpdateCheck(enabled);
-    setAutoCheck(enabled);
   }
 
   const version = currentVersion || fallbackVersion;
@@ -436,744 +379,206 @@ export function SystemUpdate({
     return it.updateInstalledOnly;
   })();
   const taskStatus = task.status || task.lastTrustedStatus;
-  const taskPhase = task.phase;
-  const trustedProgressStatus =
-    taskPhase === "reconnecting" ? task.lastTrustedStatus : task.status;
-  const progressPhase = classifyUpdateTask(trustedProgressStatus);
-  const showProgress =
-    shouldShowUpdateProgress(taskPhase) ||
-    (taskPhase === "reconnecting" && shouldShowUpdateProgress(progressPhase));
-  const taskBusy = ["starting", "queued", "running", "rolling-back"].includes(
-    taskPhase,
-  );
-  const installBlocked =
-    taskBusy ||
-    ["reconnecting", "verifying", "interrupted"].includes(taskPhase);
-  const showRelease = Boolean(
-    (info?.updateAvailable || info?.notInstallable) &&
-    !["starting", "queued", "running", "reconnecting", "rolling-back"].includes(
-      taskPhase,
-    ),
-  );
-  const stages = [
-    ["reading-release", it.updateStageReadingRelease],
-    ["downloading", it.updateStageDownloading],
-    ["verifying", it.updateStageVerifying],
-    ["starting-installer", it.updateStageStartingInstaller],
-    ["preparing-release", it.updateStagePreparingRelease],
-    ["backing-up", it.updateStageBackup],
-    ["verifying-backup", it.updateStageVerifyingBackup],
-    ["preparing-runtime", it.updateStageRuntime],
-    ["installing", it.updateStageInstalling],
-    ["validating", it.updateStageValidating],
-  ];
-  const downloaded = trustedProgressStatus?.bytesDownloaded || 0;
-  const total = trustedProgressStatus?.totalBytes || info?.downloadSize || 0;
-  const progressKnown =
-    total > 0 && trustedProgressStatus?.progressKnown === true;
-  const percentage = progressKnown
-    ? Math.min(100, Math.round((downloaded / total) * 100))
-    : 0;
-  const downloadComplete =
-    trustedProgressStatus?.stage === "verifying" &&
-    shouldShowDownloadProgress(trustedProgressStatus) &&
-    progressKnown;
-  const lastCheck = check.lastSuccessfulCheckAt
-    ? new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "it-IT", {
-        dateStyle: "short",
-        timeStyle: "short",
-      }).format(new Date(check.lastSuccessfulCheckAt))
-    : "";
-  const lastConfirmedAt = formatTimestamp(
-    task.lastTrustedStatus?.updatedAt,
-    locale,
-  );
-  const stepProgress = trustedProgressStatus
-    ? getUpdateStepProgress(
-        trustedProgressStatus,
-        stages.map(([stage]) => stage),
-      )
-    : null;
-  const installerReleaseUrl = manualInstallerUrl(
+  const busy = [
+    "starting",
+    "queued",
+    "running",
+    "reconnecting",
+    "verifying",
+    "rolling-back",
+  ].includes(task.phase);
+  const failed = [
+    "failed",
+    "rollback-failed",
+    "rollback-succeeded",
+    "interrupted",
+  ].includes(task.phase);
+  const progress = updateProgress(taskStatus);
+  const blocked = busy || task.phase === "interrupted";
+  const installerUrl = manualInstallerUrl(
     info?.releaseUrl,
     info?.latestVersion,
   );
-  const shouldShowResult = [
-    "succeeded",
-    "failed",
-    "rollback-succeeded",
-    "rollback-failed",
-  ].includes(taskPhase);
-  useEffect(() => {
-    if (
-      info?.updateAvailable ||
-      info?.notInstallable ||
-      info?.authRequired ||
-      checkPhase === "failed" ||
-      checkPhase === "auth-required" ||
-      taskPhase !== "idle" ||
-      confirmationOpen ||
-      diagnosticsOpen ||
-      githubAuth ||
-      authError ||
-      startError
-    )
-      onExpandedChange(true);
-  }, [
-    authError,
-    checkPhase,
-    confirmationOpen,
-    diagnosticsOpen,
-    githubAuth,
-    info?.authRequired,
-    info?.notInstallable,
-    info?.updateAvailable,
-    onExpandedChange,
-    startError,
-    taskPhase,
-  ]);
-  const renderStages = (status: UpdateStatus, stale = false) => (
-    <ol className="update-stage-list">
-      {stages.map(([stage, label]) => {
-        const skipped = (status.skippedStages || []).includes(stage);
-        const complete =
-          !skipped && (status.completedStages || []).includes(stage);
-        const active =
-          !stale &&
-          !skipped &&
-          !complete &&
-          (status.stage === stage ||
-            (stage === "reading-release" && status.stage === "checking"));
-        const failed =
-          status.status === "failed" && status.failedStage === stage;
-        const stateLabel = failed
-          ? it.updateStepFailed
-          : skipped
-            ? it.updateStepSkipped
-            : complete
-              ? it.updateStepCompleted
-              : stale &&
-                  (status.stage === stage ||
-                    (stage === "reading-release" &&
-                      status.stage === "checking"))
-                ? it.updateStepLastConfirmed
-                : active
-                  ? it.updateStepInProgress
-                  : it.updateStepWaiting;
-        return (
-          <li
-            key={stage}
-            className={
-              failed
-                ? "failed"
-                : skipped
-                  ? "skipped"
-                  : complete
-                    ? "complete"
-                    : active
-                      ? "active"
-                      : ""
-            }
-          >
-            {failed ? (
-              <XCircle />
-            ) : complete ? (
-              <CheckCircle2 />
-            ) : active ? (
-              <LoaderCircle className="spin" />
-            ) : (
-              <Circle />
-            )}
-            <span>{label}</span>
-            <small>{stateLabel}</small>
-          </li>
-        );
-      })}
-    </ol>
-  );
-
-  if (!expanded)
-    return (
-      <div className="system-update-compact-content">
-        <p
-          className="system-update-compact-status"
-          role="status"
-          aria-live="polite"
-        >
-          {checkDescription}
-        </p>
-        <div className="update-primary-actions">
-          <Button
-            type="button"
-            variant="outline"
-            className="update-check-action"
-            disabled={checkPhase === "checking"}
-            onClick={() => void checkForUpdates()}
-          >
-            <RefreshCw
-              size={17}
-              className={checkPhase === "checking" ? "spin" : undefined}
-            />
-            {checkPhase === "checking"
-              ? it.checkingUpdates
-              : it.checkForUpdates}
-          </Button>
-          {info?.authRequired && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={authPending}
-              onClick={() => void beginGitHubLogin()}
-            >
-              <GitBranch size={18} />
-              {it.authorizeGitHub}
-            </Button>
-          )}
-        </div>
-      </div>
-    );
-
+  const completed = task.phase === "succeeded" && !info?.updateAvailable;
+  const summary =
+    task.phase === "succeeded" && info?.updateAvailable
+      ? checkDescription
+      : taskSummary(taskStatus, task.phase, it) || checkDescription;
+  const starting = useRef(false);
+  async function start() {
+    if (starting.current || blocked) return;
+    starting.current = true;
+    try {
+      await confirmUpdate();
+    } finally {
+      starting.current = false;
+    }
+  }
   return (
-    <div className="system-update-page">
-      <section className="panel padded update-overview">
-        <div className="update-version-block">
-          <span>{it.currentVersion}</span>
-          <strong>v{version}</strong>
-          <small aria-live="polite">{checkDescription}</small>
-          {checkPhase === "up-to-date" && lastCheck && (
-            <small>
-              {it.updateCheckTime}: {lastCheck}
-            </small>
-          )}
-        </div>
-        <div className="update-primary-actions">
-          <Button
-            type="button"
-            variant="outline"
-            className="update-check-action"
-            disabled={checkPhase === "checking"}
-            onClick={() => void checkForUpdates()}
-          >
-            <RefreshCw
-              size={17}
-              className={checkPhase === "checking" ? "spin" : undefined}
-            />
-            {checkPhase === "checking"
-              ? it.checkingUpdates
-              : it.checkForUpdates}
-          </Button>
-          {info?.authRequired && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={authPending}
-              onClick={() => void beginGitHubLogin()}
-            >
-              <GitBranch size={18} />
-              {it.authorizeGitHub}
-            </Button>
-          )}
-        </div>
-      </section>
-
-      {(taskPhase === "starting" ||
-        taskPhase === "queued" ||
-        taskPhase === "verifying") && (
-        <p
-          className="message update-task-compact"
-          role="status"
-          aria-live="polite"
+    <div className="system-update-compact-content">
+      <p
+        className="system-update-compact-status"
+        role="status"
+        aria-live="polite"
+      >
+        {summary}
+      </p>
+      {(busy || completed) && (
+        <div
+          className={`update-progress-card${completed ? " update-result-card succeeded" : ""}`}
         >
-          {taskSummary(taskStatus, taskPhase, it)}
-          {taskPhase === "verifying" && (
+          {busy && (
             <>
-              <span>
-                {taskStatus?.manualReview
-                  ? it.updateManualReview
-                  : task.message === "update_status_no_progress"
-                    ? it.updateNoRecentProgress
-                    : taskStatus?.message}
-              </span>
-              <button
-                type="button"
-                className="update-diagnostics-toggle"
-                aria-expanded={diagnosticsOpen}
-                onClick={() => void loadDiagnostics()}
+              <div
+                className={`update-progress-track${progress === null || task.phase === "reconnecting" ? " indeterminate" : ""}`}
+                role="progressbar"
+                aria-label={summary}
+                aria-valuemin={
+                  progress !== null && task.phase !== "reconnecting"
+                    ? 0
+                    : undefined
+                }
+                aria-valuemax={
+                  progress !== null && task.phase !== "reconnecting"
+                    ? 100
+                    : undefined
+                }
+                aria-valuenow={
+                  progress !== null && task.phase !== "reconnecting"
+                    ? progress
+                    : undefined
+                }
               >
-                {it.updateLogDetails}
-              </button>
-              {diagnosticsOpen && (
-                <pre className="update-diagnostics">
-                  {diagnosticsLoading ? it.loading : diagnostics || ""}
-                </pre>
+                {progress !== null && task.phase !== "reconnecting" && (
+                  <span style={{ width: `${progress}%` }} />
+                )}
+              </div>
+              {progress !== null && task.phase !== "reconnecting" && (
+                <small>{progress}%</small>
+              )}
+              {task.phase === "reconnecting" && task.lastTrustedStatus && (
+                <small>
+                  {it.updateLastConfirmedStage}:{" "}
+                  {stageLabel(
+                    task.lastTrustedStatus.stage || "reading-release",
+                    it,
+                  )}
+                  {progress !== null ? ` · ${progress}%` : ""}
+                </small>
               )}
             </>
           )}
-        </p>
-      )}
-
-      {taskPhase === "interrupted" && (
-        <div className="message error update-task-compact" role="alert">
-          <span>
-            {taskStatus?.manualReview
-              ? it.updateManualReview
-              : it.updateInterrupted}
-            {taskStatus?.stage &&
-            !["starting", "queued"].includes(taskStatus.stage)
-              ? ` ${it.updateCurrentStage}: ${stageLabel(taskStatus.stage, it)}`
-              : ""}
-          </span>
-          <button
-            type="button"
-            className="update-diagnostics-toggle"
-            aria-expanded={diagnosticsOpen}
-            onClick={() => void loadDiagnostics()}
-          >
-            {it.updateLogDetails}
-          </button>
-          {diagnosticsOpen && (
-            <pre className="update-diagnostics">
-              {diagnosticsLoading ? it.loading : diagnostics || ""}
-            </pre>
+          {completed && (
+            <strong>v{taskStatus?.actualVersion || version}</strong>
           )}
         </div>
       )}
-
-      {taskPhase === "reconnecting" && (
-        <p
-          className="message update-task-compact"
-          role="status"
-          aria-live="polite"
-        >
-          {it.updateReconnecting}
+      {(startError || authError || failed) && (
+        <p role="alert" className="message error">
+          {startError ||
+            (authError
+              ? it.updateLoginFailed
+              : task.message?.startsWith("manager_command_failed:")
+                ? errorMessage(task.message, summary)
+                : summary)}
         </p>
       )}
-
-      {taskPhase === "superseded" && taskStatus && (
-        <div className="message success update-task-compact" role="status">
-          <span>{it.updateSuperseded}</span>
-          <button
+      {!busy && (
+        <div className="update-primary-actions">
+          <Button
             type="button"
-            className="update-diagnostics-toggle"
-            aria-expanded={diagnosticsOpen}
-            onClick={() => void loadDiagnostics()}
+            variant="outline"
+            className="update-check-action"
+            disabled={checkPhase === "checking"}
+            onClick={() => void checkForUpdates()}
           >
-            {it.updateLogDetails}
-          </button>
-          {diagnosticsOpen && (
-            <pre className="update-diagnostics">
-              {diagnosticsLoading ? it.loading : diagnostics || ""}
-            </pre>
-          )}
-        </div>
-      )}
-
-      <div className="system-update-feedback" aria-live="polite">
-        {(authMessage || authError || startError) && (
-          <p
-            className={`message ${authError || startError ? "error" : "success"}`}
-            role={authError || startError ? "alert" : "status"}
-          >
-            {authMessage ||
-              (startError === "target-changed"
-                ? it.updateTargetChanged
-                : startError === "not-installable"
-                  ? it.updateNotInstallable
-                  : startError === "task-in-progress"
-                    ? it.updateTaskStarting
-                    : startError === "task-verification-required"
-                      ? it.updateManualReview
-                      : startError || authError)}
-          </p>
-        )}
-        {githubAuth?.verificationUrl && (
-          <div className="github-auth-fallback panel padded">
-            <span>{it.updateLoginFallback}</span>
-            <div>
-              <Button asChild variant="outline">
-                <a
-                  href={githubAuth.verificationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <ExternalLink size={16} />
-                  {it.updateLoginOpenLink}
-                </a>
-              </Button>
+            <RefreshCw
+              size={17}
+              className={checkPhase === "checking" ? "spin" : undefined}
+            />
+            {checkPhase === "checking"
+              ? it.checkingUpdates
+              : it.checkForUpdates}
+          </Button>
+          {info?.updateAvailable &&
+            !info.notInstallable &&
+            !info.authRequired && (
               <Button
                 type="button"
-                variant="outline"
-                onClick={() =>
-                  void copyGitHubAuth(
-                    githubAuth.userCode || githubAuth.verificationUrl || "",
-                  )
-                }
-              >
-                <Copy size={16} />
-                {githubAuth.userCode || it.updateLoginCopyLink}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {showRelease && info?.latestVersion && (
-        <section className="panel padded update-release-card">
-          <div className="update-release-heading">
-            <div>
-              <span>{it.updateAvailableLabel}</span>
-              <strong>v{info.latestVersion}</strong>
-              {info.publishedAt && (
-                <small>
-                  {it.updatePublishedAt}:{" "}
-                  {new Intl.DateTimeFormat(
-                    locale === "zh" ? "zh-CN" : "it-IT",
-                    {
-                      dateStyle: "short",
-                    },
-                  ).format(new Date(info.publishedAt))}
-                </small>
-              )}
-              {checkPhase === "failed" && (
-                <small>
-                  {it.updateCheckStale.replace("{version}", info.latestVersion)}
-                </small>
-              )}
-            </div>
-            {!info.notInstallable && !confirmationOpen && (
-              <Button
-                type="button"
-                disabled={
-                  installBlocked ||
-                  checkPhase === "checking" ||
-                  info.authRequired
-                }
-                onClick={() => {
-                  onExpandedChange(true);
-                  setConfirmationOpen(true);
-                }}
+                disabled={blocked || checkPhase === "checking"}
+                onClick={() => void start()}
               >
                 <Download size={17} />
                 {it.updateNow}
               </Button>
             )}
-          </div>
-          <div className="update-release-notes">
-            <strong>{it.updateReleaseNotes}</strong>
-            <p>
-              {info.releaseNotes || info.releaseName || it.updateNoReleaseNotes}
-            </p>
-            {info.updateAvailable && installerReleaseUrl && (
-              <div className="update-manual-installer">
-                <Button asChild variant="outline">
-                  <a
-                    href={installerReleaseUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <ExternalLink size={16} />
-                    {it.updateManualInstaller}
-                  </a>
-                </Button>
-                <small>
-                  {it.updateManualInstallerHelp.replace(
-                    "{file}",
-                    `ngt-studio-windows-setup-v${info.latestVersion}.exe`,
-                  )}
-                </small>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {showProgress && trustedProgressStatus && (
-        <section className="panel padded update-progress-card">
-          <div
-            className="update-progress-summary"
-            role="status"
-            aria-live="polite"
-          >
-            <strong>{taskSummary(trustedProgressStatus, taskPhase, it)}</strong>
-            {trustedProgressStatus.targetVersion && (
-              <span>
-                {it.latestVersion}: v{trustedProgressStatus.targetVersion}
-              </span>
-            )}
-            {taskPhase === "reconnecting" && (
-              <small>
-                {it.updateLastConfirmedAt}:{" "}
-                {lastConfirmedAt || it.updateReconnecting}
-              </small>
-            )}
-            <span>
-              {taskPhase === "reconnecting"
-                ? it.updateLastConfirmedStage
-                : it.updateCurrentStage}
-              :{" "}
-              {trustedProgressStatus.stage === "installing" &&
-              trustedProgressStatus.installerPhase
-                ? (
-                    {
-                      unpacking:
-                        locale === "zh"
-                          ? "解压安装包"
-                          : "Estrazione del pacchetto",
-                      package_source_verification:
-                        locale === "zh"
-                          ? "校验安装包"
-                          : "Verifica del pacchetto",
-                      candidate_file_copy:
-                        locale === "zh" ? "复制候选文件" : "Copia dei file",
-                      candidate_verification:
-                        locale === "zh" ? "校验候选文件" : "Verifica dei file",
-                      stop_runtime:
-                        locale === "zh"
-                          ? "停止旧实例"
-                          : "Arresto della versione precedente",
-                      database_migration:
-                        locale === "zh"
-                          ? "迁移数据库"
-                          : "Migrazione del database",
-                      recovery:
-                        locale === "zh"
-                          ? "恢复安装"
-                          : "Ripristino dell’installazione",
-                    } as Record<string, string>
-                  )[trustedProgressStatus.installerPhase] ||
-                  stageLabel(trustedProgressStatus.stage, it)
-                : stageLabel(trustedProgressStatus.stage || "checking", it)}
-            </span>
-            {trustedProgressStatus.stage === "installing" &&
-              trustedProgressStatus.installerProgressAt && (
-                <small>
-                  {locale === "zh" ? "最近推进" : "Ultimo avanzamento"}:{" "}
-                  {formatTimestamp(
-                    trustedProgressStatus.installerProgressAt,
-                    locale,
-                  )}
-                  {typeof trustedProgressStatus.installerFiles === "number" &&
-                    ` · ${trustedProgressStatus.installerFiles} ${locale === "zh" ? "个文件" : "file"}`}
-                </small>
-              )}
-            {stepProgress && (
-              <>
-                <span>
-                  {it.updateStepsCompleted
-                    .replace("{completed}", String(stepProgress.completed))
-                    .replace("{total}", String(stepProgress.total))}
-                  {" · "}
-                  {it.updateStepsRemaining.replace(
-                    "{remaining}",
-                    String(stepProgress.remaining),
-                  )}
-                </span>
-                <small>{it.updateStepsProgressNote}</small>
-              </>
-            )}
-          </div>
-
-          {shouldShowDownloadProgress(trustedProgressStatus) && (
-            <div className="download-progress">
-              <div className="download-progress-heading">
-                <strong>
-                  {downloadComplete
-                    ? it.updateStageDownloaded
-                    : it.updateDownloading}
-                </strong>
-                <span>
-                  {progressKnown
-                    ? `${downloadComplete ? 100 : percentage}%`
-                    : it.updateIndeterminate}
-                </span>
-              </div>
-              <div
-                className={`update-progress-track${progressKnown ? "" : " indeterminate"}`}
-                role="progressbar"
-                aria-label={it.updateDownloading}
-                aria-valuemin={progressKnown ? 0 : undefined}
-                aria-valuemax={progressKnown ? 100 : undefined}
-                aria-valuenow={
-                  progressKnown
-                    ? downloadComplete
-                      ? 100
-                      : percentage
-                    : undefined
-                }
-              >
-                {progressKnown && (
-                  <span
-                    style={{
-                      width: `${downloadComplete ? 100 : percentage}%`,
-                    }}
-                  />
-                )}
-              </div>
-              <div className="download-progress-meta">
-                <span>
-                  {formatBytes(downloaded)}
-                  {total > 0 ? ` / ${formatBytes(total)}` : ""}
-                </span>
-                {!downloadComplete &&
-                  Boolean(trustedProgressStatus.bytesPerSecond) && (
-                    <span>
-                      {it.updateSpeed}:{" "}
-                      {formatBytes(trustedProgressStatus.bytesPerSecond)}/s
-                    </span>
-                  )}
-                {!downloadComplete &&
-                  Boolean(trustedProgressStatus.etaSeconds) && (
-                    <span>
-                      {it.updateEta}:{" "}
-                      {formatEta(trustedProgressStatus.etaSeconds || 0, it)}
-                    </span>
-                  )}
-              </div>
-            </div>
-          )}
-
-          {renderStages(trustedProgressStatus, taskPhase === "reconnecting")}
-
-          {taskPhase === "rolling-back" && (
-            <div className="update-recovery active" role="status">
-              <LoaderCircle className="spin" />
-              <span>{it.updateRollingBack}</span>
-            </div>
-          )}
-        </section>
-      )}
-
-      {shouldShowResult && taskStatus && (
-        <section className={`panel padded update-result-card ${taskPhase}`}>
-          <div className={`update-task-result ${taskPhase}`} role="status">
-            {taskPhase === "succeeded" ? (
-              <Check size={24} />
-            ) : (
-              <XCircle size={24} />
-            )}
-            <div>
-              <strong>{taskSummary(taskStatus, taskPhase, it)}</strong>
-              {taskPhase === "succeeded" ? (
-                <>
-                  <small>{it.updateSuccessVerified}</small>
-                  {taskStatus.previousVersion &&
-                    (taskStatus.actualVersion || taskStatus.currentVersion) && (
-                      <small>
-                        {it.updateVersionTransition
-                          .replace("{from}", `v${taskStatus.previousVersion}`)
-                          .replace(
-                            "{to}",
-                            `v${taskStatus.actualVersion || taskStatus.currentVersion}`,
-                          )}
-                      </small>
-                    )}
-                  {formatTimestamp(taskStatus.updatedAt, locale) && (
-                    <small>
-                      {it.updateCompletedAt}:{" "}
-                      {formatTimestamp(taskStatus.updatedAt, locale)}
-                    </small>
-                  )}
-                  {taskStatus.buildCommit && (
-                    <small>
-                      {it.updateBuildCommit}: {taskStatus.buildCommit}
-                    </small>
-                  )}
-                </>
-              ) : (
-                <>
-                  {taskStatus.currentVersion && (
-                    <small>
-                      {it.currentVersion}: v{taskStatus.currentVersion}
-                    </small>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-          {taskPhase !== "succeeded" && (
-            <button
-              type="button"
-              className="update-diagnostics-toggle"
-              aria-expanded={diagnosticsOpen}
-              onClick={() => void loadDiagnostics()}
-            >
-              {it.updateLogDetails}
-            </button>
-          )}
-          {taskPhase !== "succeeded" && diagnosticsOpen && (
-            <div className="update-diagnostics">
-              {taskStatus.executorConfirmed && renderStages(taskStatus)}
-              {taskStatus.message && <p>{taskStatus.message}</p>}
-              {taskStatus.recoveryMessage && (
-                <p>{taskStatus.recoveryMessage}</p>
-              )}
-              {taskStatus.buildCommit && (
-                <p>
-                  {it.updateBuildCommit}: {taskStatus.buildCommit}
-                </p>
-              )}
-              {taskStatus.installInstanceId && (
-                <p>
-                  {it.updateInstallInstance}: {taskStatus.installInstanceId}
-                </p>
-              )}
-              <pre>{diagnosticsLoading ? it.loading : diagnostics || ""}</pre>
-            </div>
-          )}
-        </section>
-      )}
-
-      <section
-        className={`panel padded settings-card ${settingsCardStyles.card} update-preferences`}
-      >
-        <div className={`settings-card-title ${settingsCardStyles.title}`}>
-          <h2>{it.updateSettings}</h2>
         </div>
-        <div
-          className={`settings-action ${settingsActionStyles.action} ${settingsActionStyles.updatePreference}`}
+      )}
+      {info?.updateAvailable && !busy && (
+        <small>
+          {locale === "zh"
+            ? "安装期间会短暂重启，请先保存编辑。"
+            : locale === "it"
+              ? "Salva le modifiche: durante l’installazione l’app verrà riavviata."
+              : "Save your changes: the app will briefly restart during installation."}
+        </small>
+      )}
+      {info?.authRequired && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={authPending}
+          onClick={() => void beginGitHubLogin()}
         >
-          <div>
-            <strong>{it.autoCheckUpdates}</strong>
-            <p>{it.autoCheckUpdatesHelp}</p>
-          </div>
-          <button
-            type="button"
-            className={`motion-switch ${motionSwitchStyles.switch}`}
-            role="switch"
-            aria-checked={autoCheck}
-            aria-label={it.autoCheckUpdates}
-            onClick={() => changeAutoCheck(!autoCheck)}
-          >
-            <span aria-hidden="true" />
-          </button>
-        </div>
-      </section>
-
-      {confirmationOpen && info?.latestVersion && (
-        <section className="panel padded update-confirmation-step">
-          <div className="update-confirmation-copy">
-            <span className="confirm-update-icon" aria-hidden="true">
-              <Download size={22} />
-            </span>
-            <div>
-              <h2>{it.updateConfirmTitle}</h2>
-              <p>{it.updateConfirm.replace("{version}", info.latestVersion)}</p>
-            </div>
-          </div>
-          <div className="dialog-actions">
+          <GitBranch size={17} />
+          {it.authorizeGitHub}
+        </Button>
+      )}
+      {githubAuth && (
+        <div role="status" className="github-auth-fallback">
+          <p>{authMessage}</p>
+          {githubAuth.userCode && (
             <Button
               type="button"
-              variant="cancel"
-              onClick={() => setConfirmationOpen(false)}
+              variant="outline"
+              onClick={() => void copyGitHubAuth(githubAuth.userCode!)}
             >
-              {it.cancel}
+              <Copy size={16} />
+              {githubAuth.userCode}
             </Button>
-            <Button type="button" onClick={() => void confirmUpdate()}>
-              <Download size={17} />
-              {it.updateNow}
-            </Button>
-          </div>
-        </section>
+          )}
+          {githubAuth.verificationUrl && (
+            <a
+              href={githubAuth.verificationUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {it.updateLoginOpenLink}
+            </a>
+          )}
+        </div>
+      )}
+      {(failed || startError) && (
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            className="update-diagnostics-toggle"
+            onClick={() => void loadDiagnostics()}
+          >
+            {it.updateLogDetails}
+          </Button>
+          {installerUrl && (
+            <a href={installerUrl} target="_blank" rel="noreferrer">
+              {it.updateManualInstaller}
+            </a>
+          )}
+        </>
+      )}
+      {diagnosticsOpen && (
+        <pre className="update-log">
+          {diagnosticsLoading ? it.checkingUpdates : diagnostics}
+        </pre>
       )}
     </div>
   );

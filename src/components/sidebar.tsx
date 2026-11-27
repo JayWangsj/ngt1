@@ -29,6 +29,7 @@ import { X } from "lucide-react";
 import { useMessages } from "./language";
 import { BrandLogo } from "./brand-logo";
 import { useUpdateState } from "./update-state";
+import { updateProgress } from "@/lib/system-update-state";
 import { SystemUpdate } from "./system-update";
 import updatePopoverStyles from "./system-update-popover.module.css";
 import {
@@ -55,7 +56,6 @@ export function Sidebar() {
   const [width, setWidth] = useState(240);
   const [collapsed, setCollapsed] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
-  const [updateExpanded, setUpdateExpanded] = useState(false);
   const [updatePosition, setUpdatePosition] = useState<UpdatePopoverPosition>({
     left: 260,
     top: 12,
@@ -88,14 +88,13 @@ export function Sidebar() {
 
   const closeUpdatePanel = useCallback(() => {
     setUpdateOpen(false);
-    setUpdateExpanded(false);
     window.requestAnimationFrame(() => updateEntry.current?.focus());
   }, []);
 
   const positionUpdatePanel = useCallback(() => {
     const button = updateEntry.current;
     const panel = updatePanel.current;
-    if (!button || !panel || updateExpanded) return;
+    if (!button || !panel) return;
     const header = panel.querySelector<HTMLElement>("header");
     const content = panel.querySelector<HTMLElement>(
       ".system-update-compact-content",
@@ -222,7 +221,7 @@ export function Sidebar() {
         ? current
         : next,
     );
-  }, [updateExpanded]);
+  }, []);
 
   const scheduleUpdatePosition = useCallback(() => {
     if (positionFrame.current !== null) return;
@@ -236,7 +235,6 @@ export function Sidebar() {
     const frame = window.requestAnimationFrame(() => {
       const url = new URL(window.location.href);
       if (url.searchParams.get("open-update") !== "1") return;
-      setUpdateExpanded(true);
       setUpdateOpen(true);
       url.searchParams.delete("open-update");
       window.history.replaceState(
@@ -257,7 +255,7 @@ export function Sidebar() {
     const button = updateEntry.current;
     const panel = updatePanel.current;
     const resizeObserver = new ResizeObserver(scheduleUpdatePosition);
-    if (!updateExpanded) {
+    {
       if (button) resizeObserver.observe(button);
       const sidebar = button?.closest(".sidebar");
       if (sidebar) resizeObserver.observe(sidebar);
@@ -275,7 +273,6 @@ export function Sidebar() {
     window.visualViewport?.addEventListener("resize", scheduleUpdatePosition);
     window.visualViewport?.addEventListener("scroll", scheduleUpdatePosition);
     const onPointerDown = (event: PointerEvent) => {
-      if (updateExpanded) return;
       const target = event.target;
       if (
         target instanceof Element &&
@@ -295,25 +292,9 @@ export function Sidebar() {
         closeUpdatePanel();
         return;
       }
-      if (!updateExpanded || event.key !== "Tab") return;
-      const focusable = updatePanel.current?.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!focusable?.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
-    const previousOverflow = document.body.style.overflow;
-    if (updateExpanded) document.body.style.overflow = "hidden";
     return () => {
       window.cancelAnimationFrame(focusFrame);
       if (positionFrame.current !== null) {
@@ -333,13 +314,11 @@ export function Sidebar() {
       );
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
-      document.body.style.overflow = previousOverflow;
     };
   }, [
     closeUpdatePanel,
     positionUpdatePanel,
     scheduleUpdatePosition,
-    updateExpanded,
     updateOpen,
   ]);
 
@@ -429,7 +408,9 @@ export function Sidebar() {
       case "rolling-back":
         return sidebarStatus.rollingBack;
       case "succeeded":
-        return it.updateSuccess;
+        return availableVersionLabel
+          ? sidebarStatus.available.replace("{version}", availableVersionLabel)
+          : it.updateSuccess;
       case "superseded":
         return it.updateSuperseded;
       case "failed":
@@ -472,6 +453,8 @@ export function Sidebar() {
     }
   })();
   const updateLabel = `${currentVersionLabel}: ${updateSummary}`;
+  const ringProgress =
+    task.phase === "reconnecting" ? null : updateProgress(task.status);
   const UpdateIcon = updateFailed
     ? CircleAlert
     : updateRunning
@@ -538,10 +521,41 @@ export function Sidebar() {
           }}
         >
           <span className="sidebar-update-icon" aria-hidden="true">
-            <UpdateIcon
-              size={19}
-              className={updateRunning ? "spin" : undefined}
-            />
+            {updateRunning ? (
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                className={ringProgress === null ? "spin" : undefined}
+              >
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  fill="none"
+                  stroke="currentColor"
+                  opacity="0.2"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  pathLength="100"
+                  strokeDasharray={`${ringProgress ?? 25} 100`}
+                  transform="rotate(-90 12 12)"
+                />
+              </svg>
+            ) : (
+              <UpdateIcon
+                size={19}
+                className={check.phase === "checking" ? "spin" : undefined}
+              />
+            )}
             {availableVersion && !updateRunning && !updateFailed && (
               <span className="sidebar-update-dot" />
             )}
@@ -575,31 +589,23 @@ export function Sidebar() {
       {updateOpen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            className={
-              updateExpanded ? updatePopoverStyles.backdrop : undefined
-            }
-          >
+          <div>
             <section
               ref={updatePanel}
-              className={`${updatePopoverStyles.panel} ${updateExpanded ? updatePopoverStyles.expanded : updatePopoverStyles.compact}`}
+              className={`${updatePopoverStyles.panel} ${updatePopoverStyles.compact}`}
               data-placement={updatePosition.placement}
               style={
-                updateExpanded
-                  ? undefined
-                  : ({
-                      left: updatePosition.left,
-                      top: updatePosition.top,
-                      maxHeight: updatePosition.maxHeight,
-                      "--anchor-offset": `${updatePosition.anchorOffset}px`,
-                    } as CSSProperties)
+                {
+                  left: updatePosition.left,
+                  top: updatePosition.top,
+                  maxHeight: updatePosition.maxHeight,
+                  "--anchor-offset": `${updatePosition.anchorOffset}px`,
+                } as CSSProperties
               }
               role="dialog"
-              aria-modal={updateExpanded || undefined}
               aria-labelledby="sidebar-update-title"
               onFocusCapture={(event) => {
                 if (
-                  !updateExpanded &&
                   event.target instanceof HTMLElement &&
                   event.target.matches(".update-check-action")
                 )
@@ -621,11 +627,7 @@ export function Sidebar() {
                   <X size={18} />
                 </button>
               </header>
-              <SystemUpdate
-                currentVersion={currentVersion}
-                expanded={updateExpanded}
-                onExpandedChange={setUpdateExpanded}
-              />
+              <SystemUpdate currentVersion={currentVersion} />
             </section>
           </div>,
           document.body,

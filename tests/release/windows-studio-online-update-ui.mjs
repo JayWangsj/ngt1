@@ -230,7 +230,6 @@ async function verifyInstalledBrowser(channel) {
       const summary = await success.innerText();
       if (
         !summary.includes(`v${expectedVersion}`) ||
-        !summary.toLowerCase().includes(expectedCommit.toLowerCase()) ||
         (await success.locator(".update-diagnostics-toggle").count()) !== 0
       ) {
         throw new Error(

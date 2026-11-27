@@ -1,7 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readFile,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { appVersion } from "./version";
@@ -348,32 +354,39 @@ function runManagerCommand(installRoot: string, args: string[]) {
   const managerPath = path.join(installRoot, "tools", "NGTManager.exe");
   if (!existsSync(managerPath))
     return Promise.reject(new Error("The installed Rust manager is missing."));
+  const diagnosticId = randomUUID();
   const resultPath = path.join(
     tmpdir(),
-    `ngt-manager-command-${randomUUID()}.txt`,
+    `ngt-manager-command-${diagnosticId}.txt`,
   );
   return new Promise<string>((resolve, reject) => {
     execFile(
       managerPath,
       [...args, "--result-file", resultPath],
       { timeout: 120_000, windowsHide: true },
-      (error) => {
+      (error, stdout, stderr) => {
         void (async () => {
           try {
             const result = await readFile(resultPath, "utf8");
             if (error || !result.startsWith("SUCCESS\n")) {
-              reject(
-                new Error(
-                  result.startsWith("ERROR\n")
-                    ? result.slice(6).trim()
-                    : error?.message || "The Rust manager command failed.",
-                ),
+              await mkdir(path.join(installRoot, "logs"), { recursive: true });
+              await appendFile(
+                path.join(installRoot, "logs", "update-manager.log"),
+                `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog(result.slice(0, 8192))}\n`,
               );
+              reject(new Error(`manager_command_failed:${diagnosticId}`));
               return;
             }
             resolve(result.slice(8).trim());
           } catch {
-            reject(error || new Error("The Rust manager returned no result."));
+            await mkdir(path.join(installRoot, "logs"), {
+              recursive: true,
+            }).catch(() => undefined);
+            await appendFile(
+              path.join(installRoot, "logs", "update-manager.log"),
+              `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog((stderr || stdout || "missing command result").slice(0, 8192))}\n`,
+            ).catch(() => undefined);
+            reject(new Error(`manager_command_failed:${diagnosticId}`));
           } finally {
             await unlink(resultPath).catch(() => undefined);
           }
