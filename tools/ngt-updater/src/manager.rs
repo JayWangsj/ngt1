@@ -6849,6 +6849,18 @@ fn validate_candidate(
             }
         };
         let health = wait_for_health(&mut application, version, None);
+        if let Err(error) = &health {
+            if let Some(logger) = manager_diagnostics(root) {
+                logger.record(
+                    DiagnosticComponent::Application,
+                    "error",
+                    "application.health_check.failed",
+                    "candidate-validation",
+                    "APPLICATION_HEALTH_FAILED",
+                );
+                logger.detail(DiagnosticComponent::Application, error.as_bytes());
+            }
+        }
         runtime_run.phase = "running".to_owned();
         write_runtime_run(root, &runtime_run)?;
         let mut children = RuntimeChildren {

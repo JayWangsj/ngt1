@@ -1368,6 +1368,45 @@ fn installation_state_summary(root: &Path) -> serde_json::Value {
     serde_json::Value::Object(safe)
 }
 
+fn candidate_runtime_summary(root: &Path) -> serde_json::Value {
+    let read = || -> Option<serde_json::Value> {
+        for directory in [root.join("state"), root.join("state/runtime")] {
+            let metadata = fs::symlink_metadata(directory).ok()?;
+            if !metadata.is_dir() || is_reparse(&metadata) {
+                return None;
+            }
+        }
+        let file = open_snapshot_file(&root.join("state/runtime/candidate-run.json")).ok()?;
+        if file.metadata().ok()?.len() > 16 * 1024 {
+            return None;
+        }
+        serde_json::from_reader(file.take(16 * 1024)).ok()
+    };
+    let Some(state) = read() else {
+        return serde_json::json!({"available": false});
+    };
+    let mut safe = serde_json::Map::new();
+    safe.insert("available".to_owned(), true.into());
+    for key in ["startedAtUtc", "endedAtUtc"] {
+        if let Some(value) = state[key].as_str() {
+            if chrono::DateTime::parse_from_rfc3339(value).is_ok() {
+                safe.insert(key.to_owned(), value.into());
+            }
+        }
+    }
+    for key in ["applicationExitCode", "databaseExitCode"] {
+        if let Some(value) = state[key].as_i64() {
+            safe.insert(key.to_owned(), value.into());
+        }
+    }
+    for key in ["applicationElapsedMs", "databaseElapsedMs"] {
+        if let Some(value) = state[key].as_u64() {
+            safe.insert(key.to_owned(), value.into());
+        }
+    }
+    serde_json::Value::Object(safe)
+}
+
 /// Creates a bounded, redacted diagnostics file without overwriting any path.
 pub fn export_diagnostics(root: &Path, output: &Path) -> io::Result<()> {
     export_diagnostics_with_installer_log(root, output, None)
@@ -1403,6 +1442,13 @@ pub fn export_diagnostics_with_installer_log(
         budget.append(format!("Exported UTC: {}\n\n", utc_now()).as_bytes())?;
         budget.append(b"INSTALLATION STATE (paths and raw error text omitted)\n")?;
         budget.append(format!("Transaction snapshot: {installation_state}\n\n").as_bytes())?;
+        budget.append(
+            format!(
+                "Candidate runtime snapshot: {}\n\n",
+                candidate_runtime_summary(root)
+            )
+            .as_bytes(),
+        )?;
         budget.append(b"FAILURE EVENTS\n")?;
         events.sort_by(|a, b| a.name.cmp(&b.name));
         let mut event_groups: HashMap<u64, Vec<DiagnosticEvent>> = HashMap::new();
@@ -2446,6 +2492,8 @@ fn safe_detail_category(line: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(line).to_ascii_lowercase();
     if text.contains("installer.language.restart.failed") {
         Some("LANGUAGE_RESTART_FAILED")
+    } else if text.contains("application exited before health validation") {
+        Some("APPLICATION_START_EXITED")
     } else if text.contains("release file inventory differs from its manifest") {
         Some("RELEASE_INVENTORY_MISMATCH")
     } else if text.contains("release file failed integrity verification") {
@@ -2692,7 +2740,9 @@ mod tests {
     #[test]
     fn export_unifies_safe_transaction_state_and_release_failure_reason() {
         let root = temp_root("safe-install-state");
-        fs::create_dir_all(root.join("state")).unwrap();
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
+        fs::write(root.join("state/runtime/candidate-run.json"),
+            br#"{"applicationExitCode":1,"databaseExitCode":0,"applicationElapsedMs":0,"databaseElapsedMs":415,"private":"secret"}"#).unwrap();
         fs::write(
             root.join("state/transaction.json"),
             serde_json::to_vec(&serde_json::json!({
@@ -2704,6 +2754,18 @@ mod tests {
         ).unwrap();
         let logs =
             LogSession::start(&root, "current-attempt", "2.0.25", LogOwner::Manager).unwrap();
+        logs.detail(Component::Application, b"ENOENT private-customer\n");
+        logs.record(
+            Component::Application,
+            "error",
+            "application.health_check.failed",
+            "candidate-validation",
+            "APPLICATION_HEALTH_FAILED",
+        );
+        logs.detail(
+            Component::Application,
+            b"Application exited before health validation (code 1).\n",
+        );
         logs.detail(Component::Installer, b"Release file inventory differs from its manifest (unexpected: C:\\private-customer\\secret.txt).\n");
         logs.record(
             Component::Installer,
@@ -2721,6 +2783,10 @@ mod tests {
         assert!(text.contains("\"stage\":\"committed\""));
         assert!(text.contains("\"migrationStarted\":true"));
         assert!(text.contains("safe error category: RELEASE_INVENTORY_MISMATCH"));
+        assert!(text.contains("\"applicationExitCode\":1"));
+        assert!(text.contains("\"databaseExitCode\":0"));
+        assert!(text.contains("safe error category: COMPONENT_MISSING"));
+        assert!(text.contains("safe error category: APPLICATION_START_EXITED"));
         assert!(!text.contains("private-customer"));
         assert!(!text.contains("secret"));
         fs::remove_file(output).unwrap();
