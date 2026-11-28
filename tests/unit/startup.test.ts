@@ -395,8 +395,14 @@ describe("Windows persistent startup", () => {
     expect(acceptanceCoordinator).toContain("disagrees with process exit code");
     expect(runner).toContain("Remove-LocalUser -Name $userName");
     expect(workflow).toContain("./.github/actions/windows-studio-acceptance");
-    expect(workflow).toContain("acceptance: online-update");
-    expect(workflow).toContain("acceptance: installer");
+    expect(workflow).toContain("acceptance: production-update");
+    const ready = await readFile(
+      ".github/workflows/windows-studio-release-ready.yml",
+      "utf8",
+    );
+    expect(ready).toContain("acceptance: online-update");
+    expect(ready).toContain("acceptance: installer");
+    expect(installerAcceptance).toContain("windows-studio-start-update-ui.mjs");
     expect(acceptanceAction).toContain(
       "run-windows-studio-acceptance-as-standard-user.ps1 -Acceptance ${{ inputs.acceptance }}",
     );
@@ -826,7 +832,8 @@ describe("Windows persistent startup", () => {
     expect(packager).toContain('"NGTManager.exe"');
     expect(packager).toContain('"NGTUpdater.exe"');
     expect(buildAction).toContain("build-windows-studio-installer.ps1");
-    expect(workflow).toContain(
+    expect(workflow).toContain("actions/download-artifact@v4");
+    expect(workflow).not.toContain(
       "./.github/actions/build-windows-studio-candidate",
     );
     expect(icon.readUInt16LE(0)).toBe(0);
@@ -851,7 +858,9 @@ describe("Windows persistent startup", () => {
       "\nfunction PhaseDescription",
       initializeStart,
     );
-    const initialize = installer.slice(initializeStart, initializeEnd);
+    const initialize = installer
+      .slice(initializeStart, initializeEnd)
+      .replace(/\r\n/g, "\n");
     expect(initialize).toContain(
       "#ifdef DesktopUiTest\n  if True then\n#else\n  if not WizardSilent then\n#endif\n  begin",
     );

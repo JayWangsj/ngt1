@@ -20,7 +20,7 @@ if (configStart < 0 || configEnd < 0) {
 const nextConfig = JSON.parse(
   serverSource.slice(configStart + configStartMarker.length, configEnd),
 );
-const buildDirectory = resolve(projectRoot, nextConfig.distDir ?? ".next");
+const buildDirectory = resolve(projectRoot, ".next");
 const standaloneBuildDirectory = resolve(
   standaloneRoot,
   nextConfig.distDir ?? ".next",
@@ -39,6 +39,10 @@ await verifyWindowsStudioStaticAssets({
   standaloneBuildDirectory,
   standaloneRoot,
 });
+if (process.argv.includes("--verify-only")) {
+  console.log("Packaged application startup verified.");
+  process.exit(0);
+}
 const child = fork(".next/standalone/server.js", [], {
   execArgv: [
     "--require",

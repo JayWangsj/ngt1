@@ -415,6 +415,8 @@ if (Test-Path -LiteralPath $archive) {
 }
 Push-Location -LiteralPath $stage
 try {
+  & (Join-Path $runtimeDirectory "node.exe") "./scripts/start.mjs" --verify-only
+  if ($LASTEXITCODE -ne 0) { throw "Packaged application startup validation failed." }
   & tar.exe -a -c -f $archive .
   if ($LASTEXITCODE -ne 0) { throw "Studio archive creation failed." }
 } finally {

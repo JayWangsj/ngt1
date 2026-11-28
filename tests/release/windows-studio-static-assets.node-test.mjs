@@ -1,12 +1,69 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { verifyWindowsStudioStaticAssets } from "../../scripts/verify-windows-studio-static-assets.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+for (const distDir of [".next", ".local/candidate-build"]) {
+  test(`packaged startup validates ${distDir} without starting a server`, async (t) => {
+    const fixture = await makeFixture(t);
+    const standalone = path.join(fixture.root, ".next/standalone");
+    if (distDir !== ".next") {
+      await mkdir(path.dirname(path.join(standalone, distDir)), {
+        recursive: true,
+      });
+      await rename(
+        path.join(standalone, ".next"),
+        path.join(standalone, distDir),
+      );
+    }
+    await writeFile(
+      path.join(standalone, "server.js"),
+      `const nextConfig = ${JSON.stringify({ distDir })}\n\nprocess.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(nextConfig);\nthrow new Error("Server must not start during verification");`,
+    );
+    const scripts = path.join(fixture.root, "scripts");
+    await mkdir(scripts);
+    for (const name of [
+      "start.mjs",
+      "verify-windows-studio-static-assets.mjs",
+    ]) {
+      await copyFile(
+        new URL(`../../scripts/${name}`, import.meta.url),
+        path.join(scripts, name),
+      );
+    }
+    const result = spawnSync(
+      process.execPath,
+      [path.join(scripts, "start.mjs"), "--verify-only"],
+      {
+        cwd: fixture.root,
+        env: {
+          ...process.env,
+          NGT_STUDIO_ROOT: fixture.root,
+          NGT_ENV_FILE: path.join(fixture.root, "missing.env"),
+        },
+        encoding: "utf8",
+        timeout: 10000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Packaged application startup verified/);
+  });
+}
 
 async function makeFixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ngt-static-assets-test-"));
