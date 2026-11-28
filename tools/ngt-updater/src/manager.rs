@@ -2180,11 +2180,7 @@ impl SessionEndNotifier {
                     .encode_utf16()
                     .chain(Some(0))
                     .collect();
-                let title = runtime_ui_text(
-                    "NGTManager 正在启动",
-                    "Avvio di NGTManager",
-                    "NGTManager is starting",
-                );
+                let (title, heading_text) = runtime_ui_operation_text(false);
                 let instance =
                     windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
                 let mut class: WNDCLASSW = std::mem::zeroed();
@@ -2320,11 +2316,6 @@ impl SessionEndNotifier {
                     std::ptr::null_mut(),
                     instance,
                     std::ptr::null(),
-                );
-                let heading_text = runtime_ui_text(
-                    "正在启动工作台",
-                    "Avvio dell'area di lavoro",
-                    "Starting your workspace",
                 );
                 let heading = CreateWindowExW(
                     0,
@@ -3291,6 +3282,14 @@ unsafe extern "system" fn session_end_window_proc(
         }
         RUNTIME_UI_PHASE_MESSAGE => {
             let phase = wparam;
+            let (title, heading_text) =
+                runtime_ui_operation_text(phase == RUNTIME_UI_PHASE_EXITING);
+            SetWindowTextW(window, title.as_ptr());
+            let heading =
+                RUNTIME_UI_HEADING.load(Ordering::SeqCst) as windows_sys::Win32::Foundation::HWND;
+            if !heading.is_null() {
+                SetWindowTextW(heading, heading_text.as_ptr());
+            }
             RUNTIME_UI_PHASE_STARTED_TICK.store(
                 windows_sys::Win32::System::SystemInformation::GetTickCount64(),
                 Ordering::SeqCst,
@@ -3455,6 +3454,33 @@ fn runtime_ui_text(zh: &str, it: &str, en: &str) -> Vec<u16> {
         _ => en,
     };
     value.encode_utf16().chain(Some(0)).collect()
+}
+
+#[cfg(windows)]
+fn runtime_ui_operation_text(exiting: bool) -> (Vec<u16>, Vec<u16>) {
+    if exiting {
+        (
+            runtime_ui_text(
+                "NGTManager 正在退出",
+                "Chiusura di NGTManager",
+                "NGTManager is exiting",
+            ),
+            runtime_ui_text("正在安全退出", "Chiusura sicura", "Exiting safely"),
+        )
+    } else {
+        (
+            runtime_ui_text(
+                "NGTManager 正在启动",
+                "Avvio di NGTManager",
+                "NGTManager is starting",
+            ),
+            runtime_ui_text(
+                "正在启动工作台",
+                "Avvio dell'area di lavoro",
+                "Starting your workspace",
+            ),
+        )
+    }
 }
 
 #[cfg(windows)]
@@ -11109,6 +11135,22 @@ mod tests {
                 std::ptr::null(),
             );
             assert!(!window.is_null());
+            let static_class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+            let heading = CreateWindowExW(
+                0,
+                static_class.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                16,
+                16,
+                window,
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            RUNTIME_UI_HEADING.store(heading as isize, Ordering::SeqCst);
             sender
                 .send((
                     window as isize,
@@ -11127,7 +11169,16 @@ mod tests {
         let previous_healthy = RUNTIME_HEALTHY.load(Ordering::SeqCst);
         RUNTIME_UI_WINDOW.store(window, Ordering::SeqCst);
         assert_ne!(unsafe { IsWindowVisible(window as _) }, 0);
+        update_runtime_ui_phase(RUNTIME_UI_PHASE_EXITING);
+        let read_text = |window| unsafe {
+            let mut text = vec![0; GetWindowTextLengthW(window) as usize + 1];
+            GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32);
+            text
+        };
+        let exit_title = read_text(window as _);
+        let exit_heading = read_text(RUNTIME_UI_HEADING.load(Ordering::SeqCst) as _);
         update_runtime_ui_phase(RUNTIME_UI_PHASE_HEALTH);
+        let startup_title = read_text(window as _);
         let completed = complete_and_hide_runtime_ui();
         let mut result = 0usize;
         unsafe {
@@ -11142,10 +11193,24 @@ mod tests {
             )
         };
         let hidden = unsafe { IsWindowVisible(window as _) } == 0;
+        RUNTIME_UI_HEADING.store(0, Ordering::SeqCst);
         RUNTIME_UI_WINDOW.store(0, Ordering::SeqCst);
         unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
         owner.join().unwrap();
         RUNTIME_HEALTHY.store(previous_healthy, Ordering::SeqCst);
+        assert_eq!(
+            exit_title,
+            runtime_ui_text(
+                "NGTManager 正在退出",
+                "Chiusura di NGTManager",
+                "NGTManager is exiting"
+            )
+        );
+        assert_eq!(
+            exit_heading,
+            runtime_ui_text("正在安全退出", "Chiusura sicura", "Exiting safely")
+        );
+        assert_eq!(startup_title, runtime_ui_operation_text(false).0);
         assert!(
             completed,
             "startup handoff was not acknowledged by the owner thread"
