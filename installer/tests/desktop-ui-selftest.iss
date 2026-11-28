@@ -1,4 +1,4 @@
-{ Compiled only with /DDesktopUiTest; exits before any installation transaction. }
+﻿{ Compiled only with /DDesktopUiTest; exits before any installation transaction. }
 procedure FinishUiTest(Code: Integer);
   external 'ExitProcess@kernel32.dll stdcall';
 
@@ -135,55 +135,28 @@ begin
   CheckRoundCard(FinishInfo);
 end;
 
-procedure CheckLanguageDialog;
-var
-  Form: TSetupForm;
-  PreviewPath: String;
-  PreviewUntil: Int64;
-begin
-  Form := CreateLanguageDialog;
-  try
-    CheckUi(Form.Color = clWhite, 'Language dialog must use the wizard page surface');
-    CheckUi(LanguageChoice.Color = $00F7FAFB, 'Language selector surface');
-    CheckUi(LanguageChoice.Left >= ScaleX(156), 'Language dialog missing brand rail');
-    CheckUi(LanguageChoice.Left + LanguageChoice.Width <= Form.ClientWidth - ScaleX(16), 'Language selector overflows');
-    CheckUi(LanguageChoice.Top + LanguageChoice.Height < LanguageAccept.Top, 'Language selector overlaps footer');
-    CheckUi(LanguageAccept.Height = WizardForm.NextButton.Height, 'Language and wizard button sizes differ');
-    SendMessage(LanguageAccept.Handle, $00F4, 1, 1);
-    CheckUi((GetWindowLong(LanguageAccept.Handle, -16) and $000F) = $000B, 'Language default button lost branding');
-    SendMessage(LanguageCancel.Handle, $0200, 0, 0);
-    CheckUi(HoveredBrandButton = LanguageCancel.Handle, 'Language cancel hover missing');
-    SendMessage(LanguageCancel.Handle, $02A3, 0, 0);
-    PreviewPath := ExpandConstant('{param:UiPreview|}');
-    if PreviewPath <> '' then
-    begin
-      Form.Show;
-      ProcessWizardMessages;
-      RedrawWindow(Form.Handle, 0, 0, $0185);
-      SaveStringToFile(PreviewPath, IntToStr(Form.Handle), False);
-      PreviewUntil := GetTickCount64 + 10000;
-      while GetTickCount64 < PreviewUntil do
-      begin
-        ProcessWizardMessages;
-        Sleep(20);
-      end;
-    end;
-  finally
-    SetWindowLong(Form.Handle, -4, OriginalLanguageProc);
-    OriginalLanguageProc := 0; LanguageDialogHandle := 0;
-    Form.Free;
-  end;
-end;
+function TestUserUILanguage: Integer;
+  external 'GetUserDefaultUILanguage@kernel32.dll stdcall';
 
 procedure RunDesktopUiSelfTests;
 var
   Tick: Int64;
   Phases: TArrayOfString;
   I, Loads, Layouts: Integer;
-  Output: String;
+  Output, ExpectedLanguage: String;
+  LanguageId: Integer;
 begin
   Output := ExpandConstant('{param:UiTestResult|}');
   try
+    ExpectedLanguage := ExpandConstant('{param:UiExpectedLanguage|}');
+    if ExpectedLanguage = '' then
+    begin
+      LanguageId := TestUserUILanguage;
+      ExpectedLanguage := 'english';
+      if (LanguageId and $03FF) = $0010 then ExpectedLanguage := 'italian';
+      if (LanguageId = $0804) or (LanguageId = $1004) then ExpectedLanguage := 'chinesesimplified';
+    end;
+    CheckUi(ActiveLanguage = ExpectedLanguage, 'Unexpected installation language');
     CheckUi(InstallRail.Parent = WizardForm, 'Brand rail must extend through the footer');
     CheckUi(InstallRail.Height = WizardForm.ClientHeight, 'Brand rail height');
     if not CompactDesktopLayout then CheckUi(WizardForm.Bevel.Left = ScaleX(144), 'Footer separator crosses the rail');
@@ -236,9 +209,8 @@ begin
     ManagerOutput('NGT_PROGRESS|' + AttemptId + '|package_source_verification|42|42|0|12|120|20|200', False, False);
     CheckUi(not InstallMetrics.Visible, 'Progress redraw revealed hidden metrics');
     InstallMetrics.Visible := True;
-    CheckLanguageDialog;
     CheckCompactLayouts;
-    SaveStringToFile(Output, 'PASS: stable heartbeat rendering, button hover/pressed/default styles, branded language dialog, progress, card corners, compact layouts and minimize/restore', False);
+    SaveStringToFile(Output, 'PASS: stable heartbeat rendering, button hover/pressed/default styles, automatic language selection, progress, card corners, compact layouts and minimize/restore', False);
     FinishUiTest(0);
   except
     SaveStringToFile(Output, 'FAIL: ' + GetExceptionMessage, False);

@@ -27,9 +27,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Inno desktop UI self-test compilation failed.'
 $previousLocalAppData = $env:LOCALAPPDATA
 try {
   $env:LOCALAPPDATA = Join-Path $testRoot 'profile'
-  foreach ($language in @('english', 'italian', 'chinesesimplified')) {
+  foreach ($language in @('english', 'italian', 'chinesesimplified', 'automatic', 'automatic-silent')) {
     $result = Join-Path $testRoot ($language + '.txt')
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/LANG=$language", ('/UiTestResult="' + $result + '"'))
+    $arguments = @('/SUPPRESSMSGBOXES', ('/UiTestResult="' + $result + '"'))
+    if ($language -ne 'automatic') { $arguments += '/VERYSILENT' }
+    if (-not $language.StartsWith('automatic')) {
+      $arguments += @("/LANG=$language", "/UiExpectedLanguage=$language")
+    }
     $process = Start-Process -FilePath (Join-Path $testRoot "ngt-studio-windows-setup-v$version.exe") `
       -ArgumentList $arguments -PassThru -WindowStyle Hidden
     if (-not $process.WaitForExit(15000)) { throw "UI self-test timed out: $language" }

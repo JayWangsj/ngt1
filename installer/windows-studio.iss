@@ -47,6 +47,8 @@ Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+UsePreviousLanguage=no
 DefaultDialogFontName=Segoe UI
 CloseApplications=no
 RestartApplications=no
@@ -180,10 +182,7 @@ var
   MetricIcons: array[0..2] of TBitmapImage;
   MetricDividers: array[0..1] of TPanel;
   MetricSurface: TPanel;
-  OriginalWizardProc, OriginalLanguageProc: LongInt;
-  LanguageDialogHandle: HWND;
-  LanguageAccept, LanguageCancel: TNewButton;
-  LanguageChoice: TNewComboBox;
+  OriginalWizardProc: LongInt;
   HoveredBrandButton: HWND;
   BrandButtonCallback: LongInt;
   CurrentStageIcon: String;
@@ -323,24 +322,14 @@ var
   Item: TButtonDrawItem;
   Button: TNewButton;
   Primary: Boolean;
-  Previous: LongInt;
   Background: TColor;
 begin
-  if Wnd = LanguageDialogHandle then begin Previous := OriginalLanguageProc; Background := $00F7FAFB; end
-  else begin Previous := OriginalWizardProc; Background := WizardForm.Color; end;
+  Background := WizardForm.Color;
   if Msg = $002B then
   begin
     ReadDrawItem(Item, LParam, SizeOf(Item)); Button := nil; Primary := False;
-    if Wnd = LanguageDialogHandle then
-    begin
-      if Item.Window = LanguageAccept.Handle then begin Button := LanguageAccept; Primary := True; end
-      else if Item.Window = LanguageCancel.Handle then Button := LanguageCancel;
-    end
-    else
-    begin
-      if Item.Window = WizardForm.NextButton.Handle then begin Button := WizardForm.NextButton; Primary := True; end
-      else if Item.Window = WizardForm.CancelButton.Handle then Button := WizardForm.CancelButton;
-    end;
+    if Item.Window = WizardForm.NextButton.Handle then begin Button := WizardForm.NextButton; Primary := True; end
+    else if Item.Window = WizardForm.CancelButton.Handle then Button := WizardForm.CancelButton;
     if Button <> nil then
     begin
       if HoveredBrandButton = Button.Handle then Item.State := Item.State or $0040;
@@ -348,7 +337,7 @@ begin
       Result := 1; Exit;
     end;
   end;
-  Result := CallWindowProc(Previous, Wnd, Msg, WParam, LParam);
+  Result := CallWindowProc(OriginalWizardProc, Wnd, Msg, WParam, LParam);
   if (Msg = $0232) or (Msg = $001A) then
   begin
     FitDesktopWindow(Wnd);
@@ -1137,159 +1126,6 @@ begin
     if not (((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
       ((C >= '0') and (C <= '9')) or (C = '-')) then
       Result := False;
-  end;
-end;
-
-function CreateLanguageDialog: TSetupForm;
-var
-  Form: TSetupForm;
-  Rail, Footer, Capsule: TPanel;
-  Logo, Decoration: TBitmapImage;
-  Title, Description, Version, Eyebrow: TNewStaticText;
-  LeftEdge: Integer;
-  Compact: Boolean;
-begin
-  ExtractTemporaryFile('ngt-studio-installer.bmp');
-  ExtractTemporaryFile('ngt-studio-installer-white.bmp');
-  ExtractTemporaryFile('ngt-studio-installer-rail.bmp');
-  Form := CreateCustomForm(480, 220, True, True);
-  Form.Width := ScaleX(480); Form.Height := ScaleY(220);
-  Form.Caption := 'NGTManager'; Form.Color := clWhite;
-  Form.Font.Name := 'Segoe UI'; Form.Font.Size := 10;
-  Form.BorderIcons := [biSystemMenu];
-  FitDesktopWindow(Form.Handle);
-  Compact := Form.ClientWidth < ScaleX(440);
-  LeftEdge := ScaleX(156);
-  if Compact then LeftEdge := ScaleX(16);
-  Rail := TPanel.Create(Form); Rail.Parent := Form;
-  Rail.SetBounds(0, 0, ScaleX(136), Form.ClientHeight);
-  Rail.BevelOuter := bvNone; Rail.ParentBackground := False; Rail.Color := $00F7FAFB;
-  Rail.Anchors := [akLeft, akTop, akBottom]; Rail.Visible := not Compact;
-  Decoration := TBitmapImage.Create(Form); Decoration.Parent := Rail;
-  Decoration.SetBounds(0, 0, Rail.Width, Rail.Height); Decoration.Align := alClient; Decoration.Stretch := True;
-  Decoration.Bitmap.LoadFromFile(ExpandConstant('{tmp}\ngt-studio-installer-rail.bmp'));
-  Logo := TBitmapImage.Create(Form); Logo.Parent := Rail;
-  Logo.SetBounds(ScaleX(20), ScaleY(20), ScaleX(40), ScaleY(40)); Logo.Stretch := True;
-  Logo.Bitmap.LoadFromFile(ExpandConstant('{tmp}\ngt-studio-installer.bmp'));
-  Title := TNewStaticText.Create(Form); Title.Parent := Rail;
-  Title.SetBounds(ScaleX(12), ScaleY(72), ScaleX(120), ScaleY(24)); Title.Caption := 'NGTManager';
-  Title.Font.Size := 14; Title.Font.Style := [fsBold]; Title.Font.Color := $001F2729;
-  Capsule := TPanel.Create(Form); Capsule.Parent := Rail;
-  Capsule.SetBounds(ScaleX(12), ScaleY(102), ScaleX(64), ScaleY(22));
-  Capsule.BevelOuter := bvNone; Capsule.ParentBackground := False; Capsule.Color := $00EAF6FB;
-  ApplyRoundedCard(Capsule);
-  Version := TNewStaticText.Create(Form); Version.Parent := Capsule;
-  Version.SetBounds(ScaleX(8), ScaleY(2), ScaleX(54), ScaleY(18)); Version.Caption := 'v{#AppVersion}';
-  Version.Font.Size := 9; Version.Font.Color := $00576D70;
-  Eyebrow := TNewStaticText.Create(Form); Eyebrow.Parent := Form;
-  Eyebrow.SetBounds(LeftEdge, ScaleY(16), Form.ClientWidth - LeftEdge - ScaleX(16), ScaleY(18));
-  Eyebrow.Caption := UiText('安装', 'INSTALLAZIONE', 'INSTALLATION');
-  Eyebrow.Font.Size := 9; Eyebrow.Font.Style := [fsBold]; Eyebrow.Font.Color := $0000789D;
-  Description := TNewStaticText.Create(Form); Description.Parent := Form;
-  Description.SetBounds(LeftEdge, ScaleY(42), Form.ClientWidth - LeftEdge - ScaleX(16), ScaleY(48));
-  Description.Anchors := [akLeft, akTop, akRight];
-  Description.Caption := UiText('选择安装语言', 'Scegli la lingua di installazione', 'Choose your installation language');
-  Description.Font.Size := 13; Description.Font.Style := [fsBold]; Description.Font.Color := $001F2729;
-  LanguageChoice := TNewComboBox.Create(Form); LanguageChoice.Parent := Form;
-  LanguageChoice.Style := csDropDownList; LanguageChoice.Color := $00F7FAFB;
-  LanguageChoice.SetBounds(LeftEdge, ScaleY(96), Form.ClientWidth - LeftEdge - ScaleX(16), ScaleY(26));
-  LanguageChoice.Anchors := [akLeft, akTop, akRight];
-  LanguageChoice.Items.Add('简体中文'); LanguageChoice.Items.Add('Italiano'); LanguageChoice.Items.Add('English');
-  LanguageChoice.ItemIndex := 2;
-  if ActiveLanguage = 'chinesesimplified' then LanguageChoice.ItemIndex := 0;
-  if ActiveLanguage = 'italian' then LanguageChoice.ItemIndex := 1;
-  Footer := TPanel.Create(Form); Footer.Parent := Form;
-  Footer.SetBounds(LeftEdge - ScaleX(20), Form.ClientHeight - ScaleY(48), Form.ClientWidth - LeftEdge + ScaleX(20), ScaleY(1));
-  if Compact then Footer.Left := 0;
-  Footer.Anchors := [akLeft, akRight, akBottom]; Footer.BevelOuter := bvNone; Footer.Color := $00E4E9EC;
-  LanguageCancel := TNewButton.Create(Form); LanguageCancel.Parent := Form;
-  LanguageCancel.SetBounds(Form.ClientWidth - ScaleX(116), Form.ClientHeight - ScaleY(39), ScaleX(100), ScaleY(30));
-  LanguageCancel.Anchors := [akRight, akBottom];
-  LanguageCancel.Caption := UiText('取消', 'Annulla', 'Cancel'); LanguageCancel.Cancel := True; LanguageCancel.ModalResult := mrCancel;
-  LanguageAccept := TNewButton.Create(Form); LanguageAccept.Parent := Form;
-  LanguageAccept.SetBounds(LanguageCancel.Left - ScaleX(108), LanguageCancel.Top, ScaleX(100), ScaleY(30));
-  LanguageAccept.Anchors := [akRight, akBottom];
-  LanguageAccept.Caption := UiText('继续', 'Continua', 'Continue'); LanguageAccept.Default := True; LanguageAccept.ModalResult := mrOk;
-  LanguageDialogHandle := Form.Handle;
-  OriginalLanguageProc := SetWindowLong(Form.Handle, -4, CreateCallback(@BrandButtonWindowProc));
-  if HighContrastActive then
-  begin
-    Form.Color := clWindow; Rail.Color := clWindow; Decoration.Visible := False;
-    Capsule.Color := clWindow; LanguageChoice.Color := clWindow;
-    Title.Font.Color := clWindowText; Version.Font.Color := clWindowText;
-    Eyebrow.Font.Color := clWindowText; Description.Font.Color := clWindowText;
-  end
-  else
-  begin
-    UseBrandButton(LanguageAccept); UseBrandButton(LanguageCancel);
-  end;
-  Result := Form;
-end;
-
-function InitializeSetup: Boolean;
-var
-  Form: TSetupForm;
-  SelectedLanguage, Arguments, Argument, SourcePath, LanguageLog: String;
-  I, ResultCode: Integer;
-begin
-  Result := True;
-  if WizardSilent or (ExpandConstant('{param:NGTLanguageSelected|0}') = '1') then Exit;
-  for I := 1 to ParamCount do
-    if Pos('/lang=', Lowercase(ParamStr(I))) = 1 then Exit;
-  Form := CreateLanguageDialog;
-  try
-    while True do
-    begin
-      if Form.ShowModal <> mrOk then
-      begin
-        Result := False;
-        Exit;
-      end;
-      case LanguageChoice.ItemIndex of
-        0: SelectedLanguage := 'chinesesimplified';
-        1: SelectedLanguage := 'italian';
-      else
-        SelectedLanguage := 'english';
-      end;
-      if SelectedLanguage = ActiveLanguage then Exit;
-      Arguments := '';
-      for I := 1 to ParamCount do
-      begin
-        Argument := ParamStr(I);
-        if (Pos('/lang=', Lowercase(Argument)) <> 1) and
-          (Pos('/ngtlanguageselected=', Lowercase(Argument)) <> 1) then
-          Arguments := Arguments + ' ' + AddQuotes(Argument);
-      end;
-      SourcePath := ExpandConstant('{srcexe}');
-      LanguageAccept.Enabled := False;
-      LanguageCancel.Enabled := False;
-      ResultCode := 2;
-      if FileExists(SourcePath) and Exec(SourcePath, Arguments + ' /LANG=' + SelectedLanguage +
-        ' /NGTLanguageSelected=1', ExtractFileDir(SourcePath), SW_SHOWNORMAL, ewNoWait, ResultCode) then
-      begin
-        Log('installer.language.restart.completed language=' + SelectedLanguage);
-        Result := False;
-        Exit;
-      end;
-      Log('installer.language.restart.failed language=' + SelectedLanguage + ' win32=' + IntToStr(ResultCode));
-      LanguageLog := ExpandConstant('{localappdata}\NGTManager\logs\installer-language.log');
-      if ForceDirectories(ExtractFileDir(LanguageLog)) then
-        SaveStringToFile(LanguageLog, 'installer.language.restart.failed language=' + SelectedLanguage +
-          ' win32=' + IntToStr(ResultCode) + #13#10, True);
-      MsgBox(UiText('无法切换安装语言，请重试。错误编号：',
-        'Impossibile cambiare lingua. Riprova. Codice errore: ',
-        'Unable to switch language. Please retry. Error code: ') + IntToStr(ResultCode), mbError, MB_OK);
-      LanguageAccept.Enabled := True;
-      LanguageCancel.Enabled := True;
-    end;
-  finally
-    if OriginalLanguageProc <> 0 then
-    begin
-      SetWindowLong(Form.Handle, -4, OriginalLanguageProc);
-      OriginalLanguageProc := 0;
-      LanguageDialogHandle := 0;
-    end;
-    Form.Free;
   end;
 end;
 
