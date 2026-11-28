@@ -359,7 +359,9 @@ try {
       if ($BaselineVersion -ne "2.0.26") { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
       $baselineUrl = "https://github.com/JayWangsj/ngt1/releases/download/v$BaselineVersion/$baselineName"
       Invoke-WebRequest -Uri $baselineUrl -OutFile $baselinePath -UseBasicParsing
-      $checksum = (Invoke-WebRequest -Uri ($baselineUrl + ".sha256") -UseBasicParsing).Content.Trim()
+      $checksumPath = $baselinePath + ".sha256"
+      Invoke-WebRequest -Uri ($baselineUrl + ".sha256") -OutFile $checksumPath -UseBasicParsing
+      $checksum = (Get-Content -LiteralPath $checksumPath -Raw).Trim()
       $checksumMatch = [regex]::Match($checksum, '^([a-fA-F0-9]{64})\s+(.+)$')
       if (-not $checksumMatch.Success -or $checksumMatch.Groups[2].Value.Trim() -cne $baselineName -or
           (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash -ine $checksumMatch.Groups[1].Value) {
