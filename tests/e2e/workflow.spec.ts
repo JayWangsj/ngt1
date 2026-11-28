@@ -10300,9 +10300,34 @@ test("customer detail adds a device from a dialog below existing devices", async
     name: "Dispositivo",
     exact: true,
   });
-  expect((await addDevice.boundingBox())!.width).toBeLessThan(
-    (await detailBody.boundingBox())!.width / 2,
-  );
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(async () => {
+      const button = (await addDevice.boundingBox())!;
+      const bounds = await detailDialog
+        .locator(".customer-device-list")
+        .evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            left:
+              box.left +
+              Number.parseFloat(style.borderLeftWidth) +
+              Number.parseFloat(style.paddingLeft) +
+              16,
+            right:
+              box.right -
+              Number.parseFloat(style.borderRightWidth) -
+              Number.parseFloat(style.paddingRight) -
+              16,
+          };
+        });
+      expect(Math.abs(button.x - bounds.left)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(button.x + button.width - bounds.right),
+      ).toBeLessThanOrEqual(1);
+    }).toPass({ timeout: 3000 });
+  }
   expect((await addDevice.boundingBox())!.y).toBeGreaterThan(
     (await deviceRow.boundingBox())!.y,
   );

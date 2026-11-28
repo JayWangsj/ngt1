@@ -6986,8 +6986,7 @@ summary.record-icon::-webkit-details-marker {
   text-align: center;
 }
 .customer-detail-dialog .customer-detail-add-device {
-  width: fit-content;
-  max-width: calc(100% - 32px);
+  width: calc(100% - 32px);
   margin: 16px;
 }
 .order-project-summary {
