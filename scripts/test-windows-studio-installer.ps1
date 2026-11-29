@@ -304,6 +304,7 @@ $managerPath = Join-Path $installRoot "tools\NGTManager.exe"
 $managerRunStdout = Join-Path $installRoot "logs\acceptance-manager-run.stdout.log"
 $managerRunStderr = Join-Path $installRoot "logs\acceptance-manager-run.stderr.log"
 $webProbeStderr = Join-Path $installRoot "logs\acceptance-web-update.stderr.log"
+$webProbeStdout = Join-Path $installRoot "logs\acceptance-web-update.stdout.log"
 $managerRunProcess = $null
 $managerRunExitCode = $null
 $previousTestApiUrl = $env:NGT_TEST_RELEASE_API_URL
@@ -776,9 +777,15 @@ try {
         } while ([DateTime]::UtcNow -lt $webDeadline)
         if (-not $webHealth -or $webHealth.status -ne "ok") { throw "The real web update probe runtime did not become ready." }
         Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
-        $webOutput = & node (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") $ExpectedVersion 2> $webProbeStderr
-        if ($LASTEXITCODE -ne 0) { throw "The real browser update-entry acceptance failed." }
-        $startStatus = ($webOutput | Out-String) | ConvertFrom-Json
+        $webProbe = Start-Process -FilePath (Get-Command node).Source -WindowStyle Hidden -PassThru `
+          -ArgumentList @(('"' + (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") + '"'), $ExpectedVersion) `
+          -RedirectStandardOutput $webProbeStdout -RedirectStandardError $webProbeStderr
+        if (-not $webProbe.WaitForExit(180000)) {
+          $webProbe.Kill()
+          throw "The real browser update-entry acceptance timed out."
+        }
+        if ($webProbe.ExitCode -ne 0) { throw "The real browser update-entry acceptance failed." }
+        $startStatus = Get-Content -LiteralPath $webProbeStdout -Raw | ConvertFrom-Json
         $updateId = [string]$startStatus.updateId
       } finally {
         if ($null -eq $previousHeadless) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
@@ -986,6 +993,7 @@ try {
       $managerRunStdout,
       $managerRunStderr,
       $webProbeStderr,
+      $webProbeStdout,
       $runtimeDiagnosticsPath,
       (Join-Path $installRoot "logs\database.log"),
       (Join-Path $installRoot "logs\application.log")

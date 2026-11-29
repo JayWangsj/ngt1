@@ -350,7 +350,7 @@ async function readUpdateLock(filePath: string) {
   }
 }
 
-function runManagerCommand(installRoot: string, args: string[]) {
+export function runManagerCommand(installRoot: string, args: string[]) {
   const managerPath = path.join(installRoot, "tools", "NGTManager.exe");
   if (!existsSync(managerPath))
     return Promise.reject(new Error("The installed Rust manager is missing."));
@@ -360,39 +360,52 @@ function runManagerCommand(installRoot: string, args: string[]) {
     `ngt-manager-command-${diagnosticId}.txt`,
   );
   return new Promise<string>((resolve, reject) => {
-    execFile(
+    let settled = false;
+    const complete = async (error: Error | null, stdout = "", stderr = "") => {
+      if (settled) return;
+      settled = true;
+      try {
+        const result = await readFile(resultPath, "utf8");
+        if (error || !result.startsWith("SUCCESS\n")) {
+          await mkdir(path.join(installRoot, "logs"), { recursive: true });
+          await appendFile(
+            path.join(installRoot, "logs", "update-manager.log"),
+            `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog(result.slice(0, 8192))}\n`,
+          );
+          reject(new Error(`manager_command_failed:${diagnosticId}`));
+          return;
+        }
+        resolve(result.slice(8).trim());
+      } catch {
+        await mkdir(path.join(installRoot, "logs"), {
+          recursive: true,
+        }).catch(() => undefined);
+        await appendFile(
+          path.join(installRoot, "logs", "update-manager.log"),
+          `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog((stderr || stdout || "missing command result").slice(0, 8192))}\n`,
+        ).catch(() => undefined);
+        reject(new Error(`manager_command_failed:${diagnosticId}`));
+      } finally {
+        await unlink(resultPath).catch(() => undefined);
+      }
+    };
+    const child = execFile(
       managerPath,
       [...args, "--result-file", resultPath],
       { timeout: 120_000, windowsHide: true },
       (error, stdout, stderr) => {
-        void (async () => {
-          try {
-            const result = await readFile(resultPath, "utf8");
-            if (error || !result.startsWith("SUCCESS\n")) {
-              await mkdir(path.join(installRoot, "logs"), { recursive: true });
-              await appendFile(
-                path.join(installRoot, "logs", "update-manager.log"),
-                `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog(result.slice(0, 8192))}\n`,
-              );
-              reject(new Error(`manager_command_failed:${diagnosticId}`));
-              return;
-            }
-            resolve(result.slice(8).trim());
-          } catch {
-            await mkdir(path.join(installRoot, "logs"), {
-              recursive: true,
-            }).catch(() => undefined);
-            await appendFile(
-              path.join(installRoot, "logs", "update-manager.log"),
-              `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog((stderr || stdout || "missing command result").slice(0, 8192))}\n`,
-            ).catch(() => undefined);
-            reject(new Error(`manager_command_failed:${diagnosticId}`));
-          } finally {
-            await unlink(resultPath).catch(() => undefined);
-          }
-        })();
+        void complete(error, stdout, stderr);
       },
     );
+    // A detached updater can retain inherited pipes after this command exits.
+    // Its lifetime must not delay the verified native result or the HTTP reply.
+    child.once("exit", (code, signal) => {
+      void complete(
+        code === 0 && !signal
+          ? null
+          : new Error(`manager_exit:${code ?? signal}`),
+      );
+    });
   });
 }
 

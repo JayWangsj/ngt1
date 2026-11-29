@@ -606,8 +606,27 @@ impl LogSession {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let mut incomplete = false;
         for reader in readers {
-            let _ = reader.join();
+            while !reader.is_finished() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if reader.is_finished() {
+                let _ = reader.join();
+            } else {
+                // External descendants can retain inherited write handles after runtime exit.
+                incomplete = true;
+            }
+        }
+        if incomplete {
+            self.record(
+                Component::Manager,
+                "warning",
+                "diagnostic.output_drain_incomplete",
+                "log-shutdown",
+                "OUTPUT_DRAIN_TIMEOUT",
+            );
         }
         let _ = self.sender.send(Message::Finish);
         if let Some(writer) = self
@@ -3357,6 +3376,35 @@ mod tests {
         assert_eq!(dropped_events.load(Ordering::Relaxed), 0);
         assert!(dropped_detail.load(Ordering::Relaxed) > 0);
         assert!(receiver.try_recv().is_ok());
+    }
+
+    #[test]
+    fn log_finish_does_not_wait_for_an_inherited_pipe_forever() {
+        struct HeldPipe(std::sync::mpsc::Receiver<()>);
+        impl Read for HeldPipe {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        let root = temp_root("held-output-pipe");
+        let logs = LogSession::start(&root, "operation", "2.0.27", LogOwner::Manager).unwrap();
+        let (release, held) = mpsc::channel();
+        logs.attach_reader(HeldPipe(held), Component::Application)
+            .unwrap();
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_secs(3));
+            let _ = release.send(());
+        });
+        let started = std::time::Instant::now();
+        logs.finish();
+        let elapsed = started.elapsed();
+        releaser.join().unwrap();
+        let _ = fs::remove_dir_all(root);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "log shutdown waited {elapsed:?} for an external pipe owner"
+        );
     }
 
     #[test]

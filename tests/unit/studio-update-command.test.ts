@@ -1,0 +1,49 @@
+import { ChildProcess, execFile } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { runManagerCommand } from "../../src/lib/studio-update";
+
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFile: vi.fn(),
+}));
+const roots: string[] = [];
+afterEach(async () => {
+  vi.resetAllMocks();
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
+});
+
+it.each([0, 1])(
+  "settles from native exit %s without waiting for inherited pipes",
+  async (code) => {
+    const root = await mkdtemp(path.join(tmpdir(), "ngt-manager-exit-"));
+    roots.push(root);
+    await mkdir(path.join(root, "tools"));
+    await writeFile(path.join(root, "tools", "NGTManager.exe"), "fixture");
+    let resultPath = "";
+    const child = new EventEmitter();
+    vi.mocked(execFile).mockImplementation(((...parameters: unknown[]) => {
+      const args = parameters[1] as string[];
+      resultPath = args[args.length - 1];
+      void writeFile(resultPath, 'SUCCESS\n{"executorConfirmed":true}').then(
+        () => {
+          child.emit("exit", code, null);
+        },
+      );
+      // The close callback deliberately never fires: an updater owns the pipe.
+      return child as ChildProcess;
+    }) as typeof execFile);
+    const result = runManagerCommand(root, ["start-update", "fixture"]);
+    if (code === 0)
+      await expect(result).resolves.toBe('{"executorConfirmed":true}');
+    else await expect(result).rejects.toThrow("manager_command_failed:");
+    await expect(readFile(resultPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
