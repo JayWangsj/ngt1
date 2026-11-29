@@ -375,7 +375,22 @@ try {
     $baselineConfiguration = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
     if ($baselineConfiguration.version -cne $BaselineVersion) { throw "Published baseline version mismatch." }
     $baselineBusinessCode = "CI-BASELINE-" + [guid]::NewGuid().ToString("N")
+    $baselineManager = Join-Path $installRoot "tools\NGTManager.exe"
+    $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
+    $baselineProcess = Start-Process -FilePath $baselineManager -ArgumentList "run" -WorkingDirectory $installRoot -WindowStyle Hidden -PassThru
+    $baselineReady = $false
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+      try {
+        $baselineHealth = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/health" -TimeoutSec 2
+        if ($baselineHealth.status -eq "ok" -and $baselineHealth.currentVersion -eq $BaselineVersion) { $baselineReady = $true; break }
+      } catch { }
+      if ($baselineProcess.HasExited) { throw "Published baseline runtime exited before seeding." }
+      Start-Sleep -Seconds 1
+    }
+    if (-not $baselineReady) { throw "Published baseline runtime did not become healthy." }
     Invoke-NgtBusinessDataProbe -ReleaseRoot $baselineConfiguration.activeRelease -Action "seed" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
+    $baselineStop = Invoke-NgtManagerCommand -ManagerPath $baselineManager -Arguments @("stop") -WorkingDirectory $installRoot
+    if ($baselineStop.ExitCode -ne 0 -or -not $baselineProcess.WaitForExit(30000)) { throw "Published baseline runtime did not stop safely after seeding." }
     # Exercise the legacy path which previously spent the shutdown budget hashing files.
     $baselineRunState = Join-Path $installRoot "state\runtime\run-state.json"
     if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
@@ -659,6 +674,12 @@ try {
   }
 
   if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance) {
+    if ($OnlineUpdateAcceptance) {
+      $beforeWebStop = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("stop") -WorkingDirectory $installRoot
+      if ($beforeWebStop.ExitCode -ne 0 -or -not $managerRunProcess.WaitForExit(30000)) {
+        throw "The initial runtime did not stop before configuring the real web update fixture."
+      }
+    }
     if ($OnlineUpdateAcceptance) {
       $updateServer = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
       $updateServer.Start()
