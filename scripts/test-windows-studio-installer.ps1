@@ -675,12 +675,6 @@ try {
 
   if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance) {
     if ($OnlineUpdateAcceptance) {
-      $beforeWebStop = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("stop") -WorkingDirectory $installRoot
-      if ($beforeWebStop.ExitCode -ne 0 -or -not $managerRunProcess.WaitForExit(30000)) {
-        throw "The initial runtime did not stop before configuring the real web update fixture."
-      }
-    }
-    if ($OnlineUpdateAcceptance) {
       $updateServer = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
       $updateServer.Start()
       $updatePort = [int]$updateServer.LocalEndpoint.Port
@@ -755,6 +749,13 @@ try {
     Write-NgtAcceptanceProgress -Phase "online-update" -Stage "seeding-business-data" -StageStartedAt $acceptanceStageStartedAt
     Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "seed" `
       -Code $businessCode -SnapshotPath $businessSnapshotPath
+
+    if ($OnlineUpdateAcceptance) {
+      $beforeWebStop = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("stop") -WorkingDirectory $installRoot
+      if ($beforeWebStop.ExitCode -ne 0 -or -not $managerRunProcess.WaitForExit(30000)) {
+        throw "The initial runtime did not stop before restarting the real web update fixture."
+      }
+    }
 
     $updateStatusPath = Join-Path $installRoot "state\update-status.json"
     if ($OnlineUpdateAcceptance) {
