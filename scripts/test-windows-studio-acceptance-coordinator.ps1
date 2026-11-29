@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 if ($PSVersionTable.PSEdition -ne "Desktop" -or $PSVersionTable.PSVersion.Major -ne 5) {
   throw "This regression must run in Windows PowerShell 5.1."
 }
@@ -569,6 +569,23 @@ exit [int]$config.exitCode
     -ProcessExitCode $null -TimedOut
   Assert-NgtAcceptanceTest ($missingTimeout.FailureMessage -match "timeout" -and $missingTimeout.FailureMessage -match "missing") `
     "A timeout did not retain the missing child-result diagnosis."
+
+  # Load only the process helper; never execute installer acceptance on this machine.
+  $parseTokens = $null
+  $parseErrors = $null
+  $installerAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $PSScriptRoot "test-windows-studio-installer.ps1"), [ref]$parseTokens, [ref]$parseErrors)
+  Assert-NgtAcceptanceTest ($parseErrors.Count -eq 0) "Installer acceptance parsing failed."
+  $commandFunction = $installerAst.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Invoke-NgtManagerCommand"
+  }, $true)
+  Invoke-Expression $commandFunction.Extent.Text
+  foreach ($expectedCode in @(0, 7)) {
+    $commandResult = Invoke-NgtManagerCommand -ManagerPath (Join-Path $env:SystemRoot "System32\cmd.exe") `
+      -Arguments @("/d", "/c", "echo process-output & exit /b $expectedCode") -WorkingDirectory $testRoot -TimeoutSeconds 10
+    Assert-NgtAcceptanceTest ($commandResult.ExitCode -eq $expectedCode -and $commandResult.Stdout.Trim() -eq "process-output") `
+      "The web probe process helper lost its actual exit code or output."
+  }
 
   Write-Output "Windows PowerShell 5.1 acceptance coordinator behavior tests passed."
 } finally {

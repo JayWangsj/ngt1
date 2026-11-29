@@ -176,7 +176,7 @@ function Invoke-NgtManagerCommand {
       elseif ($nativeResult.StartsWith("ERROR`n")) { $text = $nativeResult.Substring(6) }
       else { throw "The native manager command result has an invalid protocol." }
     }
-    return [pscustomobject]@{ ExitCode = [int]$process.ExitCode; Text = $text.Trim() }
+    return [pscustomobject]@{ ExitCode = [int]$process.ExitCode; Text = $text.Trim(); Stdout = $stdout; Stderr = $stderr }
   } finally {
     if ($commandResultPath) { Remove-Item -LiteralPath $commandResultPath -Force -ErrorAction SilentlyContinue }
     if ($outputReadStarted) { try { $process.CancelOutputRead() } catch { } }
@@ -777,15 +777,13 @@ try {
         } while ([DateTime]::UtcNow -lt $webDeadline)
         if (-not $webHealth -or $webHealth.status -ne "ok") { throw "The real web update probe runtime did not become ready." }
         Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
-        $webProbe = Start-Process -FilePath (Get-Command node).Source -WindowStyle Hidden -PassThru `
-          -ArgumentList @(('"' + (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") + '"'), $ExpectedVersion) `
-          -RedirectStandardOutput $webProbeStdout -RedirectStandardError $webProbeStderr
-        if (-not $webProbe.WaitForExit(180000)) {
-          $webProbe.Kill()
-          throw "The real browser update-entry acceptance timed out."
-        }
-        if ($webProbe.ExitCode -ne 0) { throw "The real browser update-entry acceptance failed." }
-        $startStatus = Get-Content -LiteralPath $webProbeStdout -Raw | ConvertFrom-Json
+        $webProbe = Invoke-NgtManagerCommand -ManagerPath (Get-Command node).Source `
+          -Arguments @(('"' + (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") + '"'), $ExpectedVersion) `
+          -WorkingDirectory $env:GITHUB_WORKSPACE -TimeoutSeconds 180
+        [System.IO.File]::WriteAllText($webProbeStdout, $webProbe.Stdout)
+        [System.IO.File]::WriteAllText($webProbeStderr, $webProbe.Stderr)
+        if ($webProbe.ExitCode -ne 0) { throw "The real browser update-entry acceptance failed (exit $($webProbe.ExitCode))." }
+        $startStatus = $webProbe.Stdout | ConvertFrom-Json
         $updateId = [string]$startStatus.updateId
       } finally {
         if ($null -eq $previousHeadless) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
