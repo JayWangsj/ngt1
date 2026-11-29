@@ -303,6 +303,7 @@ $managerLog = Join-Path $installRoot "logs\manager.log"
 $managerPath = Join-Path $installRoot "tools\NGTManager.exe"
 $managerRunStdout = Join-Path $installRoot "logs\acceptance-manager-run.stdout.log"
 $managerRunStderr = Join-Path $installRoot "logs\acceptance-manager-run.stderr.log"
+$webProbeStderr = Join-Path $installRoot "logs\acceptance-web-update.stderr.log"
 $managerRunProcess = $null
 $managerRunExitCode = $null
 $previousTestApiUrl = $env:NGT_TEST_RELEASE_API_URL
@@ -429,10 +430,6 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $releaseRoot "runtime\node.exe"))) {
     throw "The installed release is missing its verified Node runtime."
   }
-  if ($baselineBusinessCode) {
-    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
-    Write-Output "Published v$BaselineVersion compatibility and business-data preservation passed."
-  }
   $statusCommand = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("status") -WorkingDirectory $installRoot
   $statusResult = $statusCommand.Text
   $statusExitCode = $statusCommand.ExitCode
@@ -512,6 +509,11 @@ try {
       "The NGTManager run process remained active but health was not confirmed."
     }
     throw "The installed Studio did not report the exact candidate version and commit as healthy. $runState"
+  }
+
+  if ($baselineBusinessCode) {
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
+    Write-Output "Published v$BaselineVersion compatibility and business-data preservation passed."
   }
 
   if ($activeUpgradeBaselineVersion) {
@@ -774,7 +776,7 @@ try {
         } while ([DateTime]::UtcNow -lt $webDeadline)
         if (-not $webHealth -or $webHealth.status -ne "ok") { throw "The real web update probe runtime did not become ready." }
         Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
-        $webOutput = & node (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") $ExpectedVersion
+        $webOutput = & node (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") $ExpectedVersion 2> $webProbeStderr
         if ($LASTEXITCODE -ne 0) { throw "The real browser update-entry acceptance failed." }
         $startStatus = ($webOutput | Out-String) | ConvertFrom-Json
         $updateId = [string]$startStatus.updateId
@@ -983,6 +985,7 @@ try {
       $managerLog,
       $managerRunStdout,
       $managerRunStderr,
+      $webProbeStderr,
       $runtimeDiagnosticsPath,
       (Join-Path $installRoot "logs\database.log"),
       (Join-Path $installRoot "logs\application.log")

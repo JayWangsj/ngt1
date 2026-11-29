@@ -1443,6 +1443,18 @@ fn hide_console(command: &mut Command) {
     let _ = command;
 }
 
+fn configure_updater_process(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
+        // The updater must survive the application job it is responsible for stopping.
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+    }
+    #[cfg(not(windows))]
+    hide_console(command);
+}
+
 fn status_code(status: &ExitStatus) -> String {
     status
         .code()
@@ -1787,9 +1799,18 @@ struct RuntimeJob(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl RuntimeJob {
     fn new() -> Result<Self, String> {
+        Self::with_breakaway(false)
+    }
+
+    fn application() -> Result<Self, String> {
+        Self::with_breakaway(true)
+    }
+
+    fn with_breakaway(allow_breakaway: bool) -> Result<Self, String> {
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
@@ -1800,6 +1821,9 @@ impl RuntimeJob {
         }
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if allow_breakaway {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        }
         let configured = unsafe {
             SetInformationJobObject(
                 handle,
@@ -6860,7 +6884,7 @@ fn validate_candidate(
         }
         advance_transaction(root, transaction, Stage::Migrated)?;
         progress.set_phase("application_health");
-        let application_job = RuntimeJob::new()?;
+        let application_job = RuntimeJob::application()?;
         let mut application = match start_application(&application_job, release, root, None) {
             Ok(application) => application,
             Err(error) => {
@@ -7800,7 +7824,7 @@ fn start_online_update(root: &Path, update_id: &str) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    hide_console(&mut child);
+    configure_updater_process(&mut child);
     let mut updater = match child.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -7962,7 +7986,7 @@ fn start_supervised_runtime(
     let job = RuntimeJob::new()?;
     update_runtime_ui_phase(RUNTIME_UI_PHASE_DATABASE);
     let mut database = start_database(&job, &config.active_release, root, Some(stop), run_state)?;
-    let application_job = RuntimeJob::new()?;
+    let application_job = RuntimeJob::application()?;
     update_runtime_ui_phase(RUNTIME_UI_PHASE_APPLICATION);
     let mut application =
         match start_application(&application_job, &config.active_release, root, Some(stop)) {
@@ -10319,6 +10343,89 @@ mod tests {
         assert_eq!(fs::read(&destination).unwrap(), b"new");
         assert!(!temporary.exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn updater_process_survives_application_job_shutdown() {
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        };
+        if let Ok(directory) = std::env::var("NGT_JOB_BREAKAWAY_TEST") {
+            let root = PathBuf::from(directory);
+            while !root.join("go").exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            let mut command = Command::new("powershell.exe");
+            command.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"]);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            configure_updater_process(&mut command);
+            match command.spawn() {
+                Ok(mut child) => {
+                    fs::write(root.join("result"), child.id().to_string()).unwrap();
+                    child.wait().unwrap();
+                }
+                Err(error) => {
+                    fs::write(root.join("result"), format!("error: {error}")).unwrap();
+                }
+            }
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("ngt-job-breakaway-{}", unique_id()));
+        fs::create_dir_all(&root).unwrap();
+        let job = RuntimeJob::application().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "manager::tests::updater_process_survives_application_job_shutdown",
+                "--nocapture",
+            ])
+            .env("NGT_JOB_BREAKAWAY_TEST", &root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut worker = job.spawn(&mut command).unwrap();
+        fs::write(root.join("go"), b"go").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !root.join("result").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let result = fs::read_to_string(root.join("result")).unwrap_or_default();
+        let pid = result.parse::<u32>().unwrap_or(0);
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        let mut in_job = 1;
+        let queried = if handle.is_null() {
+            0
+        } else {
+            unsafe { IsProcessInJob(handle, job.0, &mut in_job) }
+        };
+        job.terminate_and_wait().unwrap();
+        worker.wait().unwrap();
+        let alive = !handle.is_null()
+            && unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(handle, 0) }
+                == 258;
+        if !handle.is_null() {
+            unsafe {
+                TerminateProcess(handle, 0);
+                windows_sys::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert!(pid != 0, "updater launch failed: {result}");
+        assert_ne!(queried, 0);
+        assert_eq!(in_job, 0, "updater inherited the application job");
+        assert!(alive, "application shutdown killed the updater");
     }
 
     #[cfg(windows)]
