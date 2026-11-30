@@ -695,7 +695,9 @@ test("release gates require exact candidate install, Rust update, and versioned 
   assert.ok(installer.includes("windows-studio-updater-acceptance-server.cjs"));
   assert.ok(installer.includes("windows-studio-start-update-ui.mjs"));
   assert.ok(
-    installer.includes("if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance)"),
+    installer.includes(
+      "if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance)",
+    ),
   );
   assert.ok(!installer.includes('Arguments @("start-update", $updateId)'));
   assert.ok(installer.includes("clear-update-lock"));
