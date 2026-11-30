@@ -833,6 +833,9 @@ describe("Windows persistent startup", () => {
     expect(packager).toContain('"NGTUpdater.exe"');
     expect(buildAction).toContain("build-windows-studio-installer.ps1");
     expect(workflow).toContain("actions/download-artifact@v4");
+    expect(workflow).toContain(
+      "artifact-ids: ${{ needs.qualify.outputs.release_assets_id }}\n          merge-multiple: true",
+    );
     expect(workflow).not.toContain(
       "./.github/actions/build-windows-studio-candidate",
     );
