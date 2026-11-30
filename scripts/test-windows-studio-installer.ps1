@@ -948,7 +948,8 @@ try {
   & (Join-Path $PSScriptRoot "verify-windows-studio-runtime.ps1") `
     -ReleaseRoot $releaseRoot -ExpectedVersion ([string]$metadata.version) `
     -ExpectedCommit $env:GITHUB_SHA
-  $managerUninstall = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("uninstall") -WorkingDirectory $installRoot
+  # Native shutdown has a 90-second safety budget; the harness must allow its final result.
+  $managerUninstall = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("uninstall") -WorkingDirectory $installRoot -TimeoutSeconds 120
   if ($managerUninstall.ExitCode -ne 0) {
     $uninstallDetails = $managerUninstall.Text
     $uninstallDetails = Protect-NgtAcceptanceDiagnosticText -Text $uninstallDetails -Secrets $diagnosticSecrets
@@ -1044,7 +1045,7 @@ try {
         (Test-Path -LiteralPath (Join-Path $installRoot "state\studio.json") -PathType Leaf)) {
       try {
         $runtimeStop = Invoke-NgtManagerCommand -ManagerPath $managerPath `
-          -Arguments @("stop") -WorkingDirectory $installRoot
+          -Arguments @("stop") -WorkingDirectory $installRoot -TimeoutSeconds 120
         if ($runtimeStop.ExitCode -ne 0) {
           throw "NGTManager did not confirm a safe runtime stop."
         }
