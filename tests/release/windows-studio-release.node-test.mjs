@@ -693,6 +693,16 @@ test("release gates require exact candidate install, Rust update, and versioned 
   assert.ok(!standardUser.includes("$authProbeProcess.ExitCode"));
   assert.ok(standardUser.includes('$repository = "JayWangsj/ngt1"'));
   assert.ok(installer.includes("windows-studio-updater-acceptance-server.cjs"));
+  assert.ok(
+    installer.includes(
+      String.raw`$serverArguments = '"{0}" "{1}" {2}' -f $CandidateDirectory, $manifestPath, $updatePort`,
+    ),
+  );
+  assert.ok(
+    installer.includes(
+      String.raw`-ArgumentList ('"{0}" {1}' -f $serverScript, $serverArguments)`,
+    ),
+  );
   assert.ok(installer.includes("windows-studio-start-update-ui.mjs"));
   assert.ok(
     installer.includes(

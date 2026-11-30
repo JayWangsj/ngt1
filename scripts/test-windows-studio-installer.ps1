@@ -736,9 +736,9 @@ try {
       $updateServer.Stop()
       $serverScript = Join-Path $PSScriptRoot "windows-studio-updater-acceptance-server.cjs"
       $serverLog = Join-Path $env:RUNNER_TEMP "ngt-candidate-api.log"
-      $serverArguments = '\"{0}\" \"{1}\" {2}' -f $CandidateDirectory, $manifestPath, $updatePort
+      $serverArguments = '"{0}" "{1}" {2}' -f $CandidateDirectory, $manifestPath, $updatePort
       $updateServerProcess = Start-Process -FilePath (Get-Command node.exe -ErrorAction Stop).Source `
-        -ArgumentList ('\"{0}\" {1}' -f $serverScript, $serverArguments) `
+        -ArgumentList ('"{0}" {1}' -f $serverScript, $serverArguments) `
         -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $serverLog `
         -RedirectStandardError ($serverLog + ".error") -WindowStyle Hidden -PassThru
       $env:NGT_TEST_RELEASE_API_URL = "http://127.0.0.1:$updatePort"
