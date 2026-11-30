@@ -1,28 +1,14 @@
 .main {
   min-width: 0;
 }
-.usageTabs,
 .metrics,
 .filters,
-.categoryFilters,
 .pagination,
 .pagination > div {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-}
-.usageTabs {
-  border-bottom: 1px solid var(--line);
-  gap: 20px;
-}
-.usageTabs > :global(.button) {
-  border-radius: 0;
-  border-bottom: 3px solid transparent;
-  padding: 10px 0;
-}
-.usageTabs > :global(.button[aria-pressed="true"]) {
-  border-bottom-color: var(--action-primary);
 }
 .metrics {
   margin: 16px 0;
@@ -72,17 +58,17 @@
   padding-right: 12px;
   border-right: 1px solid var(--line);
 }
-.navigationButton:global(.button) {
+.navigationButton {
   width: 100%;
-  justify-content: flex-start;
+  border: 0;
+  background: transparent;
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.navigationButton:global(.button[aria-pressed="true"]),
-.categoryFilters > :global(.button[aria-pressed="true"]) {
-  background: var(--action-secondary-hover);
-  color: var(--ink);
+.navigationButton:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 .navigationLevel {
   margin-left: 10px;
@@ -97,14 +83,6 @@
   font-size: 12px;
   margin: 0 0 12px;
   overflow-wrap: anywhere;
-}
-.categoryFilters {
-  gap: 4px;
-  margin-bottom: 10px;
-}
-.categoryFilters > :global(.button) {
-  padding: 6px 8px;
-  font-size: 12px;
 }
 .table {
   width: 100%;

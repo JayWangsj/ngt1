@@ -73,6 +73,122 @@ test.beforeEach(async () => {
   }
 });
 
+test("inventory reuses sidebar navigation, shared underlined tabs and standard category filters", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/inventory");
+  const inventory = page.locator(".inventory-main");
+  const repair = inventory
+    .getByRole("button", { name: "Ricambi", exact: true })
+    .first();
+  const retail = inventory.getByRole("button", {
+    name: "Prodotti e accessori retail",
+    exact: true,
+  });
+  for (const tab of [repair, retail]) {
+    await tab.hover();
+    await expect(tab).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(tab).toHaveCSS("border-left-width", "0px");
+    await expect(tab).toHaveCSS("box-shadow", "none");
+    await expect(tab).toHaveCSS("border-radius", "0px");
+  }
+  await expect(repair).toHaveCSS("border-bottom-color", "rgb(244, 198, 45)");
+  await retail.click();
+  await expect(retail).toHaveCSS("border-bottom-color", "rgb(244, 198, 45)");
+  await repair.click();
+
+  const nav = page.getByRole("navigation", {
+    name: "Marca / tipo dispositivo / modello",
+  });
+  const brand = nav.getByRole("button", { name: "NavBrand", exact: true });
+  const sidebarLink = page
+    .locator(".sidebar .nav-item")
+    .filter({ hasText: "Schede di servizio" });
+  await sidebarLink.hover();
+  await expect(sidebarLink).toHaveCSS("background-color", "rgb(255, 248, 217)");
+  const hoverBackground = await sidebarLink.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await brand.hover();
+  await expect(brand).toHaveCSS("background-color", hoverBackground);
+  await expect(brand).toHaveCSS("border-top-width", "0px");
+  await brand.click();
+  await page.mouse.move(0, 0);
+  const activeSidebar = page.locator(".sidebar .nav-item.active");
+  await expect(brand).toHaveCSS(
+    "background-color",
+    await activeSidebar.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    ),
+  );
+  await expect(brand).toHaveCSS(
+    "box-shadow",
+    await activeSidebar.evaluate(
+      (element) => getComputedStyle(element).boxShadow,
+    ),
+  );
+  await activeSidebar.hover();
+  await expect(activeSidebar).toHaveCSS(
+    "background-color",
+    "rgb(255, 248, 217)",
+  );
+  await brand.hover();
+  await expect(brand).toHaveCSS("background-color", "rgb(255, 248, 217)");
+  await expect(brand).toHaveCSS("border-top-width", "0px");
+
+  const filters = page.locator(".inventory-filters");
+  const category = filters.getByRole("button", {
+    name: "Categoria",
+    exact: true,
+  });
+  const status = filters.getByRole("button", {
+    name: "Stato scorte",
+    exact: true,
+  });
+  for (const property of ["border-radius", "border-top-width", "min-height"]) {
+    await expect(category).toHaveCSS(
+      property,
+      await status.evaluate(
+        (element, property) =>
+          getComputedStyle(element).getPropertyValue(property),
+        property,
+      ),
+    );
+  }
+  await category.click();
+  await page.getByRole("option", { name: "Display", exact: true }).click();
+  await expect(category).toContainText("Display");
+  await expect(page.locator(".inventory-table tbody tr")).toHaveCount(12);
+  await page.goto("/orders/new?type=quick");
+  const modes = page.locator(".service-mode-switch");
+  const quick = modes.getByRole("button", {
+    name: "Servizio rapido",
+    exact: true,
+  });
+  const repairMode = modes.getByRole("button", {
+    name: "Servizio di riparazione",
+    exact: true,
+  });
+  await expect(quick).toHaveCSS("border-bottom-color", "rgb(244, 198, 45)");
+  await expect(quick).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await repairMode.hover();
+  await expect(repairMode).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(repairMode).toHaveCSS("border-left-width", "0px");
+  await repairMode.click();
+  await expect(repairMode).toHaveAttribute("aria-pressed", "true");
+  await expect(repairMode).toHaveCSS(
+    "border-bottom-color",
+    "rgb(244, 198, 45)",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await modes.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+});
+
 test("inventory navigates usage, brand, device and associated models with compact stock labels", async ({
   page,
 }) => {

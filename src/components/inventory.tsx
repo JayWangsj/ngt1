@@ -41,6 +41,7 @@ import quickServicePickerContentStyles from "./quick-service-picker-content.modu
 import { DatePicker, SimpleSelect } from "./business-select";
 import monthPeriodPickerStyles from "./month-period-picker.module.css";
 import { Button } from "./ui/button";
+import sectionTabsStyles from "./ui/section-tabs.module.css";
 import { BatchControls } from "./ui/batch-controls";
 import batchControlsStyles from "./ui/batch-controls.module.css";
 import { QuantityStepper } from "./ui/quantity-stepper";
@@ -762,28 +763,24 @@ export function InventoryWorkspace({
     onClick: () => void,
   ) {
     return (
-      <Button
+      <button
         type="button"
-        variant="ghost"
-        className={inventoryStyles.navigationButton}
+        className={`nav-item ${inventoryStyles.navigationButton}${active ? " active" : ""}`}
         aria-pressed={active}
         onClick={onClick}
       >
         {label}
-      </Button>
+      </button>
     );
   }
   return (
     <section className={`${inventoryStyles.main} inventory-main`}>
-      <div
-        className={inventoryStyles.usageTabs}
-        aria-label={it.inventory.usage}
-      >
+      <div className={sectionTabsStyles.tabs} aria-label={it.inventory.usage}>
         {(["REPAIR", "RETAIL"] as const).map((value) => (
           <Button
             key={value}
             type="button"
-            variant="ghost"
+            variant="tertiary"
             aria-pressed={usage === value}
             onClick={() => {
               setUsage(value);
@@ -832,6 +829,20 @@ export function InventoryWorkspace({
             setPage(1);
             setChecked([]);
           }}
+        />
+        <SimpleSelect
+          value={category}
+          onChange={(value) => {
+            setCategory(value);
+            setPage(1);
+            setChecked([]);
+          }}
+          placeholder={it.inventory.allCategories}
+          ariaLabel={it.inventory.category}
+          options={[
+            { value: "", label: it.inventory.allCategories },
+            ...categories.map((value) => ({ value, label: value })),
+          ]}
         />
         <SimpleSelect
           value={status}
@@ -985,28 +996,6 @@ export function InventoryWorkspace({
                   .filter(Boolean)
                   .join(" / ")}
           </p>
-          {usage === "REPAIR" && (
-            <div
-              className={inventoryStyles.categoryFilters}
-              aria-label={it.inventory.category}
-            >
-              {["", ...categories].map((value) => (
-                <Button
-                  key={value}
-                  type="button"
-                  variant="ghost"
-                  aria-pressed={category === value}
-                  onClick={() => {
-                    setCategory(value);
-                    setPage(1);
-                    setChecked([]);
-                  }}
-                >
-                  {value || it.inventory.allCategories}
-                </Button>
-              ))}
-            </div>
-          )}
           {filtered.length ? (
             <>
               <table className={`${inventoryStyles.table} inventory-table`}>

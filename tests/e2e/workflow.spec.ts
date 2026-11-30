@@ -2312,16 +2312,17 @@ test("quick service device cards fit a narrow grid and reveal removal on hover",
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/orders/new?type=quick");
   const modeSwitch = page.locator(".service-mode-switch");
-  await expect(modeSwitch).toHaveCSS("display", "grid");
-  await expect(modeSwitch).toHaveCSS("grid-template-columns", /.+ .+/);
-  await expect(modeSwitch).toHaveCSS("gap", "8px");
+  await expect(modeSwitch).toHaveCSS("display", "flex");
+  await expect(modeSwitch).toHaveCSS("flex-wrap", "wrap");
+  await expect(modeSwitch).toHaveCSS("gap", "20px");
   const quickMode = modeSwitch.getByRole("button", {
     name: "Servizio rapido",
     exact: true,
   });
   await expect(quickMode).toHaveClass(/active/);
   await expect(quickMode).toHaveCSS("min-height", "44px");
-  await expect(quickMode).toHaveCSS("background-color", "rgb(255, 237, 155)");
+  await expect(quickMode).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(quickMode).toHaveCSS("border-bottom-width", "3px");
   const quickServiceForm = page.locator(".quick-service-order-form");
   const quickServiceSections = quickServiceForm.locator(
     ":scope > .quick-service-section",
@@ -2547,10 +2548,15 @@ test("manages one quick service for held service orders and retail checkout", as
     exact: true,
   });
   await repairMode.hover();
-  await expect(repairMode).toHaveCSS("background-color", "rgb(255, 248, 217)");
+  await expect(repairMode).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(repairMode).toHaveCSS("transform", "none");
   const modeSwitch = await page.locator(".service-mode-switch").boundingBox();
-  expect(modeSwitch!.width).toBeLessThanOrEqual(410);
+  const contentWidth = await page
+    .locator(".service-mode-form-repair")
+    .evaluate(
+      (element) => element.parentElement!.getBoundingClientRect().width,
+    );
+  expect(modeSwitch!.width).toBeLessThanOrEqual(contentWidth);
   await repairMode.click();
   const repairFormWidth = await page
     .locator(".order-wizard")
