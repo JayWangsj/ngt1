@@ -728,6 +728,33 @@ try {
         }
       }
     }
+    if ($ProductionUpdaterAcceptance) {
+      # Expose the exact Draft metadata to the real UI; NGTUpdater still reads the Draft from GitHub.
+      $updateServer = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+      $updateServer.Start()
+      $updatePort = [int]$updateServer.LocalEndpoint.Port
+      $updateServer.Stop()
+      $serverScript = Join-Path $PSScriptRoot "windows-studio-updater-acceptance-server.cjs"
+      $serverLog = Join-Path $env:RUNNER_TEMP "ngt-candidate-api.log"
+      $serverArguments = '\"{0}\" \"{1}\" {2}' -f $CandidateDirectory, $manifestPath, $updatePort
+      $updateServerProcess = Start-Process -FilePath (Get-Command node.exe -ErrorAction Stop).Source `
+        -ArgumentList ('\"{0}\" {1}' -f $serverScript, $serverArguments) `
+        -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $serverLog `
+        -RedirectStandardError ($serverLog + ".error") -WindowStyle Hidden -PassThru
+      $env:NGT_TEST_RELEASE_API_URL = "http://127.0.0.1:$updatePort"
+      $serverReady = $false
+      $serverDeadline = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        try {
+          Invoke-RestMethod -Uri ($env:NGT_TEST_RELEASE_API_URL + "/health") -TimeoutSec 1 | Out-Null
+          $serverReady = $true
+          break
+        } catch { }
+        if ($updateServerProcess.HasExited) { throw "The exact-SHA candidate API server exited during startup." }
+        Start-Sleep -Milliseconds 200
+      } while ([DateTime]::UtcNow -lt $serverDeadline)
+      if (-not $serverReady) { throw "The exact-SHA candidate API server did not become ready." }
+    }
   $managerPath = Join-Path $installRoot "tools\NGTManager.exe"
     $testBaselineVersion = "0.0.0-acceptance.0"
     $configuration.version = $testBaselineVersion
@@ -753,7 +780,7 @@ try {
     Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "seed" `
       -Code $businessCode -SnapshotPath $businessSnapshotPath
 
-    if ($OnlineUpdateAcceptance) {
+    if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance) {
       $beforeWebStop = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("stop") -WorkingDirectory $installRoot
       if ($beforeWebStop.ExitCode -ne 0 -or -not $managerRunProcess.WaitForExit(30000)) {
         throw "The initial runtime did not stop before restarting the real web update fixture."
@@ -761,7 +788,7 @@ try {
     }
 
     $updateStatusPath = Join-Path $installRoot "state\update-status.json"
-    if ($OnlineUpdateAcceptance) {
+    if ($OnlineUpdateAcceptance -or $ProductionUpdaterAcceptance) {
       $previousHeadless = $env:NGT_MANAGER_ACCEPTANCE_HEADLESS
       try {
         $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
@@ -789,58 +816,6 @@ try {
         if ($null -eq $previousHeadless) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
         else { $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousHeadless }
       }
-    } else {
-    $updateId = [guid]::NewGuid().ToString()
-    $acceptanceStageStartedAt = [DateTime]::UtcNow
-    Write-NgtAcceptanceProgress -Phase "online-update" -Stage "reserving-update" -StageStartedAt $acceptanceStageStartedAt
-    $reserveCommand = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("reserve-update", $updateId, $ExpectedVersion) -WorkingDirectory $installRoot
-    $reserveExitCode = $reserveCommand.ExitCode
-    $reserveText = $reserveCommand.Text
-    $reserveStatus = $null
-    if (Test-Path -LiteralPath $updateStatusPath -PathType Leaf) {
-      try { $reserveStatus = Get-Content -LiteralPath $updateStatusPath -Raw | ConvertFrom-Json } catch { }
-    }
-    if ($reserveExitCode -ne 0 -or -not $reserveStatus -or
-        $reserveStatus.updateId -ne $updateId -or
-        $reserveStatus.targetVersion -ne $ExpectedVersion -or
-        $reserveStatus.status -ne "starting") {
-      $failureDetails = $reserveText
-      if ([string]::IsNullOrWhiteSpace($failureDetails) -and (Test-Path -LiteralPath $updateStatusPath -PathType Leaf)) {
-        $failureDetails = Get-Content -LiteralPath $updateStatusPath -Raw -ErrorAction SilentlyContinue
-      }
-      $failureDetails = Protect-NgtAcceptanceDiagnosticText -Text $failureDetails -Secrets $diagnosticSecrets
-      $failureDetails = [regex]::Replace([string]$failureDetails, '[\r\n]+', ' ').Trim()
-      if ($failureDetails.Length -gt 400) { $failureDetails = $failureDetails.Substring(0, 400) }
-      if (-not $failureDetails) {
-        $stateDirectory = Join-Path $installRoot "state"
-        $failureDetails = "managerOutputEmpty; managerPresent=$([bool](Test-Path -LiteralPath $managerPath -PathType Leaf)); stateDirectoryPresent=$([bool](Test-Path -LiteralPath $stateDirectory -PathType Container)); updateLockPresent=$([bool](Test-Path -LiteralPath (Join-Path $stateDirectory 'update.lock') -PathType Leaf)); updateStatusPresent=$([bool](Test-Path -LiteralPath $updateStatusPath -PathType Leaf))"
-      }
-      throw "NGTManager could not reserve the exact-SHA online update (exit code $reserveExitCode; $failureDetails)."
-    }
-    $previousStartUpdateHeadless = $env:NGT_MANAGER_ACCEPTANCE_HEADLESS
-    $acceptanceStageStartedAt = [DateTime]::UtcNow
-    Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater" -StageStartedAt $acceptanceStageStartedAt
-    try {
-      $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
-      $startCommand = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("start-update", $updateId) -WorkingDirectory $installRoot
-    } finally {
-      if ($null -eq $previousStartUpdateHeadless) {
-        Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue
-      } else {
-        $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousStartUpdateHeadless
-      }
-    }
-
-    $startExitCode = $startCommand.ExitCode
-    $startText = $startCommand.Text
-    $startStatus = $null
-    try { $startStatus = $startText | ConvertFrom-Json } catch { }
-    if ($startExitCode -ne 0 -or -not $startStatus -or
-        $startStatus.updateId -ne $updateId -or
-        $startStatus.executorConfirmed -ne $true) {
-      throw "NGTManager could not start the Rust online updater."
-    }
-
     }
 
     $updateDeadline = [DateTime]::UtcNow.AddMinutes(20)
