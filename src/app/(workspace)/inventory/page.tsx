@@ -1,16 +1,8 @@
-import {
-  Boxes,
-  CircleAlert,
-  PackageCheck,
-  PackageX,
-  Wallet,
-} from "lucide-react";
 import { db } from "@/lib/db";
-import { cents, dateTime, inventoryStatus, money, romeDay } from "@/lib/domain";
+import { cents, dateTime, romeDay } from "@/lib/domain";
 import { getLocale, getMessages } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
 import { PageHeader } from "@/components/common";
-import styles from "@/components/inventory.module.css";
 import {
   InventoryHistoryCard,
   InventoryWorkspace,
@@ -125,44 +117,6 @@ export default async function InventoryPage({
       ).values(),
     ],
   }));
-  const enabled = productViews.filter((product) => product.enabled);
-  const tracked = enabled.filter((product) => !product.unlimitedStock);
-  const metrics = [
-    { label: it.inventory.productCount, value: enabled.length, icon: Boxes },
-    {
-      label: it.inventory.stockTotal,
-      value: tracked.reduce((sum, product) => sum + product.stockQuantity, 0),
-      icon: PackageCheck,
-    },
-    {
-      label: it.inventory.stockCost,
-      value: money(
-        tracked.reduce(
-          (sum, product) => sum + product.costPrice * product.stockQuantity,
-          0,
-        ),
-      ),
-      icon: Wallet,
-    },
-    {
-      label: it.inventory.lowStock,
-      value: tracked.filter(
-        (product) =>
-          inventoryStatus(product.stockQuantity, product.minStock) ===
-          "LOW_STOCK",
-      ).length,
-      icon: CircleAlert,
-    },
-    {
-      label: it.inventory.outOfStock,
-      value: tracked.filter(
-        (product) =>
-          inventoryStatus(product.stockQuantity, product.minStock) ===
-          "OUT_OF_STOCK",
-      ).length,
-      icon: PackageX,
-    },
-  ];
   return (
     <div className="workspace-list-page inventory-page">
       <PageHeader
@@ -175,33 +129,22 @@ export default async function InventoryPage({
           />
         }
       />
-      <div className={`${styles.metrics} inventory-metrics`}>
-        {metrics.map(({ label, value, icon: Icon }) => (
-          <div className="metric" key={label}>
-            <div className="metric-top">
-              <span>{label}</span>
-              <span className="metric-icon orange">
-                <Icon size={20} />
-              </span>
-            </div>
-            <strong>{value}</strong>
-          </div>
-        ))}
-        <InventoryHistoryCard
-          currentPeriod={romeDay().slice(0, 7)}
-          movements={movements.map((movement) => ({
-            id: movement.id,
-            productName: movement.product.name,
-            quantity: movement.quantity,
-            stockBefore: movement.stockBefore,
-            stockAfter: movement.stockAfter,
-            type: movement.type,
-            at: dateTime(movement.createdAt, locale),
-            period: romeDay(movement.createdAt).slice(0, 7),
-          }))}
-        />
-      </div>
       <InventoryWorkspace
+        history={
+          <InventoryHistoryCard
+            currentPeriod={romeDay().slice(0, 7)}
+            movements={movements.map((movement) => ({
+              id: movement.id,
+              productName: movement.product.name,
+              quantity: movement.quantity,
+              stockBefore: movement.stockBefore,
+              stockAfter: movement.stockAfter,
+              type: movement.type,
+              at: dateTime(movement.createdAt, locale),
+              period: romeDay(movement.createdAt).slice(0, 7),
+            }))}
+          />
+        }
         products={productViews}
         categories={categories}
         catalogDeletions={catalogDeletions}

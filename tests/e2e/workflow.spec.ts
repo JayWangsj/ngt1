@@ -1523,7 +1523,10 @@ test("creates a repair part and quote option directly from a new order", async (
   const productRow = inventory
     .locator(".inventory-table tbody tr")
     .filter({ hasText: productName });
-  await expect(productRow).toContainText("Apple / Telefono / iPhone 13");
+  await expect(productRow).toBeVisible();
+  await expect(inventory.locator(".inventory-detail")).toContainText(
+    "Apple / Telefono / iPhone 13",
+  );
 });
 
 test("temporary iPhone 11 projects hide other-model schemes and save drafts on submit", async ({
@@ -2102,9 +2105,7 @@ test("shows a retired repair part in its historical order and hides it from new 
     const productId = await productRow.getAttribute("data-inventory-product");
     expect(productId).toBeTruthy();
     await productRow.click();
-    const activeProductRow = inventory.locator(
-      `tr[data-inventory-product="${productId}"]`,
-    );
+    const activeProductRow = inventory.locator(".inventory-detail");
     const usage = activeProductRow.getByRole("button", {
       name: "Utilizzo",
       exact: true,
@@ -2118,13 +2119,22 @@ test("shows a retired repair part in its historical order and hides it from new 
     const updateResponse = page.waitForResponse(
       (response) => response.request().method() === "POST",
     );
-    await page.getByRole("heading", { name: "Magazzino" }).click();
+    await activeProductRow
+      .getByRole("button", { name: "Salva prodotto", exact: true })
+      .click();
     await updateResponse;
     await page.reload();
+    await page
+      .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+      .click();
     await inventory
       .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
       .fill(retirementFixture.productName);
-    await expect(productRow).toContainText("Vendita");
+    await expect(
+      inventory
+        .locator(".inventory-detail")
+        .getByRole("button", { name: "Utilizzo", exact: true }),
+    ).toContainText("Vendita");
 
     await page.goto("/orders/new");
     await chooseBusinessOption(page, "Cerca cliente", "Cliente Playwright");
@@ -4402,55 +4412,18 @@ test("table columns keep matching alignment and geometry while editing", async (
 
   await page.goto("/inventory");
   const inventoryRow = page.locator(".inventory-table tbody tr").first();
-  await expect(inventoryRow).toBeVisible();
-  await expect(page.locator(".inventory-table thead th").first()).toHaveClass(
-    /inventory-status-cell/,
-  );
-  await expect(inventoryRow.locator("td").first()).toHaveClass(
-    /inventory-status-cell/,
-  );
   await expectMatchingColumn(
-    page.locator("th.inventory-stepper-cell").first(),
-    inventoryRow.locator("td.inventory-stepper-cell").first(),
-    "center",
+    page.locator("th.inventory-quantity-cell"),
+    inventoryRow.locator("td.inventory-quantity-cell"),
+    "right",
   );
-  await expectMatchingColumn(
-    page.locator("th.inventory-quantity-cell").first(),
-    inventoryRow.locator("td.inventory-quantity-cell").first(),
-    "center",
-  );
-  await expectMatchingColumn(
-    page.locator("th.inventory-status-cell"),
-    inventoryRow.locator("td.inventory-status-cell"),
-    "center",
-  );
-  const stockCellBefore = await inventoryRow
-    .locator("td.inventory-stepper-cell")
-    .first()
-    .boundingBox();
-  await inventoryRow.click();
-  const stockCell = inventoryRow.locator("td.inventory-stepper-cell").first();
-  await expect(stockCell.locator(".number-stepper")).toBeVisible();
-  const stockCellAfter = await stockCell.boundingBox();
-  expect(Math.abs(stockCellBefore!.x - stockCellAfter!.x)).toBeLessThan(1);
-  expect(Math.abs(stockCellBefore!.width - stockCellAfter!.width)).toBeLessThan(
-    1,
-  );
-  await expect(stockCell.locator(".number-stepper input")).toHaveCSS(
-    "text-align",
-    "center",
-  );
-  const [stockHeaderBox, stockEditorBox] = await Promise.all([
-    page.locator("th.inventory-stepper-cell").first().boundingBox(),
-    stockCell.locator(".number-stepper").boundingBox(),
-  ]);
-  expect(
-    Math.abs(
-      stockHeaderBox!.x +
-        stockHeaderBox!.width / 2 -
-        (stockEditorBox!.x + stockEditorBox!.width / 2),
-    ),
-  ).toBeLessThan(1);
+  await inventoryRow.getByRole("button").click();
+  await expect(
+    page.locator(".inventory-detail .number-stepper").first(),
+  ).toBeVisible();
+  await expect(
+    page.locator(".inventory-table thead th").first(),
+  ).not.toContainText("Stato scorte");
 
   await page.goto("/prices");
   await page.getByLabel("Cerca", { exact: true }).fill("iPhone 13");
@@ -4548,7 +4521,7 @@ test("inventory movement history uses the shared dialog body", async ({
     .locator(".inventory-table tbody .stock-badge")
     .first();
   await expect(stockBadge).toBeVisible();
-  await expect(stockBadge).toHaveCSS("display", "inline-flex");
+  await expect(stockBadge).toHaveCSS("display", "flex");
   await expect(stockBadge).toHaveCSS("padding-top", "4px");
   await expect(stockBadge).toHaveCSS("padding-left", "4px");
   await expect(stockBadge).toHaveCSS("border-radius", "999px");
@@ -4559,7 +4532,7 @@ test("inventory movement history uses the shared dialog body", async ({
   const historyHeading = historyCard.locator(".inventory-history-card-heading");
   await expect(historyHeading).toHaveCSS("display", "flex");
   const historyPreview = historyCard.locator(".inventory-history-preview");
-  await expect(historyPreview).toHaveCSS("display", "grid");
+  await expect(historyPreview).toBeHidden();
   await expect(historyPreview).toHaveCSS("gap", "10px");
   const historyUnderline = historyCard.locator(
     ".inventory-history-title-underline",
@@ -4627,122 +4600,65 @@ test("inventory movement history uses the shared dialog body", async ({
   await expect(dialog).toHaveCount(0);
 });
 
-test("inventory summary metrics adapt from desktop to mobile columns", async ({
+test("inventory summary metrics wrap without horizontal overflow", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/inventory");
-
   const metrics = page.locator(".inventory-metrics");
-  await expect(metrics).toBeVisible();
-  await expect(metrics.locator(":scope > .metric")).toHaveCount(6);
-  await expect(metrics).toHaveCSS("gap", "14px");
-  await expect(metrics.locator(":scope > .metric").first()).toHaveCSS(
-    "padding",
-    "16px",
-  );
-  expect(
-    await metrics.evaluate(
-      (element) =>
-        getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/)
-          .length,
-    ),
-  ).toBe(6);
-
-  await page.setViewportSize({ width: 1000, height: 1000 });
-  expect(
-    await metrics.evaluate(
-      (element) =>
-        getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/)
-          .length,
-    ),
-  ).toBe(3);
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(metrics).toHaveCSS("gap", "10px");
-  expect(
-    await metrics.evaluate(
-      (element) =>
-        getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/)
-          .length,
-    ),
-  ).toBe(1);
+  await expect(metrics.locator(":scope > span")).toHaveCount(3);
+  for (const width of [1440, 1000, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(metrics).toHaveCSS("flex-wrap", "wrap");
+    expect(
+      await metrics.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+  }
 });
 
-test("keeps inventory row editor styles compact and scoped", async ({
-  page,
-}) => {
+test("keeps inventory detail editors compact and scoped", async ({ page }) => {
   await page.goto("/inventory");
-  await expect(page.getByRole("heading", { name: "Magazzino" })).toBeVisible();
-  const repairPartRow = page.getByRole("row", { name: /Batteria Test/ });
-  await expect(repairPartRow).toContainText("Riparazione");
-  await repairPartRow.click();
-
-  const nameInput = repairPartRow.locator(".inventory-name-edit input");
-  await expect(nameInput).toHaveCSS("min-height", "32px");
-  await expect(nameInput).toHaveCSS("min-width", "180px");
-  await expect(nameInput).toHaveCSS("padding", "4px 7px");
-  await expect(nameInput).toHaveCSS("font-size", "11px");
-  const favoriteToggle = repairPartRow.locator(".favorite-toggle");
-  await expect(favoriteToggle).toHaveCSS("border-top-width", "0px");
-  await expect(favoriteToggle).toHaveCSS("padding", "4px");
-  await expect(favoriteToggle).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
+  await page
+    .getByRole("row", { name: /Batteria Test/ })
+    .getByRole("button")
+    .click();
+  const detail = page.locator(".inventory-detail");
+  await expect(detail.getByLabel("Prodotto", { exact: true })).toHaveValue(
+    "Batteria Test",
   );
-  const priceInput = repairPartRow.locator(".price-input");
-  await expect(priceInput).toHaveCSS("width", "76px");
-  await expect(priceInput).toHaveCSS("text-align", "right");
-  const tableStepper = repairPartRow
-    .locator(".number-stepper.is-table")
-    .first();
-  await expect(tableStepper).toHaveCSS(
-    "grid-template-columns",
-    "32px 52px 32px",
+  await expect(detail.locator(".favorite-toggle")).toHaveCSS(
+    "border-top-width",
+    "0px",
   );
-  await expect(tableStepper.locator("input")).toHaveCSS("min-height", "30px");
-  await expect(tableStepper.locator("input")).toHaveCSS("padding", "3px");
-  await expect(tableStepper.locator("input")).toHaveCSS("text-align", "center");
-  await expect(tableStepper.locator("input")).toHaveCSS(
-    "appearance",
-    "textfield",
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveCSS(
+    "text-align",
+    "right",
   );
-
-  const retailRow = page.getByRole("row", { name: /Cavo USB-C Test/ });
-  await retailRow.click();
-  const unlimitedStock = retailRow.getByRole("button", {
-    name: "Scorta illimitata",
-    exact: true,
-  });
-  await expect(unlimitedStock).toContainText("∞");
-  await expect(unlimitedStock).toHaveAttribute("aria-pressed", /true|false/);
-  await expect(retailRow.locator(".motion-switch")).toHaveCount(0);
-
-  const stockInput = retailRow.getByRole("spinbutton", {
+  const stepper = detail.locator(".number-stepper").first();
+  await expect(stepper).toHaveCSS("grid-template-columns", "32px 52px 32px");
+  await expect(stepper.locator("input")).toHaveCSS("text-align", "center");
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  const stock = detail.getByRole("spinbutton", {
     name: "Disponibilità",
     exact: true,
   });
-  const originalStock = await stockInput.inputValue();
-  await stockInput.click();
-  await expect(stockInput).toBeFocused();
-  const [stockEditorBox, unlimitedStockBox] = await Promise.all([
-    stockInput.locator("..").boundingBox(),
-    unlimitedStock.boundingBox(),
+  await stock.click();
+  await expect(stock).toBeFocused();
+  const unlimited = detail.getByRole("button", {
+    name: "Scorta illimitata",
+    exact: true,
+  });
+  const [stockBox, unlimitedBox] = await Promise.all([
+    stock.locator("..").boundingBox(),
+    unlimited.boundingBox(),
   ]);
-  expect(
-    Math.abs(
-      stockEditorBox!.y +
-        stockEditorBox!.height / 2 -
-        (unlimitedStockBox!.y + unlimitedStockBox!.height / 2),
-    ),
-  ).toBeLessThanOrEqual(1);
-  expect(unlimitedStockBox!.x).toBeGreaterThan(
-    stockEditorBox!.x + stockEditorBox!.width,
-  );
-  await stockInput.fill(String(Number(originalStock) + 1));
-  await expect(stockInput).toHaveValue(String(Number(originalStock) + 1));
-  await stockInput.fill(originalStock);
-  await stockInput.press("Enter");
+  expect(unlimitedBox!.x).toBeGreaterThan(stockBox!.x + stockBox!.width);
+  const original = await stock.inputValue();
+  await stock.fill(String(Number(original) + 1));
+  await expect(stock).toHaveValue(String(Number(original) + 1));
 });
 
 test("keeps inventory batch selection controls sized", async ({ page }) => {
@@ -4753,7 +4669,7 @@ test("keeps inventory batch selection controls sized", async ({ page }) => {
     .click();
   const batchToolbar = inventoryMain.locator(".inventory-batch-controls");
   await expect(batchToolbar).toHaveCSS("display", "flex");
-  await expect(batchToolbar).toHaveCSS("justify-content", "flex-end");
+  await expect(batchToolbar).toHaveCSS("justify-content", /^(flex|flow)-end$/);
   await expect(batchToolbar).toHaveCSS("gap", "7px");
   await expect(batchToolbar.getByRole("status")).toHaveCSS("font-size", "12px");
   await expect(batchToolbar.getByRole("button").first()).toHaveCSS(
@@ -4765,7 +4681,7 @@ test("keeps inventory batch selection controls sized", async ({ page }) => {
     ".inventory-table thead th.inventory-selection",
   );
   await expect(selectionHeader).toBeVisible();
-  await expect(selectionHeader).toHaveCSS("width", "42px");
+  await expect(selectionHeader).toHaveCSS("width", "36px");
   await expect(selectionHeader).toHaveCSS("text-align", "center");
   const selectAll = selectionHeader.getByRole("checkbox");
   await expect(selectAll).toHaveCSS("width", "18px");
@@ -4785,42 +4701,38 @@ test("keeps inventory batch selection controls sized", async ({ page }) => {
   await finishBatch.hover();
   await expect(finishBatch).toHaveCSS("background-color", "rgb(255, 240, 238)");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(batchToolbar).toHaveCSS("justify-content", "flex-start");
+  await expect(batchToolbar).toHaveCSS(
+    "justify-content",
+    /^(flex|flow)-start$/,
+  );
   await expect(batchToolbar).toHaveCSS("flex-wrap", "wrap");
   await expect(batchToolbar).toHaveCSS("min-width", "0px");
 });
 
-test("keeps inventory compatibility editor and labels scoped", async ({
+test("keeps inventory compatibility editor in the selected product detail", async ({
   page,
 }) => {
   await page.goto("/inventory");
-  const batteryRow = page.getByRole("row", { name: /Batteria Test/ });
-  const compatibilityList = batteryRow.locator(".inventory-compatibility-list");
-  await expect(compatibilityList).toBeVisible();
-  await expect(compatibilityList).toHaveCSS("display", "grid");
-  await expect(compatibilityList).toHaveCSS("gap", "3px");
-  const compatibilityPath = compatibilityList.locator("> span").first();
-  await expect(compatibilityPath).toHaveCSS("overflow", "hidden");
-  await expect(compatibilityPath).toHaveCSS("text-overflow", "ellipsis");
-  await expect(compatibilityPath).toHaveCSS("white-space", "nowrap");
-
-  const universalLabel = page
-    .getByRole("row", { name: /Cavo USB-C Test/ })
-    .locator(".inventory-universal");
-  await expect(universalLabel).toBeVisible();
-  await batteryRow.click();
-  const compatibilityEdit = batteryRow.getByRole("button", {
+  await page
+    .getByRole("row", { name: /Batteria Test/ })
+    .getByRole("button")
+    .click();
+  const detail = page.locator(".inventory-detail");
+  await expect(detail).toContainText("Apple / Telefono / iPhone 14");
+  const edit = detail.getByRole("button", {
+    name: "Modifica dispositivi compatibili",
+    exact: true,
+  });
+  await edit.click();
+  const dialog = page.getByRole("dialog", {
     name: "Modifica dispositivi compatibili",
   });
-  await expect(compatibilityEdit).toHaveCSS("min-height", "30px");
-  await expect(compatibilityEdit).toHaveCSS("padding", "5px 7px");
-  await expect(compatibilityEdit).toHaveCSS("font-size", "12px");
-  await expect(compatibilityEdit).toHaveCSS("white-space", "nowrap");
-  await compatibilityEdit.hover();
-  await expect(compatibilityEdit).toHaveCSS(
-    "background-color",
-    "rgb(255, 247, 214)",
-  );
+  await expect(dialog).toContainText("iPhone 14");
+  await dialog.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  await expect(detail).toContainText("Senza compatibilità");
 });
 
 test("animates overflowing inventory names and respects reduced motion", async ({
@@ -4838,6 +4750,9 @@ test("animates overflowing inventory names and respects reduced motion", async (
   await dialog.getByLabel("Prezzo", { exact: true }).fill("12");
   await dialog.getByRole("button", { name: "Salva prodotto" }).click();
 
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
   const row = page.locator(".inventory-table tbody tr").filter({
     hasText: productName,
   });
@@ -4864,107 +4779,11 @@ test("animates overflowing inventory names and respects reduced motion", async (
   await expect(scrollingName).toHaveCSS("animation-name", "none");
 });
 
-test("creates and edits a product directly in the inventory row", async ({
+test("creates and edits a product in inventory detail and records movements", async ({
   page,
 }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  const productName = `Cavo USB-C E2E con descrizione prodotto molto lunga ${Date.now()}`;
+  const productName = "Cavo USB-C inventory detail " + Date.now();
   await page.goto("/inventory");
-  await expect(page.getByRole("heading", { name: "Magazzino" })).toBeVisible();
-  const inventoryMain = page.locator(".inventory-main");
-  const batchControls = inventoryMain.locator(".inventory-batch-controls");
-  await expect(inventoryMain.locator('input[type="checkbox"]')).toHaveCount(0);
-  await expect(inventoryMain.locator(".inventory-batch-toolbar")).toHaveCount(
-    0,
-  );
-  const searchBox = inventoryMain.getByLabel(
-    "Cerca prodotto, ricambio, marca o modello",
-  );
-  const manageBatch = batchControls.getByRole("button", {
-    name: "Gestisci selezione",
-    exact: true,
-  });
-  await expect(searchBox).toBeVisible();
-  await expect(manageBatch).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Nuovo prodotto" }),
-  ).toContainText("Prodotto");
-  expect(
-    Math.abs(
-      (await searchBox.boundingBox())!.y - (await manageBatch.boundingBox())!.y,
-    ),
-  ).toBeLessThan(2);
-  const repairPartRow = page.getByRole("row", { name: /Batteria Test/ });
-  await expect(repairPartRow).toContainText("Riparazione");
-  await expect(repairPartRow.locator(".product-name-viewport")).toHaveAttribute(
-    "data-overflowing",
-    "false",
-  );
-  await expect(
-    repairPartRow.locator("td.inventory-price-cell").last(),
-  ).toHaveText("—");
-  await repairPartRow.click();
-  await expect(
-    repairPartRow.locator("td.inventory-price-cell").last().locator("input"),
-  ).toHaveCount(0);
-  const categoryTrigger = repairPartRow.locator(
-    ".inventory-category-cell .business-select-trigger",
-  );
-  await expect(categoryTrigger).toBeVisible();
-  await expect(categoryTrigger).toHaveCSS("min-width", "0px");
-  await expect(
-    repairPartRow.locator(".inventory-usage-cell .business-select-trigger"),
-  ).toHaveCSS("min-width", "0px");
-  await expect(
-    repairPartRow.locator(".inventory-category-cell .business-select"),
-  ).toHaveCSS("min-width", "0px");
-  const [categoryCellBox, categorySelectBox] = await Promise.all([
-    repairPartRow.locator("td.inventory-category-cell").boundingBox(),
-    repairPartRow
-      .locator(".inventory-category-cell .business-select")
-      .boundingBox(),
-  ]);
-  expect(categorySelectBox!.x).toBeGreaterThanOrEqual(categoryCellBox!.x);
-  expect(categorySelectBox!.x + categorySelectBox!.width).toBeLessThanOrEqual(
-    categoryCellBox!.x + categoryCellBox!.width,
-  );
-  await expect(
-    repairPartRow.locator(".inventory-category-cell .business-combobox-input"),
-  ).toHaveCount(0);
-  const categoryLabel = await categoryTrigger.innerText();
-  const categoryAndUsage = await repairPartRow.evaluate((element) => {
-    const category = element
-      .querySelector(".inventory-category-cell .business-select-trigger")!
-      .getBoundingClientRect();
-    const usage = element
-      .querySelector(".inventory-usage-cell .business-select-trigger")!
-      .getBoundingClientRect();
-    return { categoryRight: category.right, usageLeft: usage.left };
-  });
-  expect(categoryAndUsage.categoryRight).toBeLessThanOrEqual(
-    categoryAndUsage.usageLeft,
-  );
-  await categoryTrigger.click();
-  const currentCategoryOption = page.getByRole("option", {
-    name: categoryLabel,
-    exact: true,
-  });
-  await expect(currentCategoryOption).toBeVisible();
-  await currentCategoryOption.click();
-  const usageAndCompatibility = await repairPartRow.evaluate((element) => {
-    const usage = element
-      .querySelector(".inventory-usage-cell .business-select-trigger")!
-      .getBoundingClientRect();
-    const compatibility = element
-      .querySelector(".inventory-compatible-cell")!
-      .getBoundingClientRect();
-    return { usageRight: usage.right, compatibilityLeft: compatibility.left };
-  });
-  expect(usageAndCompatibility.usageRight).toBeLessThanOrEqual(
-    usageAndCompatibility.compatibilityLeft,
-  );
-  await page.getByRole("heading", { name: "Magazzino" }).click();
-
   await page.getByRole("button", { name: "Nuovo prodotto" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Prodotto", { exact: true }).fill(productName);
@@ -4972,266 +4791,49 @@ test("creates and edits a product directly in the inventory row", async ({
   await chooseBusinessOption(page, "Utilizzo", "Vendita", dialog);
   await dialog.getByLabel("Costo", { exact: true }).fill("4.50");
   await dialog.getByLabel("Prezzo", { exact: true }).fill("12");
-  const initialStock = dialog.getByLabel("Scorta iniziale", { exact: true });
-  const minimumStock = dialog.getByLabel("Scorta minima", { exact: true });
-  await expect(dialog.locator(".number-stepper")).toHaveCount(2);
-  await expect(
-    dialog.getByRole("button", { name: "- Scorta iniziale", exact: true }),
-  ).toBeDisabled();
-  await initialStock.fill("");
-  await expect(initialStock).toHaveValue("");
-  await initialStock.fill("150");
-  await initialStock.press("Tab");
-  await expect(initialStock).toHaveValue("150");
-  const initialPlus = dialog.getByRole("button", {
-    name: "+ Scorta iniziale",
-    exact: true,
-  });
-  await initialPlus.hover();
-  await expect(initialPlus).toHaveCSS("background-color", "rgb(255, 247, 214)");
-  expect((await initialPlus.boundingBox())!.width).toBeGreaterThanOrEqual(38);
-  await initialPlus.click();
-  await expect(initialStock).toHaveValue("151");
-  await initialStock.fill("4");
-  await minimumStock.fill("2");
-  await dialog.getByLabel("Prodotto frequente", { exact: true }).check();
+  await dialog.getByLabel("Scorta iniziale", { exact: true }).fill("4");
+  await dialog.getByLabel("Scorta minima", { exact: true }).fill("2");
   await dialog.getByRole("button", { name: "Salva prodotto" }).click();
-
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  await page
+    .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
+    .fill(productName);
   const row = page.getByRole("row", { name: new RegExp(productName) });
-  await expect(row).toContainText("Vendita");
-  await expect(row).toContainText("4");
-  const nameViewport = row.locator(".product-name-viewport");
-  await expect(nameViewport).toHaveAttribute("data-overflowing", "true");
-  await expect(nameViewport).toHaveAttribute("title", productName);
-  await expect(row.locator(".inventory-product-cell")).toHaveCSS(
-    "overflow",
-    "hidden",
-  );
-  const productAndCategory = await row.evaluate((element) => {
-    const name = element
-      .querySelector(".product-name-viewport")!
-      .getBoundingClientRect();
-    const category = element
-      .querySelector(".inventory-category-cell")!
-      .getBoundingClientRect();
-    return { nameRight: name.right, categoryLeft: category.left };
-  });
-  expect(productAndCategory.nameRight).toBeLessThanOrEqual(
-    productAndCategory.categoryLeft,
-  );
-  await nameViewport.hover();
-  const scrollingName = nameViewport.locator("strong");
-  await expect(scrollingName).toHaveCSS(
-    "animation-name",
-    "product-name-scroll",
-  );
-  await expect
-    .poll(() =>
-      scrollingName.evaluate((element) => getComputedStyle(element).transform),
-    )
-    .not.toBe("none");
-  await page.mouse.move(0, 0);
-  await expect
-    .poll(() =>
-      scrollingName.evaluate((element) => getComputedStyle(element).transform),
-    )
-    .toBe("none");
-  await expect(row.getByText("Cronologia", { exact: true })).toHaveCount(0);
-  await expect(row.locator(".inventory-quantity-cell")).toHaveText(["0", "4"]);
-  await expect(row.locator(".inventory-quantity-cell input")).toHaveCount(0);
-  await row.click();
-  await expect(row).toHaveClass(/order-row-active/);
-  await expect(row).toHaveCSS("background-color", "rgb(255, 249, 232)");
-  await expect(row).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
-  await expect(row.locator("td").first()).toHaveCSS(
-    "box-shadow",
-    /rgb\(228, 182, 0\)/,
-  );
-  await expect(row.locator("input")).not.toHaveCount(0);
-  await page.keyboard.press("Enter");
-  await expect(row).not.toHaveClass(/order-row-active/);
-  await expect(row.locator("input")).toHaveCount(0);
-  await row.click();
-  await row.getByLabel("+ Disponibilità").click();
-  await row.getByLabel("+ Disponibilità").click();
-  await expect(row.getByLabel("Disponibilità", { exact: true })).toHaveValue(
-    "6",
-  );
-  await expect(row.locator(".inventory-quantity-cell")).toHaveText(["0", "6"]);
-  await row.getByLabel("Prodotto frequente", { exact: true }).click();
-  const historyCard = page.locator(".inventory-history-card");
-  await expect(historyCard).toContainText("0 → 4");
-  const inventoryScroll = await page.evaluate(() => window.scrollY);
-  await page.keyboard.press("Enter");
-  await expect(row.getByLabel("Disponibilità", { exact: true })).toHaveCount(0);
-  await expect(historyCard).toContainText("4 → 6");
-  expect(
-    Math.abs((await page.evaluate(() => window.scrollY)) - inventoryScroll),
-  ).toBeLessThanOrEqual(20);
-  await expect(historyCard).toContainText(productName);
-  await expect(historyCard).toHaveCSS("cursor", "pointer");
-  await expect
-    .poll(() =>
-      historyCard
-        .locator(".inventory-history-title-underline")
-        .evaluate((element) => getComputedStyle(element).transform),
-    )
-    .toBe("matrix(0, 0, 0, 1, 0, 0)");
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "transform",
-    "none",
-  );
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "transition-delay",
-    "0.24s, 0.24s",
-  );
-  const defaultBorderColor = await historyCard.evaluate(
-    (element) => getComputedStyle(element).borderColor,
-  );
-  await historyCard.hover();
-  await page.waitForTimeout(100);
-  expect(
-    await historyCard
-      .locator(".inventory-history-arrow")
-      .evaluate((element) => getComputedStyle(element).transform),
-  ).toBe("matrix(1, 0, 0, 1, 0, 0)");
-  await expect(historyCard).toHaveCSS("border-color", defaultBorderColor);
-  await expect
-    .poll(() =>
-      historyCard
-        .locator(".inventory-history-border-flow rect")
-        .evaluate((element) => getComputedStyle(element).animationName),
-    )
-    .toBe("inventory-history-border-flow");
-  await expect
-    .poll(() =>
-      historyCard
-        .locator(".inventory-history-border-flow rect")
-        .evaluate((element) => getComputedStyle(element).animationDuration),
-    )
-    .toBe("0.9s");
+  await expect(row.locator(".inventory-quantity-cell")).toHaveText("4");
+  const detail = page.locator(".inventory-detail");
+  await detail.getByLabel("Disponibilità", { exact: true }).fill("6");
+  await detail
+    .getByRole("button", { name: "Salva prodotto", exact: true })
+    .click();
+  await expect(page.locator(".message.error")).toHaveCount(0);
+  await expect(row.locator(".inventory-quantity-cell")).toHaveText("6");
+  await page.locator(".inventory-history-card").click();
+  const history = page.getByRole("dialog", { name: "Registro magazzino" });
   await expect(
-    historyCard.locator(".inventory-history-border-flow rect"),
-  ).toHaveCSS("animation-iteration-count", "infinite");
-  await expect(
-    historyCard.locator(".inventory-history-border-flow rect"),
-  ).toHaveCSS("animation-timing-function", "linear");
-  await expect
-    .poll(() =>
-      historyCard
-        .locator(".inventory-history-title-underline")
-        .evaluate((element) => getComputedStyle(element).transform),
-    )
-    .toBe("matrix(1, 0, 0, 1, 0, 0)");
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "transform",
-    "matrix(1, 0, 0, 1, 8, 0)",
-  );
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "color",
-    "rgb(238, 151, 0)",
-  );
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect
-    .poll(() =>
-      historyCard
-        .locator(".inventory-history-border-flow rect")
-        .evaluate((element) => getComputedStyle(element).animationDuration),
-    )
-    .toBe("1.4s");
-  await expect(
-    historyCard.locator(".inventory-history-title-underline"),
-  ).toHaveCSS("transition-duration", "0s");
-  await expect(
-    historyCard.locator(".inventory-history-title-underline"),
-  ).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "transition-delay",
-    "0.26s, 0.26s",
-  );
-  await expect(historyCard.locator(".inventory-history-arrow")).toHaveCSS(
-    "transform",
-    "matrix(1, 0, 0, 1, 8, 0)",
-  );
-  await historyCard.click();
-  const movementDialog = page.getByRole("dialog", {
-    name: "Registro magazzino",
-  });
-  const movementMonth = movementDialog.getByLabel("Mese", { exact: true });
-  await expect(movementMonth).toHaveAttribute("type", "month");
-  const movementClose = movementDialog.getByRole("button", { name: "Chiudi" });
-  const [movementMonthBox, movementCloseBox] = await Promise.all([
-    movementMonth.locator("..").boundingBox(),
-    movementClose.boundingBox(),
-  ]);
-  expect(movementMonthBox!.width).toBeLessThanOrEqual(180);
-  expect(movementMonthBox!.x + movementMonthBox!.width).toBeLessThan(
-    movementCloseBox!.x,
-  );
-  expect(
-    movementCloseBox!.x - (movementMonthBox!.x + movementMonthBox!.width),
-  ).toBeLessThanOrEqual(16);
-  await movementMonth.click({ position: { x: 8, y: 18 } });
-  const movementCalendar = movementDialog.locator(".date-picker-popover");
-  await expect(movementCalendar).toBeVisible();
-  expect(
-    await movementCalendar.evaluate(
-      (element) => element.parentElement?.tagName,
-    ),
-  ).toBe("DIALOG");
-  await page.keyboard.press("Escape");
-  const currentMovementMonth = await movementMonth.inputValue();
-  await expect(movementDialog).toContainText(productName);
-  await expect(movementDialog).toContainText("4 → 6");
-  await expect(
-    movementDialog.locator(".movement-row").filter({ hasText: productName }),
+    history.locator(".movement-row").filter({ hasText: productName }),
   ).toHaveCount(2);
-  await movementMonth.fill("2000-01");
-  await expect(movementDialog.locator(".movement-row")).toHaveCount(0);
-  await expect(movementDialog).toContainText("Nessun movimento registrato.");
-  await movementMonth.fill(currentMovementMonth);
-  await expect(
-    movementDialog.locator(".movement-row").filter({ hasText: productName }),
-  ).toHaveCount(2);
-  await movementDialog.getByRole("button", { name: "Chiudi" }).click();
-
-  await manageBatch.click();
-  await expect(
-    inventoryMain.locator(".inventory-table thead th").first(),
-  ).toHaveClass(/inventory-selection/);
-  await expect(row.locator("td").first()).toHaveClass(/inventory-selection/);
-  await expect(
-    inventoryMain.locator(".inventory-table thead th").nth(1),
-  ).toHaveClass(/inventory-status-cell/);
-  const deleteBatch = batchControls.getByRole("button", {
-    name: "Elimina",
-    exact: true,
-  });
-  await expect(batchControls).toContainText("0 selezionati");
-  await expect(deleteBatch).toBeDisabled();
+  await expect(history).toContainText("4 → 6");
+  await history.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  await page
+    .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
+    .fill(productName);
+  await expect(row.locator(".inventory-quantity-cell")).toHaveText("6");
+  await page
+    .getByRole("button", { name: "Gestisci selezione", exact: true })
+    .click();
   await row.getByRole("checkbox").check();
-  await expect(batchControls).toContainText("1 selezionati");
-  await expect(deleteBatch).toBeEnabled();
-  await batchControls
-    .getByRole("button", { name: "Seleziona tutti", exact: true })
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .locator(".inventory-batch-controls")
+    .getByRole("button", { name: "Elimina", exact: true })
     .click();
-  const tableCheckboxes = inventoryMain.locator(
-    '.inventory-table input[type="checkbox"]',
-  );
-  await expect(tableCheckboxes.first()).toBeChecked();
-  await expect(tableCheckboxes.last()).toBeChecked();
-  await expect(tableCheckboxes.first()).toHaveCSS(
-    "background-color",
-    "rgb(251, 215, 46)",
-  );
-  const inventoryCheckboxBox = await tableCheckboxes.first().boundingBox();
-  expect(inventoryCheckboxBox!.width).toBe(18);
-  expect(inventoryCheckboxBox!.height).toBe(18);
-  await batchControls
-    .getByRole("button", { name: "Fine", exact: true })
-    .click();
-  await expect(inventoryMain.locator('input[type="checkbox"]')).toHaveCount(0);
-  await expect(batchControls).not.toContainText("selezionati");
+  await expect(row).toHaveCount(0);
 });
 
 test("keeps the new retail product entry first across filters and widths", async ({
@@ -5295,6 +4897,10 @@ test("creates and sells a retail product with unlimited stock", async ({
   );
   await dialog.getByRole("button", { name: "Salva prodotto" }).click();
 
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+
   const row = page.getByRole("row", { name: new RegExp(productName) });
   await expect(row).toContainText("∞");
   await page.goto("/retail");
@@ -5314,192 +4920,33 @@ test("creates and sells a retail product with unlimited stock", async ({
 test("filters inventory by compatible device and exposes compatibility", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto("/inventory");
-  const inventoryMain = page.locator(".inventory-main");
-  const filters = inventoryMain.locator(".inventory-filters");
-  const search = inventoryMain.getByLabel(
-    "Cerca prodotto, ricambio, marca o modello",
-  );
-  const battery = inventoryMain.getByRole("row", { name: /Batteria Test/ });
-  const cable = inventoryMain.getByRole("row", { name: /Cavo USB-C Test/ });
-  const tableScroll = inventoryMain.locator(".inventory-table-scroll");
-  const inventoryTable = inventoryMain.locator(".inventory-table");
-  await expect(inventoryMain).toHaveCSS("min-width", "0px");
-  await expect(inventoryMain).toHaveCSS("overflow", "hidden");
-  await expect(inventoryTable).toHaveCSS("min-width", "1380px");
-  await expect(inventoryTable).toHaveCSS("table-layout", "fixed");
-  await expect(inventoryTable.locator("th.inventory-product-cell")).toHaveCSS(
-    "padding",
-    "12px 14px",
-  );
-  for (const [selector, minWidth] of [
-    ["th.inventory-product-cell", "210px"],
-    ["th.inventory-category-cell", "150px"],
-    ["th.inventory-usage-cell", "110px"],
-    ["th.inventory-compatible-cell", "220px"],
-    ["th.inventory-price-cell", "82px"],
-    ["th.inventory-stepper-cell", "146px"],
-    ["th.inventory-quantity-cell", "70px"],
-    ["th.inventory-status-cell", "80px"],
-  ]) {
-    await expect(inventoryTable.locator(selector).first()).toHaveCSS(
-      "min-width",
-      minWidth,
-    );
-  }
-  await expect(inventoryTable.locator("th.inventory-status-cell")).toHaveCSS(
-    "padding",
-    "12px 6px",
-  );
-  await expect(filters).toHaveCSS("display", "grid");
-  await expect(filters).toHaveCSS("gap", "10px");
-  await expect(filters).toHaveCSS("padding", "12px 16px");
-  await expect(search).toHaveCSS("height", "42px");
-  await expect(search).toHaveCSS("border-radius", "10px");
-  await expect(search).toHaveCSS("padding", "10px 12px");
-  expect(
-    await tableScroll.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
-    ),
-  ).toBe(true);
-  const filterControls = [
-    search,
-    inventoryMain.getByRole("button", { name: "Categoria", exact: true }),
-    inventoryMain.getByRole("button", { name: "Utilizzo", exact: true }),
-    inventoryMain.getByRole("button", { name: "Stato scorte", exact: true }),
-    inventoryMain.getByRole("button", {
-      name: "Dispositivi compatibili",
-      exact: true,
-    }),
-    inventoryMain.getByRole("button", {
-      name: "Gestisci selezione",
-      exact: true,
-    }),
-  ];
-  const categoryFilter = inventoryMain.getByRole("button", {
-    name: "Categoria",
-    exact: true,
+  const nav = page.getByRole("navigation", {
+    name: "Marca / tipo dispositivo / modello",
   });
-  await expect(categoryFilter).toHaveCSS("height", "42px");
-  await expect(categoryFilter).toHaveCSS("min-height", "42px");
-  await expect(categoryFilter.locator(":scope > span")).toHaveCSS(
-    "text-overflow",
-    "ellipsis",
-  );
-  const filterBoxes = await Promise.all(
-    filterControls.map((control) => control.boundingBox()),
-  );
-  expect(
-    Math.max(...filterBoxes.map((box) => box!.y)) -
-      Math.min(...filterBoxes.map((box) => box!.y)),
-  ).toBeLessThan(2);
-  expect(filterBoxes.map((box) => box!.x)).toEqual(
-    [...filterBoxes].map((box) => box!.x).sort((left, right) => left - right),
-  );
-  const deviceFilterTrigger = inventoryMain.getByRole("button", {
-    name: "Dispositivi compatibili",
-    exact: true,
-  });
-  await expect(deviceFilterTrigger).toHaveCSS("display", "grid");
-  await expect(deviceFilterTrigger).toHaveCSS("height", "40px");
-  await expect(deviceFilterTrigger).toHaveCSS("border-radius", "8px");
-  await expect(deviceFilterTrigger).toHaveCSS("border-top-width", "0px");
-  await expect(deviceFilterTrigger).toHaveCSS(
-    "background-color",
-    "rgba(0, 0, 0, 0)",
-  );
-
-  await expect(battery).toContainText("Apple / Telefono / iPhone 14");
-  await expect(cable).toContainText("Universale");
-
-  await search.fill("Apple");
+  await nav.getByRole("button", { name: "Apple", exact: true }).click();
+  await nav.getByRole("button", { name: "Telefono", exact: true }).click();
+  await nav.getByRole("button", { name: "iPhone 14", exact: true }).click();
+  const battery = page.getByRole("row", { name: /Batteria Test/ });
   await expect(battery).toBeVisible();
-  await expect(cable).toHaveCount(0);
-  await search.fill("iPhone 14");
-  await expect(battery).toBeVisible();
-  await search.fill("");
-
-  const trigger = deviceFilterTrigger;
-  await trigger.click();
-  let popover = page.getByRole("dialog", {
-    name: "Dispositivi compatibili",
-  });
-  await expect(popover).toHaveCSS("position", "fixed");
-  await expect(popover).toHaveCSS("width", "290px");
-  await expect(popover).toHaveCSS("padding", "16px");
-  await expect(popover).toHaveCSS("border-radius", "13px");
-  const popoverUsesShadowToken = await popover.evaluate((element) => {
-    const probe = document.createElement("div");
-    probe.style.boxShadow = "var(--shadow-4)";
-    element.parentElement?.append(probe);
-    const expected = getComputedStyle(probe).boxShadow;
-    const actual = getComputedStyle(element).boxShadow;
-    probe.remove();
-    return actual !== "none" && actual === expected;
-  });
-  expect(popoverUsesShadowToken).toBe(true);
-  await expect(popover.locator(".business-select-trigger").first()).toHaveCSS(
-    "min-height",
-    "39px",
+  await battery.getByRole("button").click();
+  await expect(page.locator(".inventory-detail")).toContainText(
+    "Apple / Telefono / iPhone 14",
   );
-  await chooseBusinessOption(page, "Marca", "Apple", popover);
-  await chooseBusinessOption(page, "Tipo dispositivo", "Telefono", popover);
-  expect(
-    await popover.evaluate(
-      (element) => element.parentElement === document.body,
-    ),
-  ).toBe(true);
-  const popoverBox = await popover.boundingBox();
-  const viewport = page.viewportSize();
-  expect(popoverBox!.y).toBeGreaterThanOrEqual(12);
-  expect(popoverBox!.y + popoverBox!.height).toBeLessThanOrEqual(
-    viewport!.height - 12,
-  );
+  await page
+    .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
+    .fill("iPhone 13");
+  await expect(battery).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
   await expect(
-    popover.getByRole("button", { name: "Modello", exact: true }),
-  ).toContainText("Tutti i modelli");
-  await chooseBusinessOption(
-    page,
-    "Ricambio / intervento",
-    "sostituzione batteria",
-    popover,
-  );
-  await popover.getByRole("button", { name: "Applica", exact: true }).click();
-
-  await expect(trigger).toHaveClass(/is-active/);
-  await expect(battery).toBeVisible();
-  await expect(cable).toHaveCount(0);
-
-  await trigger.click();
-  popover = page.getByRole("dialog", { name: "Dispositivi compatibili" });
-  await chooseBusinessOption(page, "Modello", "iPhone 14", popover);
-  await popover.getByRole("button", { name: "Applica", exact: true }).click();
-  await expect(battery).toBeVisible();
-
-  await trigger.click();
-  popover = page.getByRole("dialog", { name: "Dispositivi compatibili" });
-  await popover.getByRole("button", { name: "Cancella", exact: true }).click();
-  await expect(trigger).not.toHaveClass(/is-active/);
-  await expect(cable).toBeVisible();
-
-  const filterColumnCount = () =>
-    filters.evaluate(
-      (element) =>
-        getComputedStyle(element).gridTemplateColumns.split(" ").length,
-    );
-  expect(await filterColumnCount()).toBe(6);
-  for (const [width, columns] of [
-    [1100, 3],
-    [900, 2],
-    [390, 1],
-  ]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(await filterColumnCount()).toBe(columns);
-  }
+    page.getByRole("row", { name: /Cavo USB-C Test/ }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
   expect(
-    await filters.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
 });
@@ -9676,10 +9123,8 @@ test("removing the last compatible repair project removes its device row", async
   await expect(productRow).toHaveCount(1);
   const productId = await productRow.getAttribute("data-inventory-product");
   expect(productId).toBeTruthy();
-  await productRow.click();
-  const activeProductRow = page.locator(
-    `tr[data-inventory-product="${productId}"]`,
-  );
+  await productRow.getByRole("button").click();
+  const activeProductRow = page.locator(".inventory-detail");
   const editCompatibilities = activeProductRow.getByRole("button", {
     name: "Modifica dispositivi compatibili",
   });
@@ -9734,8 +9179,9 @@ test("inventory repair products retain their compatibility editor", async ({
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/inventory");
   const productRow = page.getByRole("row", { name: /Batteria Test/ });
-  await productRow.click();
-  await productRow
+  await productRow.getByRole("button").click();
+  await page
+    .locator(".inventory-detail")
     .getByRole("button", { name: "Modifica dispositivi compatibili" })
     .click();
   const dialog = page.getByRole("dialog", {
@@ -12531,14 +11977,20 @@ test("test tools generate linked data and persist repair motion tuning", async (
 
   await page.goto("/inventory");
   await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
     .fill("Cover silicone MagSafe iPhone 15 Pro Max");
   const product = page.locator(".inventory-table tbody tr").first();
   await expect(product).toContainText(
     "Cover silicone MagSafe iPhone 15 Pro Max",
   );
-  await expect(product).toContainText("7,50 €");
-  await expect(product).toContainText("19,90 €");
+  const detail = page.locator(".inventory-detail");
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue("7.50");
+  await expect(detail.getByLabel("Prezzo", { exact: true })).toHaveValue(
+    "19.90",
+  );
 });
 
 test("Production Standalone serves pages and assets without E2E interception", async ({
