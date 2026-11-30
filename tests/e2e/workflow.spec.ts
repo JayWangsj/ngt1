@@ -1524,6 +1524,7 @@ test("creates a repair part and quote option directly from a new order", async (
     .locator(".inventory-table tbody tr")
     .filter({ hasText: productName });
   await expect(productRow).toBeVisible();
+  await productRow.getByRole("button").click();
   await expect(inventory.locator(".inventory-detail")).toContainText(
     "Apple / Telefono / iPhone 13",
   );
@@ -2130,6 +2131,7 @@ test("shows a retired repair part in its historical order and hides it from new 
     await inventory
       .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
       .fill(retirementFixture.productName);
+    await productRow.getByRole("button").click();
     await expect(
       inventory
         .locator(".inventory-detail")
@@ -4647,6 +4649,11 @@ test("keeps inventory detail editors compact and scoped", async ({ page }) => {
   await page
     .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
     .click();
+  await page
+    .locator(".inventory-table tbody tr")
+    .first()
+    .getByRole("button")
+    .click();
   const stock = detail.getByRole("spinbutton", {
     name: "Disponibilità",
     exact: true,
@@ -4738,6 +4745,11 @@ test("keeps inventory compatibility editor in the selected product detail", asyn
   await page
     .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
     .click();
+  await page
+    .locator(".inventory-table tbody tr")
+    .first()
+    .getByRole("button")
+    .click();
   await expect(detail).toContainText("Senza compatibilità");
 });
 
@@ -4808,6 +4820,7 @@ test("creates and edits a product in inventory detail and records movements", as
     .fill(productName);
   const row = page.getByRole("row", { name: new RegExp(productName) });
   await expect(row.locator(".inventory-quantity-cell")).toHaveText("4");
+  await row.getByRole("button").click();
   const detail = page.locator(".inventory-detail");
   await detail.getByLabel("Disponibilità", { exact: true }).fill("6");
   await detail
@@ -11992,6 +12005,7 @@ test("test tools generate linked data and persist repair motion tuning", async (
   await expect(product).toContainText(
     "Cover silicone MagSafe iPhone 15 Pro Max",
   );
+  await product.getByRole("button").click();
   const detail = page.locator(".inventory-detail");
   await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue("7.50");
   await expect(detail.getByLabel("Prezzo", { exact: true })).toHaveValue(

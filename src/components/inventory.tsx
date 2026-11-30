@@ -693,8 +693,7 @@ export function InventoryWorkspace({
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
-  const source =
-    visible.find((product) => product.id === selectedId) ?? visible[0];
+  const source = visible.find((product) => product.id === selectedId);
   const product = source ? (drafts[source.id] ?? source) : undefined;
   const deviceTypeLabel = (category: string) =>
     deviceCategories[category as Category]?.[locale === "zh" ? 1 : 0] ??
@@ -712,6 +711,7 @@ export function InventoryWorkspace({
     setCategory("");
     setPage(1);
     setChecked([]);
+    setSelectedId("");
   }
   function updateDraft(product: ProductView, changes: Partial<ProductView>) {
     setDrafts((current) => ({
@@ -825,6 +825,7 @@ export function InventoryWorkspace({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
+            setSelectedId("");
             setCategory("");
             setPage(1);
             setChecked([]);
@@ -834,6 +835,7 @@ export function InventoryWorkspace({
           value={category}
           onChange={(value) => {
             setCategory(value);
+            setSelectedId("");
             setPage(1);
             setChecked([]);
           }}
@@ -848,6 +850,7 @@ export function InventoryWorkspace({
           value={status}
           onChange={(value) => {
             setStatus(value as typeof status);
+            setSelectedId("");
             setPage(1);
             setChecked([]);
           }}
@@ -878,6 +881,7 @@ export function InventoryWorkspace({
             finishLabel={it.inventory.finishBatch}
             onStart={() => {
               setBatchMode(true);
+              setSelectedId("");
               setChecked([]);
             }}
             onSelectAll={() =>
@@ -896,7 +900,9 @@ export function InventoryWorkspace({
           {error}
         </p>
       )}
-      <div className={inventoryStyles.workspace}>
+      <div
+        className={`${inventoryStyles.workspace}${!product || batchMode ? ` ${inventoryStyles.withoutDetail}` : ""}`}
+      >
         <nav
           className={inventoryStyles.navigation}
           aria-label={it.inventory.deviceNavigation}
@@ -1068,7 +1074,11 @@ export function InventoryWorkspace({
                             type="button"
                             className={`${inventoryStyles.productButton} ${inventoryStyles.stockStatusCell}`}
                             aria-pressed={product?.id === row.id}
-                            onClick={() => setSelectedId(row.id)}
+                            onClick={() =>
+                              setSelectedId((current) =>
+                                current === row.id ? "" : row.id,
+                              )
+                            }
                           >
                             <span
                               className={`stock-badge stock-${rowStatus.toLowerCase()}`}
@@ -1112,7 +1122,10 @@ export function InventoryWorkspace({
                     type="button"
                     variant="ghost"
                     disabled={currentPage === 1}
-                    onClick={() => setPage(currentPage - 1)}
+                    onClick={() => {
+                      setPage(currentPage - 1);
+                      setSelectedId("");
+                    }}
                   >
                     {it.previousPage}
                   </Button>
@@ -1120,7 +1133,10 @@ export function InventoryWorkspace({
                     type="button"
                     variant="ghost"
                     disabled={currentPage === pageCount}
-                    onClick={() => setPage(currentPage + 1)}
+                    onClick={() => {
+                      setPage(currentPage + 1);
+                      setSelectedId("");
+                    }}
                   >
                     {it.nextPage}
                   </Button>

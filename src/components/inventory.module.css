@@ -53,6 +53,9 @@
   align-items: start;
   gap: 18px;
 }
+.withoutDetail {
+  grid-template-columns: 170px minmax(0, 1fr);
+}
 .navigation {
   min-width: 0;
   padding-right: 12px;

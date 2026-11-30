@@ -249,6 +249,7 @@ test("inventory navigates usage, brand, device and associated models with compac
     .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
     .click();
   await expect(rows.filter({ hasText: prefix })).toHaveCount(0);
+  await rows.first().getByRole("button").click();
   await expect(
     page
       .locator(".inventory-detail")
@@ -273,6 +274,7 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
   await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
     .fill(`${prefix} 01`);
+  await page.locator(".inventory-table tbody tr").getByRole("button").click();
   const detail = page.locator(".inventory-detail");
   const stock = detail.getByRole("spinbutton", {
     name: "Disponibilità",
@@ -298,6 +300,7 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
     await page
       .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
       .fill(`${prefix} 01`);
+    await page.locator(".inventory-table tbody tr").getByRole("button").click();
     await expect(stock).toHaveValue("17");
     await stock.fill("19");
     await stock.press("Enter");
@@ -336,6 +339,11 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
       .locator(".inventory-table tbody tr")
       .first()
       .getAttribute("data-inventory-product");
+    await page
+      .locator(".inventory-table tbody tr")
+      .first()
+      .getByRole("button")
+      .click();
     const unlimited = detail.getByRole("button", {
       name: "Scorta illimitata",
       exact: true,
@@ -354,6 +362,11 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
     await page.reload();
     await page
       .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+      .click();
+    await page
+      .locator(".inventory-table tbody tr")
+      .first()
+      .getByRole("button")
       .click();
     await expect(unlimited).toHaveAttribute("aria-pressed", "true");
   } finally {
@@ -391,4 +404,61 @@ test("inventory batch selection spans filtered pages and resets when navigating"
   await expect(page.locator(".inventory-selected-count")).toHaveText(
     "0 selezionati",
   );
+});
+
+test("inventory detail opens only on selection and closes on repeated selection or navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/inventory");
+  const rows = page.locator(".inventory-table tbody tr");
+  const detail = page.locator(".inventory-detail");
+  await expect(detail).toHaveCount(0);
+  await expect(page.locator(".inventory-table .order-row-active")).toHaveCount(
+    0,
+  );
+  const listWidth = (await page.locator(".inventory-table").boundingBox())!
+    .width;
+  const first = rows.first().getByRole("button");
+  await first.click();
+  await expect(detail).toBeVisible();
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  expect(
+    (await page.locator(".inventory-table").boundingBox())!.width,
+  ).toBeLessThan(listWidth);
+  await first.click();
+  await expect(detail).toHaveCount(0);
+  await expect(first).toHaveAttribute("aria-pressed", "false");
+  await first.click();
+  await rows.nth(1).getByRole("button").click();
+  await expect(rows.nth(1)).toHaveClass(/order-row-active/);
+  await expect(rows.first()).not.toHaveClass(/order-row-active/);
+  const search = page.getByLabel("Cerca prodotto, ricambio, marca o modello", {
+    exact: true,
+  });
+  await search.fill("NavPhone");
+  await expect(detail).toHaveCount(0);
+  await first.click();
+  await page
+    .locator(".inventory-filters")
+    .getByRole("button", { name: "Categoria", exact: true })
+    .click();
+  await page.getByRole("option", { name: "Display", exact: true }).click();
+  await expect(detail).toHaveCount(0);
+  await first.click();
+  const pagination = page.getByRole("navigation", { name: "Pagine prodotti" });
+  await pagination.getByRole("button", { name: "Successiva" }).click();
+  await expect(detail).toHaveCount(0);
+  await pagination.getByRole("button", { name: "Precedente" }).click();
+  await expect(detail).toHaveCount(0);
+  await first.click();
+  await page
+    .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
+    .click();
+  await expect(detail).toHaveCount(0);
+  await first.click();
+  await expect(detail).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await first.click();
+  await expect(detail).toHaveCount(0);
 });
