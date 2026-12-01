@@ -68,6 +68,112 @@ async function mockIdleTask(page: Page) {
   );
 }
 
+test("keeps a superseded recovery failure informational with diagnostics and the next update", async ({
+  page,
+}) => {
+  let started = false;
+  await page.route("**/api/system-update", (route) => {
+    if (route.request().method() === "POST") started = true;
+    return route.fulfill({
+      status: route.request().method() === "POST" ? 202 : 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        route.request().method() === "POST"
+          ? {
+              started: true,
+              status: "starting",
+              updateId: "next-update",
+              targetVersion: "2.0.28",
+            }
+          : {
+              ...availableRelease(),
+              currentVersion: "2.0.27",
+              latestVersion: "2.0.28",
+            },
+      ),
+    });
+  });
+  await page.route("**/api/system-update/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        started
+          ? {
+              status: "starting",
+              updateId: "next-update",
+              targetVersion: "2.0.28",
+            }
+          : {
+              status: "superseded",
+              previousStatus: "failed",
+              previousUpdateId: "old-update",
+              manualInstallId: "manual-repair",
+              currentVersion: "2.0.27",
+              actualVersion: "2.0.27",
+              manualReview: false,
+            },
+      ),
+    }),
+  );
+  await page.route("**/api/system-update/status/log", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        log: "Original update and recovery failure; retained after verified repair.",
+      }),
+    }),
+  );
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    document.cookie = "ngt-locale=zh; Path=/; SameSite=Lax";
+  });
+  await page.reload();
+  const entry = page.locator(".sidebar-update-entry");
+  await expect(entry).toContainText("历史更新任务已由经过验证的安装替代");
+  await entry.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".system-update-compact-status")).toContainText(
+    "历史更新任务已由经过验证的安装替代",
+  );
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "诊断详情" }).click();
+  await expect(dialog.locator(".update-log")).toContainText(
+    "Original update and recovery failure",
+  );
+  await dialog.getByRole("button", { name: "现在更新", exact: true }).click();
+  await expect.poll(() => started).toBe(true);
+});
+
+test("keeps an unverified recovery failure visible as an error", async ({
+  page,
+}) => {
+  await mockAvailableCheck(page);
+  await page.route("**/api/system-update/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "failed",
+        recoveryStatus: "failed",
+        manualReview: true,
+        updateId: "failed-update",
+        currentVersion: "2.0.9",
+      }),
+    }),
+  );
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    document.cookie = "ngt-locale=zh; Path=/; SameSite=Lax";
+  });
+  await page.reload();
+  await page.locator(".sidebar-update-entry").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("旧版本恢复未通过验证");
+  await expect(dialog.getByRole("button", { name: "诊断详情" })).toBeVisible();
+});
+
 test("shows concise sidebar update-check statuses in both locales", async ({
   page,
 }) => {

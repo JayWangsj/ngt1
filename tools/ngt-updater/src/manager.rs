@@ -177,6 +177,15 @@ struct Transaction {
     failure: Option<String>,
     #[serde(default)]
     restore_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_update: Option<PreviousUpdate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PreviousUpdate {
+    status: serde_json::Value,
+    lock: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -6123,6 +6132,7 @@ fn create_transaction(
         database_initialization_published: false,
         failure: None,
         restore_verified: false,
+        previous_update: None,
     };
     write_transaction(root, &transaction)?;
     Ok(transaction)
@@ -6596,8 +6606,13 @@ fn install_package(
     if !completed_update_retry {
         ensure_update_operation(&root, requested_operation, requested_id)?;
     }
+    let previous_update = if requested_operation == "update" {
+        None
+    } else {
+        capture_previous_update(&root)?
+    };
     progress.check_cancel()?;
-    if requested_operation == "install" || completed_update_retry {
+    if (requested_operation == "install" && previous_update.is_none()) || completed_update_retry {
         if let Some(config) = previous_config
             .as_ref()
             .filter(|config| config.version == preflight.manifest.version)
@@ -6643,6 +6658,8 @@ fn install_package(
         previous_config.clone(),
         database_state,
     )?;
+    transaction.previous_update = previous_update;
+    write_transaction(&root, &transaction)?;
     let candidate_stage = root.join("releases").join(format!(".candidate-{id}"));
     let restart_runtime = runtime_is_active(&root)?;
     let result: Result<ManagerConfig, String> = (|| {
@@ -7525,6 +7542,12 @@ fn ensure_update_operation(
     if matching_online_update {
         return Ok(());
     }
+    if matches!(requested_operation, "install" | "repair")
+        && read_transaction_if_exists(root)?.is_none_or(|transaction| terminal(&transaction.stage))
+        && capture_previous_update(root)?.is_some()
+    {
+        return Ok(());
+    }
     if requested_operation != "update"
         && update_id_is_valid(update_id)
         && !update_process_active(root, update_id)?
@@ -7568,6 +7591,218 @@ fn update_lock_path(root: &Path) -> PathBuf {
 
 fn update_status_path(root: &Path) -> PathBuf {
     root.join("state").join("update-status.json")
+}
+
+fn optional_update_value(path: &Path) -> Result<Option<serde_json::Value>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => read_update_value(path).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Unable to inspect update state: {error}")),
+    }
+}
+
+fn capture_previous_update(root: &Path) -> Result<Option<PreviousUpdate>, String> {
+    let Some(status) = optional_update_value(&update_status_path(root))? else {
+        return Ok(None);
+    };
+    if !matches!(
+        status["status"].as_str(),
+        Some("failed" | "interrupted" | "queued" | "starting" | "superseded")
+    ) {
+        return Ok(None);
+    }
+    let id = status["updateId"]
+        .as_str()
+        .filter(|id| update_id_is_valid(id))
+        .ok_or_else(|| "The previous update task has no valid identity.".to_owned())?;
+    if update_process_active(root, id)? {
+        return Err("The previous update executor is still active.".to_owned());
+    }
+    let lock = optional_update_value(&update_lock_path(root))?;
+    if lock.as_ref().is_some_and(|lock| lock["updateId"] != id) {
+        return Err("The update status and lock belong to different tasks.".to_owned());
+    }
+    Ok(Some(PreviousUpdate { status, lock }))
+}
+
+fn update_history_path(root: &Path, transaction: &Transaction) -> Result<PathBuf, String> {
+    let id = &transaction.operation_id;
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err("The installation history identity is invalid.".to_owned());
+    }
+    let parent = root.join("state/update-history");
+    match fs::symlink_metadata(&parent) {
+        Ok(metadata) if !metadata.is_dir() || is_reparse(&metadata) => {
+            return Err("The update history directory is unsafe.".to_owned())
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Unable to inspect update history: {error}")),
+    }
+    Ok(parent.join(format!("{id}.json")))
+}
+
+fn superseded_update_status(
+    transaction: &Transaction,
+    config: &ManagerConfig,
+    commit: &str,
+) -> serde_json::Value {
+    let previous = &transaction
+        .previous_update
+        .as_ref()
+        .expect("captured update")
+        .status;
+    let previous_status = if previous["status"] == "superseded" {
+        &previous["previousStatus"]
+    } else {
+        &previous["status"]
+    };
+    serde_json::json!({
+        "status": "superseded", "stage": "complete", "operation": "manual-install",
+        "updateId": previous["updateId"], "previousUpdateId": previous["updateId"],
+        "previousStatus": previous_status, "manualInstallId": transaction.operation_id,
+        "previousVersion": previous["previousVersion"], "targetVersion": config.version,
+        "currentVersion": config.version, "actualVersion": config.version, "buildCommit": commit,
+        "executorAlive": false, "manualReview": false,
+        "createdAt": previous["createdAt"],
+        "message": "The previous update task was superseded by a verified installation.",
+    })
+}
+
+fn verified_superseded_update(
+    root: &Path,
+    config: &ManagerConfig,
+    status: &serde_json::Value,
+) -> Result<bool, String> {
+    if status["status"] != "superseded" {
+        return Ok(false);
+    }
+    let Some(transaction) = read_transaction_if_exists(root)? else {
+        return Ok(false);
+    };
+    let Some(previous) = transaction.previous_update.as_ref() else {
+        return Ok(false);
+    };
+    if transaction.stage != Stage::Committed
+        || transaction.failure.is_some()
+        || transaction.operation == Operation::Uninstall
+        || transaction.candidate_release.as_ref() != Some(&config.active_release)
+    {
+        return Ok(false);
+    }
+    let manifest = load_release_manifest(&config.active_release)?;
+    if manifest.version != config.version || manifest.commit.is_empty() {
+        return Ok(false);
+    }
+    let mut expected = superseded_update_status(&transaction, config, &manifest.commit);
+    expected["updatedAt"] = status["updatedAt"].clone();
+    if &expected != status {
+        return Ok(false);
+    }
+    let history = optional_update_value(&update_history_path(root, &transaction)?)?;
+    Ok(history == Some(serde_json::to_value(previous).map_err(|error| error.to_string())?))
+}
+
+fn reconcile_previous_update(root: &Path) -> Result<(), String> {
+    reconcile_previous_update_at(
+        root,
+        &format!("http://127.0.0.1:{APPLICATION_PORT}/api/health"),
+    )
+}
+
+fn reconcile_previous_update_at(root: &Path, health_url: &str) -> Result<(), String> {
+    // Match the API/updater lock order: update mutex, then manager operation lock.
+    #[cfg(windows)]
+    let _update_mutex = crate::update_mutex::WindowsMutex::acquire(root)?;
+    let _operation_lock = lock_state(root)?;
+    let Some(transaction) = read_transaction_if_exists(root)? else {
+        return Ok(());
+    };
+    let Some(previous) = transaction.previous_update.as_ref() else {
+        return Ok(());
+    };
+    let config = read_config(root)?.ok_or_else(|| "NGTManager is not installed.".to_owned())?;
+    if transaction.stage != Stage::Committed
+        || transaction.failure.is_some()
+        || transaction.operation == Operation::Uninstall
+        || transaction.candidate_release.as_ref() != Some(&config.active_release)
+        || config.maintenance
+        || root.join("state/update-maintenance.json").exists()
+    {
+        return Err(
+            "The installation is not committed and available for reconciliation.".to_owned(),
+        );
+    }
+    let id = previous.status["updateId"]
+        .as_str()
+        .filter(|id| update_id_is_valid(id))
+        .ok_or_else(|| "The previous update identity is invalid.".to_owned())?;
+    if update_process_active(root, id)? {
+        return Err("The previous update executor is still active.".to_owned());
+    }
+    let current = read_update_value(&update_status_path(root))?;
+    let already_reconciled = verified_superseded_update(root, &config, &current)?;
+    if current != previous.status && !already_reconciled {
+        return Err("The update task changed after the installation started.".to_owned());
+    }
+    let lock = optional_update_value(&update_lock_path(root))?;
+    if lock != previous.lock && !(already_reconciled && lock.is_none()) {
+        return Err("The update lock changed after the installation started.".to_owned());
+    }
+    if already_reconciled && lock.is_none() {
+        return Ok(());
+    }
+    let manifest = verify_release(&config.active_release)?;
+    if manifest.version != config.version || manifest.commit.is_empty() {
+        return Err("The active release identity does not match the installation.".to_owned());
+    }
+    let response: serde_json::Value = health_client()?
+        .get(health_url)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .and_then(|response| response.json())
+        .map_err(|error| format!("Health verification failed: {error}"))?;
+    if response["status"] != "ok"
+        || response["currentVersion"] != config.version
+        || !response["buildCommit"]
+            .as_str()
+            .is_some_and(|commit| commit.eq_ignore_ascii_case(&manifest.commit))
+    {
+        return Err(
+            "The running release did not pass installation identity and database checks."
+                .to_owned(),
+        );
+    }
+    let history_path = update_history_path(root, &transaction)?;
+    let history = serde_json::to_value(previous).map_err(|error| error.to_string())?;
+    match optional_update_value(&history_path)? {
+        Some(existing) if existing != history => {
+            return Err("The previous update archive conflicts with this installation.".to_owned())
+        }
+        Some(_) => {}
+        None => atomic_write(
+            &history_path,
+            &serde_json::to_vec(&history).map_err(|error| error.to_string())?,
+        )?,
+    }
+    if !already_reconciled {
+        let mut status = superseded_update_status(&transaction, &config, &manifest.commit);
+        status["updatedAt"] = serde_json::json!(iso_timestamp());
+        atomic_write(
+            &update_status_path(root),
+            &serde_json::to_vec(&status).map_err(|error| error.to_string())?,
+        )?;
+    }
+    if lock.is_some() {
+        fs::remove_file(update_lock_path(root))
+            .map_err(|error| format!("Unable to release the superseded task lock: {error}"))?;
+    }
+    Ok(())
 }
 
 fn read_update_value(path: &Path) -> Result<serde_json::Value, String> {
@@ -7689,7 +7924,10 @@ fn reserve_update_state(
             let status = read_update_value(&status_path)?;
             let previous_complete = status["status"] == "complete"
                 && status["targetVersion"].as_str() == Some(config.version.as_str());
-            if !previous_complete && !safe_update_retry(&status, &config.version) {
+            if !previous_complete
+                && !verified_superseded_update(root, config, &status)?
+                && !safe_update_retry(&status, &config.version)
+            {
                 return Err(
                     "The previous update task requires verification before retrying.".to_owned(),
                 );
@@ -8142,6 +8380,21 @@ fn run_supervisor(
         run_state.phase = "running".to_owned();
         write_runtime_run(&root, &run_state)?;
         log_line(&root, "NGTManager runtime is healthy.");
+        if let Err(error) = reconcile_previous_update(&root) {
+            log_line(
+                &root,
+                &format!("Update history reconciliation was deferred: {error}"),
+            );
+            if let Some(logger) = manager_diagnostics(&root) {
+                logger.record(
+                    DiagnosticComponent::Manager,
+                    "warning",
+                    "update.history.reconciliation.failed",
+                    "update-state",
+                    "UPDATE_STATE_RECONCILIATION_FAILED",
+                );
+            }
+        }
         if let Some(logger) = manager_diagnostics(&root) {
             logger.record_with_metrics(
                 DiagnosticComponent::Manager,
@@ -10568,7 +10821,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    fn create_test_install(version: &str) -> PathBuf {
+    pub(super) fn create_test_install(version: &str) -> PathBuf {
         use sha2::{Digest, Sha256};
 
         let root = std::env::temp_dir().join(format!("ngt-manager-test-install-{}", unique_id()));
@@ -11684,6 +11937,7 @@ mod tests {
             database_initialization_published: true,
             failure: None,
             restore_verified: false,
+            previous_update: None,
         };
         cleanup_initial_database(&root, &transaction).unwrap();
         assert!(data.join("postgres").is_dir());
@@ -11743,6 +11997,7 @@ mod tests {
             database_initialization_published: false,
             failure: None,
             restore_verified: false,
+            previous_update: None,
         };
         cleanup_initial_database(&root, &transaction).unwrap();
         assert_eq!(fs::read_dir(&database).unwrap().count(), 0);
@@ -11788,6 +12043,7 @@ mod tests {
             database_initialization_published: false,
             failure: None,
             restore_verified: false,
+            previous_update: None,
         };
         assert!(should_initialize_database(&transaction));
         transaction.database_directory_was_empty = true;
@@ -11818,6 +12074,7 @@ mod tests {
             database_initialization_published: false,
             failure: None,
             restore_verified: false,
+            previous_update: None,
         };
         assert!(should_remove_initial_database(&transaction));
         transaction.database_was_present = true;
@@ -11974,3 +12231,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "update_history_tests.rs"]
+mod update_history_tests;
