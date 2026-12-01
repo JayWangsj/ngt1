@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ChevronRight, Trash2 } from "lucide-react";
 import { deleteRetailSaleAction } from "@/app/actions";
 import { DatePicker } from "./business-select";
-import { useMessages } from "./language";
+import { useLanguage, useMessages } from "./language";
 import { money } from "@/lib/domain";
+import type {
+  RetailHistoryPage,
+  SaleHistoryRow,
+  SaleSummaryRow,
+} from "@/lib/retail-history";
+import inventoryStyles from "./inventory.module.css";
 import { RecordIcon } from "./ui/record-icon";
 import { DialogBody, DialogFooter, FormDialog } from "./forms";
 import { Button } from "./ui/button";
@@ -14,58 +20,71 @@ import retailSalesHistoryStyles from "./retail-sales-history.module.css";
 import monthPeriodPickerStyles from "./month-period-picker.module.css";
 import emptyStateStyles from "./ui/empty-state.module.css";
 
-export type SaleHistoryRow = {
-  id: string;
-  code: string;
-  date: string;
-  period: string;
-  itemCount: number;
-  method: "CASH" | "CARD" | "TRANSFER" | "OTHER" | null;
-  subtotal: number;
-  discount: number;
-  total: number;
-  items: {
-    id: string;
-    name: string;
-    category: string;
-    unitPrice: number;
-    quantity: number;
-    subtotal: number;
-  }[];
-  services: {
-    id: string;
-    name: string;
-    unitPrice: number;
-    quantity: number;
-    subtotal: number;
-  }[];
-};
+export type { SaleHistoryRow } from "@/lib/retail-history";
 
 export function RetailSalesHistory({
-  sales,
   period,
+  page,
   onPeriodChange,
+  onPageChange,
   onSelect,
-  onDeleted,
 }: {
-  sales: SaleHistoryRow[];
   period: string;
+  page: number;
   onPeriodChange: (period: string) => void;
-  onSelect: (sale: SaleHistoryRow) => void;
-  onDeleted: (id: string) => void;
+  onPageChange: (page: number) => void;
+  onSelect: (sale: SaleSummaryRow) => void;
 }) {
   const it = useMessages();
+  const { locale } = useLanguage();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
-  const [saleToDelete, setSaleToDelete] = useState<SaleHistoryRow | null>(null);
-  const filtered = sales.filter((sale) => sale.period === period);
+  const [saleToDelete, setSaleToDelete] = useState<SaleSummaryRow | null>(null);
+  const [result, setResult] = useState<{
+    key: string;
+    data: RetailHistoryPage;
+  } | null>(null);
+  const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const requestId = useRef(0);
+  const key = JSON.stringify([period, page, locale]);
+  const data = result?.key === key ? result.data : null;
+  const failed = loadErrorKey === key;
+  const loading = !data && !failed;
+  const sales = data?.items ?? [];
+  useEffect(() => {
+    const controller = new AbortController();
+    const id = ++requestId.current;
+    const params = new URLSearchParams({ period, page: String(page) });
+    void fetch("/api/retail/sales?" + params, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("retail_history_unavailable");
+        const value = (await response.json()) as RetailHistoryPage;
+        if (!controller.signal.aborted && requestId.current === id)
+          setResult({ key, data: value });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && requestId.current === id)
+          setLoadErrorKey(key);
+      });
+    return () => controller.abort();
+  }, [period, page, key, attempt]);
+  function reload() {
+    requestId.current++;
+    setResult(null);
+    setLoadErrorKey(null);
+    setAttempt((value) => value + 1);
+  }
   function remove() {
     if (!saleToDelete) return;
     setError("");
     startTransition(async () => {
       const result = await deleteRetailSaleAction(saleToDelete.id);
       if (!result.ok) return setError(result.error);
-      onDeleted(saleToDelete.id);
+      reload();
       setSaleToDelete(null);
     });
   }
@@ -82,7 +101,16 @@ export function RetailSalesHistory({
         onChange={(event) => onPeriodChange(event.target.value)}
       />
       <section className="panel table-panel">
-        {filtered.length ? (
+        {loading ? (
+          <p role="status">{it.loading}</p>
+        ) : failed ? (
+          <div className="message error" role="alert">
+            <p>{it.connectionError}</p>
+            <Button type="button" variant="outline" onClick={reload}>
+              {it.retry}
+            </Button>
+          </div>
+        ) : sales.length ? (
           <div className="table-scroll">
             <table>
               <thead>
@@ -101,12 +129,15 @@ export function RetailSalesHistory({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((sale) => (
+                {sales.map((sale) => (
                   <tr className="business-list-row" key={sale.id}>
                     <td>
                       <button
                         className="order-link order-code-link sale-number-button"
-                        onClick={() => onSelect(sale)}
+                        onClick={() => {
+                          if (data!.page !== page) onPageChange(data!.page);
+                          onSelect(sale);
+                        }}
                       >
                         <span>{sale.code}</span>
                         <ChevronRight size={15} aria-hidden="true" />
@@ -140,6 +171,43 @@ export function RetailSalesHistory({
           </p>
         )}
       </section>
+      <nav
+        className={inventoryStyles.pagination}
+        aria-label={it.retail.salesHistory}
+      >
+        <span>
+          {data
+            ? it.retail.pageOf
+                .replace("{current}", String(data.page))
+                .replace("{total}", String(data.pageCount))
+                .replace("{count}", String(data.total))
+            : ""}
+        </span>
+        <div>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending || loading || failed || !data || data.page === 1}
+            onClick={() => onPageChange(data!.page - 1)}
+          >
+            {it.previousPage}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={
+              pending ||
+              loading ||
+              failed ||
+              !data ||
+              data.page === data.pageCount
+            }
+            onClick={() => onPageChange(data!.page + 1)}
+          >
+            {it.nextPage}
+          </Button>
+        </div>
+      </nav>
       {error && !saleToDelete && (
         <p className="message error" role="alert">
           {error}

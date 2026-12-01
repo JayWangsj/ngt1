@@ -380,6 +380,8 @@ export const it = {
     date: "Data / ora",
     amount: "Importo",
     detail: "Dettaglio vendita",
+    pageOf: "Pagina {current} di {total} · {count} vendite",
+    saleNotFound: "Vendita non disponibile o eliminata.",
     noSales: "Nessuna vendita registrata.",
     deleteSale: "Elimina vendita",
     deleteSaleConfirm:

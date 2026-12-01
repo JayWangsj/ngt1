@@ -290,6 +290,8 @@ export const zh: typeof it = {
     date: "日期 / 时间",
     amount: "金额",
     detail: "销售单详情",
+    pageOf: "第 {current}/{total} 页 · 共 {count} 笔销售",
+    saleNotFound: "销售单不存在或已被删除。",
     noSales: "暂无销售记录。",
     deleteSale: "删除销售记录",
     deleteSaleConfirm: "确定永久删除这笔销售并恢复库存？",
