@@ -49,12 +49,30 @@
 }
 .workspace {
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr) minmax(270px, 310px);
+  grid-template-columns: 170px minmax(0, 1fr);
   align-items: start;
   gap: 18px;
 }
-.withoutDetail {
-  grid-template-columns: 170px minmax(0, 1fr);
+.content {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0px;
+  align-items: start;
+  transition: grid-template-columns var(--motion-slow) var(--ease-ui);
+}
+.contentOpen {
+  grid-template-columns: minmax(0, 1fr) 328px;
+}
+.detailSlot {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-slow);
+}
+.contentOpen .detailSlot {
+  visibility: visible;
+  transition-delay: 0s;
 }
 .navigation {
   min-width: 0;
@@ -143,10 +161,21 @@
   font-size: 12px;
 }
 .detail {
+  width: 310px;
+  margin-left: 18px;
   min-width: 0;
   display: grid;
   gap: 16px;
   padding: 16px;
+  opacity: 0;
+  transform: translateX(24px);
+  transition:
+    transform var(--motion-slow) var(--ease-ui),
+    opacity var(--motion-slow) var(--ease-ui);
+}
+.contentOpen .detail {
+  opacity: 1;
+  transform: none;
 }
 .detail h3 {
   margin: 0;
@@ -218,11 +247,21 @@
   .workspace {
     grid-template-columns: 150px minmax(0, 1fr);
   }
-  .detail {
-    grid-column: 2;
+  .content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 0fr);
+    transition-property: grid-template-rows;
   }
-  .navigation {
-    grid-row: span 2;
+  .contentOpen {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .detailSlot {
+    grid-column: 1;
+  }
+  .detail {
+    width: auto;
+    margin: 18px 0 0;
+    transform: translateY(12px);
   }
 }
 @media (max-width: 600px) {
@@ -235,9 +274,6 @@
     border-bottom: 1px solid var(--line);
     padding: 0 0 12px;
   }
-  .detail {
-    grid-column: auto;
-  }
   .filters > :global(.business-select) {
     width: 100%;
   }
@@ -246,6 +282,14 @@
   }
   .metrics .historyCard {
     margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(html:not([data-motion="always"])) .content,
+  :global(html:not([data-motion="always"])) .detailSlot,
+  :global(html:not([data-motion="always"])) .detail {
+    transition: none;
   }
 }
 

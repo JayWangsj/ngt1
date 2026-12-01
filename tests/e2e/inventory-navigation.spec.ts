@@ -302,20 +302,27 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
       .fill(`${prefix} 01`);
     await page.locator(".inventory-table tbody tr").getByRole("button").click();
     await expect(stock).toHaveValue("17");
+    let saveRequests = 0;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/inventory"
+      )
+        saveRequests++;
+    });
     await stock.fill("19");
     await stock.press("Enter");
-    await expect
-      .poll(
-        async () =>
-          (
-            await db.product.findFirstOrThrow({
-              where: { name: `${prefix} 01` },
-            })
-          ).stockQuantity,
-      )
-      .toBe(19);
+    await expect(stock).toHaveValue("19");
     await detail.getByLabel("Costo", { exact: true }).fill("12,50");
     await detail.getByLabel("Costo", { exact: true }).press("Enter");
+    expect(
+      (await db.product.findFirstOrThrow({ where: { name: `${prefix} 01` } }))
+        .stockQuantity,
+    ).toBe(17);
+    expect(saveRequests).toBe(0);
+    await detail
+      .getByRole("button", { name: "Salva prodotto", exact: true })
+      .click();
     await expect
       .poll(async () =>
         (
@@ -323,6 +330,11 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
         ).costPrice.toString(),
       )
       .toBe("12.5");
+    expect(
+      (await db.product.findFirstOrThrow({ where: { name: `${prefix} 01` } }))
+        .stockQuantity,
+    ).toBe(19);
+    expect(saveRequests).toBe(1);
     await detail
       .getByRole("button", {
         name: "Modifica dispositivi compatibili",
@@ -413,7 +425,7 @@ test("inventory detail opens only on selection and closes on repeated selection 
   await page.goto("/inventory");
   const rows = page.locator(".inventory-table tbody tr");
   const detail = page.locator(".inventory-detail");
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await expect(page.locator(".inventory-table .order-row-active")).toHaveCount(
     0,
   );
@@ -423,11 +435,13 @@ test("inventory detail opens only on selection and closes on repeated selection 
   await first.click();
   await expect(detail).toBeVisible();
   await expect(first).toHaveAttribute("aria-pressed", "true");
-  expect(
-    (await page.locator(".inventory-table").boundingBox())!.width,
-  ).toBeLessThan(listWidth);
+  await expect
+    .poll(
+      async () => (await page.locator(".inventory-table").boundingBox())!.width,
+    )
+    .toBeLessThan(listWidth);
   await first.click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await expect(first).toHaveAttribute("aria-pressed", "false");
   await first.click();
   await rows.nth(1).getByRole("button").click();
@@ -437,28 +451,148 @@ test("inventory detail opens only on selection and closes on repeated selection 
     exact: true,
   });
   await search.fill("NavPhone");
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await first.click();
   await page
     .locator(".inventory-filters")
     .getByRole("button", { name: "Categoria", exact: true })
     .click();
   await page.getByRole("option", { name: "Display", exact: true }).click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await first.click();
   const pagination = page.getByRole("navigation", { name: "Pagine prodotti" });
   await pagination.getByRole("button", { name: "Successiva" }).click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await pagination.getByRole("button", { name: "Precedente" }).click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await first.click();
   await page
     .getByRole("button", { name: "Prodotti e accessori retail", exact: true })
     .click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
   await first.click();
   await expect(detail).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await first.click();
-  await expect(detail).toHaveCount(0);
+  await expect(detail).not.toBeVisible();
+});
+
+test("inventory blank clicks cancel unsaved edits while detail controls and dialogs keep selection", async ({
+  page,
+}) => {
+  await page.goto("/inventory");
+  await page
+    .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
+    .fill(`${prefix} 01`);
+  const row = page.locator(".inventory-table tbody tr");
+  const button = row.getByRole("button");
+  const detail = page.locator(".inventory-detail");
+  await button.click();
+  const name = detail.getByLabel("Prodotto", { exact: true });
+  const stock = detail.getByRole("spinbutton", {
+    name: "Disponibilità",
+    exact: true,
+  });
+  await name.fill(`${prefix} unsaved`);
+  await stock.fill("29");
+  await detail.getByLabel("Costo", { exact: true }).fill("99.00");
+  await detail.getByRole("button", { name: "Categoria", exact: true }).click();
+  await page.getByRole("option", { name: "Display", exact: true }).click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await detail.getByRole("heading", { name: "Dettagli prodotto" }).click();
+  await expect(detail).toBeVisible();
+  await detail
+    .getByRole("button", {
+      name: "Modifica dispositivi compatibili",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
+  await expect(detail).toBeVisible();
+  await page.getByRole("heading", { name: "Magazzino", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  const db = new PrismaClient();
+  try {
+    const saved = await db.product.findFirstOrThrow({
+      where: { name: `${prefix} 01` },
+    });
+    expect(saved.stockQuantity).toBe(8);
+    expect(saved.costPrice.toString()).toBe("10");
+  } finally {
+    await db.$disconnect();
+  }
+  await button.click();
+  await expect(name).toHaveValue(`${prefix} 01`);
+  await expect(stock).toHaveValue("8");
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue(
+    "10.00",
+  );
+  await name.fill(`${prefix} cancel again`);
+  await button.click();
+  await expect(detail).not.toBeVisible();
+  await button.click();
+  await expect(name).toHaveValue(`${prefix} 01`);
+});
+
+test("inventory drawer animates table width in both directions and respects reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/inventory");
+  async function measureTransition() {
+    return page.evaluate(async () => {
+      const content = document.querySelector<HTMLElement>(
+        "[data-inventory-content]",
+      )!;
+      const table =
+        document.querySelector<HTMLTableElement>(".inventory-table")!;
+      const button = table.querySelector<HTMLButtonElement>("tbody button")!;
+      const before = table.getBoundingClientRect().width;
+      button.click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const animation = content
+        .getAnimations()
+        .find(
+          (item) =>
+            item instanceof CSSTransition &&
+            item.transitionProperty === "grid-template-columns",
+        );
+      if (!animation) throw new Error("Expected a grid width transition");
+      animation.pause();
+      animation.currentTime = 110;
+      const middle = table.getBoundingClientRect().width;
+      animation.finish();
+      const after = table.getBoundingClientRect().width;
+      return { before, middle, after };
+    });
+  }
+  const opening = await measureTransition();
+  expect(opening.middle).toBeLessThan(opening.before);
+  expect(opening.middle).toBeGreaterThan(opening.after);
+  const closing = await measureTransition();
+  expect(closing.middle).toBeGreaterThan(closing.before);
+  expect(closing.middle).toBeLessThan(closing.after);
+  const detail = page.locator(".inventory-detail");
+  await expect(detail).not.toBeVisible();
+  await expect(detail.locator("..")).toHaveAttribute("inert", "");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator("[data-inventory-content]")).toHaveCSS(
+    "transition-duration",
+    "0s",
+  );
+  await page
+    .locator(".inventory-table tbody tr")
+    .first()
+    .getByRole("button")
+    .click();
+  await expect(detail).toBeVisible();
+  await page.getByRole("heading", { name: "Magazzino", exact: true }).click();
+  await expect(detail).not.toBeVisible();
 });
