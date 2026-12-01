@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
-import { cents, dateTime, romeDay } from "@/lib/domain";
+import { cents, romeDay } from "@/lib/domain";
 import { getLocale, getMessages } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
+import { getLatestInventoryMovement } from "@/lib/inventory-history";
 import { PageHeader } from "@/components/common";
 import {
   InventoryHistoryCard,
@@ -28,7 +29,7 @@ export default async function InventoryPage({
   const [
     products,
     categories,
-    movements,
+    latestMovement,
     reservations,
     catalogDeletions,
     projectCatalog,
@@ -59,10 +60,7 @@ export default async function InventoryPage({
       where: { deletedAt: null },
       orderBy: { name: "asc" },
     }),
-    db.inventoryMovement.findMany({
-      include: { product: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
-    }),
+    getLatestInventoryMovement(locale),
     db.workOrderProduct.groupBy({
       by: ["productId"],
       where: {
@@ -133,16 +131,7 @@ export default async function InventoryPage({
         history={
           <InventoryHistoryCard
             currentPeriod={romeDay().slice(0, 7)}
-            movements={movements.map((movement) => ({
-              id: movement.id,
-              productName: movement.product.name,
-              quantity: movement.quantity,
-              stockBefore: movement.stockBefore,
-              stockAfter: movement.stockAfter,
-              type: movement.type,
-              at: dateTime(movement.createdAt, locale),
-              period: romeDay(movement.createdAt).slice(0, 7),
-            }))}
+            latest={latestMovement}
           />
         }
         products={productViews}

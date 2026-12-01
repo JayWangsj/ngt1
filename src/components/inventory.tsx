@@ -10,6 +10,10 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
+import type {
+  InventoryMovementView,
+  InventoryMovementPage,
+} from "@/lib/inventory-history";
 import {
   ArrowRight,
   PackageOpen,
@@ -389,35 +393,71 @@ function uniqueValues(values: string[]) {
   );
 }
 
-type InventoryMovementView = {
-  id: string;
-  productName: string;
-  quantity: number;
-  stockBefore: number;
-  stockAfter: number;
-  type:
-    | "INITIAL_STOCK"
-    | "STOCK_IN"
-    | "RETAIL_SALE"
-    | "REPAIR_USE"
-    | "SALE_RETURN"
-    | "MANUAL_ADJUSTMENT";
-  at: string;
-  period: string;
-};
-
 export function InventoryHistoryCard({
-  movements,
+  latest,
   currentPeriod,
 }: {
-  movements: InventoryMovementView[];
+  latest: InventoryMovementView | null;
   currentPeriod: string;
 }) {
   const it = useMessages();
+  const { locale } = useLanguage();
   const [open, setOpen] = useState(false);
-  const [period, setPeriod] = useState(currentPeriod);
-  const latest = movements[0];
-  const filtered = movements.filter((movement) => movement.period === period);
+  const latestId = latest?.id ?? "";
+  const [query, setQuery] = useState({
+    period: currentPeriod,
+    page: 1,
+    latestId,
+  });
+  const [result, setResult] = useState<{
+    key: string;
+    data: InventoryMovementPage;
+  } | null>(null);
+  const [errorKey, setErrorKey] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const requestId = useRef(0);
+  const period = query.period;
+  const page = query.latestId === latestId ? query.page : 1;
+  const key = JSON.stringify([period, page, locale, latestId]);
+  const data = result?.key === key ? result.data : null;
+  const failed = errorKey === key;
+  const loading = open && !data && !failed;
+  const movements = data?.items ?? [];
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const id = ++requestId.current;
+    const params = new URLSearchParams({ period, page: String(page) });
+    void fetch("/api/inventory/movements?" + params, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("inventory_history_unavailable");
+        const value = (await response.json()) as InventoryMovementPage;
+        if (requestId.current === id && !controller.signal.aborted)
+          setResult({ key, data: value });
+      })
+      .catch(() => {
+        if (requestId.current === id && !controller.signal.aborted)
+          setErrorKey(key);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [open, period, page, key, attempt]);
+  function requestPage(nextPeriod: string, nextPage: number) {
+    requestId.current++;
+    setResult(null);
+    setErrorKey(null);
+    setQuery({ period: nextPeriod, page: nextPage, latestId });
+  }
+  function closeHistory() {
+    requestId.current++;
+    setOpen(false);
+    setResult(null);
+    setErrorKey(null);
+  }
   const typeLabel = (type: InventoryMovementView["type"]) =>
     it.inventory.movementTypes[type];
   return (
@@ -425,7 +465,10 @@ export function InventoryHistoryCard({
       <button
         type="button"
         className={`${inventoryStyles.historyCard} metric inventory-history-card`}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          requestPage(period, 1);
+          setOpen(true);
+        }}
       >
         <span
           className={`${inventoryStyles.historyBorderFlow} inventory-history-border-flow`}
@@ -496,10 +539,7 @@ export function InventoryHistoryCard({
         )}
       </button>
       {open && (
-        <FormDialog
-          title={it.inventory.movementHistory}
-          onClose={() => setOpen(false)}
-        >
+        <FormDialog title={it.inventory.movementHistory} onClose={closeHistory}>
           <DialogBody
             className={`${inventoryMovementsStyles.dialogBody} inventory-movements-dialog`}
           >
@@ -509,10 +549,29 @@ export function InventoryHistoryCard({
               name="period"
               type="month"
               value={period}
-              onChange={(event) => setPeriod(event.target.value)}
+              onChange={(event) =>
+                requestPage(event.target.value || currentPeriod, 1)
+              }
             />
-            {filtered.length ? (
-              filtered.map((movement) => (
+            {loading ? (
+              <p role="status">{it.loading}</p>
+            ) : failed ? (
+              <div role="alert" className="message error">
+                <p>{it.connectionError}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    requestId.current++;
+                    setErrorKey(null);
+                    setAttempt((value) => value + 1);
+                  }}
+                >
+                  {it.retry}
+                </Button>
+              </div>
+            ) : movements.length ? (
+              movements.map((movement) => (
                 <div
                   className="movement-row business-list-row"
                   key={movement.id}
@@ -545,6 +604,39 @@ export function InventoryHistoryCard({
                 {it.inventory.noMovements}
               </p>
             )}
+            <nav
+              className={inventoryStyles.pagination}
+              aria-label={it.inventory.pagination}
+            >
+              <span>
+                {data
+                  ? it.inventory.pageOf
+                      .replace("{current}", String(data.page))
+                      .replace("{total}", String(data.pageCount))
+                      .replace("{count}", String(data.total))
+                  : ""}
+              </span>
+              <div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={loading || failed || !data || data.page === 1}
+                  onClick={() => requestPage(period, data!.page - 1)}
+                >
+                  {it.previousPage}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={
+                    loading || failed || !data || data.page === data.pageCount
+                  }
+                  onClick={() => requestPage(period, data!.page + 1)}
+                >
+                  {it.nextPage}
+                </Button>
+              </div>
+            </nav>
           </DialogBody>
         </FormDialog>
       )}
