@@ -5,9 +5,13 @@ import { seedTestDatabase } from "../../scripts/seed-test";
 
 export async function seedRetailHistory(count = 45, createdAt = new Date()) {
   if (
-    new URL(process.env.DATABASE_URL || "").pathname !== "/retail_history_test"
+    !["/retail_history_test", "/ngt_test"].includes(
+      new URL(process.env.DATABASE_URL || "").pathname,
+    )
   )
-    throw new Error("Retail history tests require retail_history_test");
+    throw new Error(
+      "Retail history tests require retail_history_test or ngt_test",
+    );
   await seedTestDatabase();
   const actor = await db.user.findFirstOrThrow({ where: { role: "OWNER" } });
   const product = await db.product.create({

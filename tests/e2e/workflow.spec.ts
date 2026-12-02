@@ -4775,6 +4775,8 @@ test("animates overflowing inventory names and respects reduced motion", async (
     hasText: productName,
   });
   await expect(row).toHaveCount(1);
+  await row.getByRole("button").click();
+  await expect(page.locator(".inventory-detail")).toBeVisible();
   const viewport = row.locator(".product-name-viewport");
   await expect(viewport).toHaveAttribute("data-overflowing", "true");
   await viewport.hover();

@@ -11,11 +11,12 @@ const prefix = `history-${randomUUID()}`;
 let productId: string;
 beforeAll(async () => {
   if (
-    new URL(process.env.DATABASE_URL || "").pathname !==
-    "/inventory_history_test"
+    !["/inventory_history_test", "/ngt_test"].includes(
+      new URL(process.env.DATABASE_URL || "").pathname,
+    )
   )
     throw new Error(
-      "History integration requires its dedicated inventory_history_test database",
+      "History integration requires inventory_history_test or ngt_test",
     );
   await seedTestDatabase();
   await db.inventoryMovement.deleteMany();

@@ -6,12 +6,11 @@ import { expect, test } from "./fixtures";
 const period = romeDay().slice(0, 7);
 test.beforeEach(async () => {
   if (
-    new URL(process.env.DATABASE_URL || "").pathname !==
-    "/inventory_history_test"
+    !["/inventory_history_test", "/ngt_test"].includes(
+      new URL(process.env.DATABASE_URL || "").pathname,
+    )
   )
-    throw new Error(
-      "History E2E requires its dedicated inventory_history_test database",
-    );
+    throw new Error("History E2E requires inventory_history_test or ngt_test");
   await seedTestDatabase();
   const db = new PrismaClient();
   try {

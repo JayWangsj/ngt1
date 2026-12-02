@@ -3,10 +3,13 @@ import { seedTestDatabase } from "../../scripts/seed-test";
 
 export async function seedInventoryProducts(count = 25) {
   if (
-    new URL(process.env.DATABASE_URL || "").pathname !==
-    "/inventory_products_test"
+    !["/inventory_products_test", "/ngt_test"].includes(
+      new URL(process.env.DATABASE_URL || "").pathname,
+    )
   )
-    throw new Error("Inventory product tests require inventory_products_test");
+    throw new Error(
+      "Inventory product tests require inventory_products_test or ngt_test",
+    );
   await seedTestDatabase();
   await db.product.updateMany({ data: { enabled: false } });
   await db.product.createMany({
