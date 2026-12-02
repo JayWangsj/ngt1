@@ -4,7 +4,9 @@ import { dirname, resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 
-export async function resolvePostgresRuntime() {
+/** @param {(phase: string, metrics: {elapsedMs: number, phaseItemCount: number}) => void} [onTiming] */
+export async function resolvePostgresRuntime(onTiming = () => {}) {
+  const resolutionStarted = performance.now();
   const packagedNative = resolve("runtime/postgres");
   let native;
   try {
@@ -44,6 +46,10 @@ export async function resolvePostgresRuntime() {
       fingerprint.update(`${path}\0${hash}\n`);
     runtimeFingerprint = fingerprint.digest("hex");
   }
+  onTiming("runtime_manifest", {
+    elapsedMs: Math.round(performance.now() - resolutionStarted),
+    phaseItemCount: runtimeFiles.length,
+  });
   const filesToVerify = runtimeFiles.length
     ? runtimeFiles.map(([path]) => path.slice("runtime/postgres/".length))
     : ["bin/postgres.exe", "bin/pg_ctl.exe", "bin/initdb.exe"];
@@ -64,18 +70,28 @@ export async function resolvePostgresRuntime() {
   if (runtime !== native) {
     const marker = join(cache, "runtime.fingerprint");
     let ready = false;
+    const cacheStarted = performance.now();
     try {
       ready = (await readFile(marker, "utf8")) === runtimeFingerprint;
       if (ready) await verifyRuntimeFiles(runtime);
-    } catch (error) {
-      if (error.code !== "ENOENT") ready = false;
+    } catch {
+      ready = false;
     }
+    onTiming("runtime_cache", {
+      elapsedMs: Math.round(performance.now() - cacheStarted),
+      phaseItemCount: filesToVerify.length,
+    });
     if (!ready) {
+      const copyStarted = performance.now();
       await mkdir(cache, { recursive: true });
       await rm(runtime, { recursive: true, force: true });
       await cp(native, runtime, { recursive: true, dereference: true });
       await verifyRuntimeFiles(runtime);
       await writeFile(marker, runtimeFingerprint);
+      onTiming("runtime_copy", {
+        elapsedMs: Math.round(performance.now() - copyStarted),
+        phaseItemCount: filesToVerify.length,
+      });
     }
   }
   return { runtime, cache };
