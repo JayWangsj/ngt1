@@ -11,6 +11,11 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import type {
+  InventoryProductPage,
+  InventoryProductMetadata,
+  InventoryProductView,
+} from "@/lib/inventory-products";
+import type {
   InventoryMovementView,
   InventoryMovementPage,
 } from "@/lib/inventory-history";
@@ -67,21 +72,7 @@ const presetCategories = [
   "Usato",
 ];
 
-export type ProductView = {
-  id: string;
-  name: string;
-  category: string;
-  usage: "RETAIL" | "REPAIR";
-  costPrice: number;
-  salePrice: number;
-  stockQuantity: number;
-  unlimitedStock: boolean;
-  reservedQuantity: number;
-  minStock: number;
-  favorite: boolean;
-  enabled: boolean;
-  compatibilities: ProductCompatibility[];
-};
+export type ProductView = InventoryProductView;
 
 type ProductCompatibility = {
   brand: string;
@@ -708,14 +699,16 @@ function StockEditor({
 }
 
 export function InventoryWorkspace({
-  products,
+  initialData,
+  initialMetadata,
   categories: categoryOptions,
   catalogDeletions,
   projectCatalog,
   history,
   initialStatus = "",
 }: {
-  products: ProductView[];
+  initialData: InventoryProductPage;
+  initialMetadata: InventoryProductMetadata;
   categories: CategoryView[];
   catalogDeletions: DeviceCatalogDeletionView[];
   projectCatalog: ProductCompatibility[];
@@ -726,6 +719,7 @@ export function InventoryWorkspace({
   const { locale } = useLanguage();
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [category, setCategory] = useState("");
   const [usage, setUsage] = useState<ProductView["usage"]>("REPAIR");
   const [status, setStatus] = useState(initialStatus);
@@ -743,54 +737,200 @@ export function InventoryWorkspace({
   const [compatibilityEditor, setCompatibilityEditor] = useState("");
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
-  const usageProducts = products.filter((product) => product.usage === usage);
-  const tracked = usageProducts.filter((product) => !product.unlimitedStock);
-  const compatibilities = usageProducts.flatMap(
-    (product) => product.compatibilities,
-  );
-  const categories = uniqueValues(
-    usageProducts.map((product) => product.category),
-  );
-  const normalized = query.trim().toLocaleLowerCase();
-  const filtered = usageProducts.filter((product) => {
-    const matchesDevice = unassigned
-      ? !product.compatibilities.some((entry) => entry.brand)
-      : product.compatibilities.some(
-          (entry) =>
-            (!deviceFilter.brand || entry.brand === deviceFilter.brand) &&
-            (!deviceFilter.category ||
-              entry.category === deviceFilter.category) &&
-            (!deviceFilter.model || entry.model === deviceFilter.model),
-        ) || !deviceFilter.brand;
-    const searchText = [
-      product.name,
-      product.category,
-      ...product.compatibilities.flatMap((entry) => [
-        entry.brand,
-        entry.model,
-        entry.project,
-      ]),
-    ]
-      .join(" ")
-      .toLocaleLowerCase();
-    return (
-      (!normalized || searchText.includes(normalized)) &&
-      (normalized || matchesDevice) &&
-      (!category || product.category === category) &&
-      (!status ||
-        (product.unlimitedStock
-          ? "IN_STOCK"
-          : inventoryStatus(product.stockQuantity, product.minStock)) ===
-          status)
-    );
+  const [retry, setRetry] = useState(0);
+  const [metadataRetry, setMetadataRetry] = useState(0);
+  const parameters = new URLSearchParams({
+    usage,
+    query: debouncedQuery.trim(),
+    category,
+    status,
+    brand: deviceFilter.brand,
+    deviceType: deviceFilter.category,
+    model: deviceFilter.model,
+    unassigned: String(unassigned),
+    page: String(page),
   });
-  const pageSize = 12;
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const visible = filtered.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
-  );
+  const requestKey = parameters.toString();
+  const initialKey = new URLSearchParams({
+    usage: "REPAIR",
+    query: "",
+    category: "",
+    status: initialStatus,
+    brand: "",
+    deviceType: "",
+    model: "",
+    unassigned: "false",
+    page: "1",
+  }).toString();
+  const [result, setResult] = useState<{
+    key: string;
+    data: InventoryProductPage | null;
+    error: boolean;
+  }>({ key: initialKey, data: initialData, error: false });
+  const [metadata, setMetadata] = useState<{
+    usage: ProductView["usage"];
+    data: InventoryProductMetadata | null;
+    error: boolean;
+  }>({ usage: "REPAIR", data: initialMetadata, error: false });
+  const listServer = useRef(initialData);
+  const metadataServer = useRef(initialMetadata);
+  const loadedKey = useRef(initialKey);
+  const loadedUsage = useRef<ProductView["usage"] | "">("REPAIR");
+  const listRetry = useRef(0);
+  const metaRetry = useRef(0);
+  const listRequest = useRef(0);
+  const metaRequest = useRef(0);
+  const idsRequest = useRef(0);
+  const idsController = useRef<AbortController | null>(null);
+  const [selection, setSelection] = useState<{
+    key: string;
+    source: InventoryProductPage;
+    loading: boolean;
+    error: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  useEffect(() => {
+    if (query !== debouncedQuery) return;
+    if (
+      loadedKey.current === requestKey &&
+      listServer.current === initialData &&
+      listRetry.current === retry
+    )
+      return;
+    const controller = new AbortController();
+    const identity = ++listRequest.current;
+    loadedKey.current = "";
+    setResult({ key: requestKey, data: null, error: false });
+    fetch("/api/inventory/products?" + requestKey, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        return (await response.json()) as InventoryProductPage;
+      })
+      .then((data) => {
+        if (controller.signal.aborted || identity !== listRequest.current)
+          return;
+        const actual = new URLSearchParams(requestKey);
+        actual.set("page", String(data.page));
+        loadedKey.current = actual.toString();
+        listServer.current = initialData;
+        listRetry.current = retry;
+        setResult({ key: actual.toString(), data, error: false });
+        setPage(data.page);
+        setSelectedId((current) =>
+          data.items.some((item) => item.id === current) ? current : "",
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && identity === listRequest.current)
+          setResult({ key: requestKey, data: null, error: true });
+      });
+    return () => controller.abort();
+  }, [requestKey, initialData, retry, query, debouncedQuery]);
+  useEffect(() => {
+    if (
+      loadedUsage.current === usage &&
+      metadataServer.current === initialMetadata &&
+      metaRetry.current === metadataRetry
+    )
+      return;
+    const controller = new AbortController();
+    const identity = ++metaRequest.current;
+    loadedUsage.current = "";
+    setMetadata({ usage, data: null, error: false });
+    fetch("/api/inventory/products/metadata?usage=" + usage, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        return (await response.json()) as InventoryProductMetadata;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted && identity === metaRequest.current) {
+          loadedUsage.current = usage;
+          metadataServer.current = initialMetadata;
+          metaRetry.current = metadataRetry;
+          setMetadata({ usage, data, error: false });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && identity === metaRequest.current)
+          setMetadata({ usage, data: null, error: true });
+      });
+    return () => controller.abort();
+  }, [usage, initialMetadata, metadataRetry]);
+  const selectionKey = new URLSearchParams(parameters);
+  selectionKey.delete("page");
+  const selectionQuery = selectionKey.toString();
+  useEffect(() => {
+    ++idsRequest.current;
+    idsController.current?.abort();
+    return () => {
+      // Abort the latest user-triggered request, including on unmount.
+      idsController.current?.abort();
+    };
+  }, [selectionQuery, initialData, query]);
+  async function selectAll() {
+    idsController.current?.abort();
+    const controller = new AbortController();
+    idsController.current = controller;
+    const identity = ++idsRequest.current;
+    setSelection({
+      key: selectionQuery,
+      source: initialData,
+      loading: true,
+      error: false,
+    });
+    try {
+      const response = await fetch(
+        "/api/inventory/products/ids?" + selectionQuery,
+        { signal: controller.signal, cache: "no-store" },
+      );
+      if (!response.ok) throw new Error();
+      const data = (await response.json()) as { ids: string[] };
+      if (!controller.signal.aborted && identity === idsRequest.current) {
+        setChecked(data.ids);
+        setSelection(null);
+      }
+    } catch {
+      if (!controller.signal.aborted && identity === idsRequest.current)
+        setSelection({
+          key: selectionQuery,
+          source: initialData,
+          loading: false,
+          error: true,
+        });
+    }
+  }
+  const selectingAll =
+    selection?.key === selectionQuery &&
+    selection.source === initialData &&
+    query === debouncedQuery &&
+    selection.loading;
+  const selectionError =
+    selection?.key === selectionQuery &&
+    selection.source === initialData &&
+    query === debouncedQuery &&
+    selection.error;
+  const searching = query !== debouncedQuery;
+  const listData = result.key === requestKey && !searching ? result.data : null;
+  const listError = result.key === requestKey && !searching && result.error;
+  const loading = !listData && !listError;
+  const meta = metadata.usage === usage ? metadata.data : null;
+  const busy = pending || !listData || selectingAll;
+  const products = listData?.items ?? [];
+  const visible = products;
+  const compatibilities = meta?.navigation ?? [];
+  const categories = uniqueValues(meta?.categories ?? []);
+  const normalized = query.trim().toLocaleLowerCase();
+  const pageCount = listData?.pageCount ?? 1;
+  const currentPage = listData?.page ?? page;
   const detailOpen =
     !batchMode && visible.some((product) => product.id === selectedId);
   const source = products.find((product) => product.id === detailSelection?.id);
@@ -834,6 +974,7 @@ export function InventoryWorkspace({
     setDeviceFilter(filter);
     setUnassigned(missing);
     setQuery("");
+    setDebouncedQuery("");
     setCategory("");
     setPage(1);
     setChecked([]);
@@ -874,7 +1015,7 @@ export function InventoryWorkspace({
     });
   }
   function removeSelected() {
-    if (!checked.length || !window.confirm(it.deleteConfirm)) return;
+    if (busy || !checked.length || !window.confirm(it.deleteConfirm)) return;
     startTransition(async () => {
       const result = await deleteProductsAction(checked);
       if (!result.ok) return setError(result.error);
@@ -922,25 +1063,15 @@ export function InventoryWorkspace({
       <div className={`${inventoryStyles.metrics} inventory-metrics`}>
         <span>
           {it.inventory.productCount}
-          <strong>{usageProducts.length}</strong>
+          <strong>{meta ? meta.productCount : it.loading}</strong>
         </span>
         <span>
           {it.inventory.stockTotal}
-          <strong>
-            {tracked.reduce((sum, product) => sum + product.stockQuantity, 0)}
-          </strong>
+          <strong>{meta ? meta.stockTotal : it.loading}</strong>
         </span>
         <span>
           {it.inventory.stockCost}
-          <strong>
-            {money(
-              tracked.reduce(
-                (sum, product) =>
-                  sum + product.costPrice * product.stockQuantity,
-                0,
-              ),
-            )}
-          </strong>
+          <strong>{meta ? money(meta.stockCost) : it.loading}</strong>
         </span>
         {history}
       </div>
@@ -951,6 +1082,8 @@ export function InventoryWorkspace({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
+            ++idsRequest.current;
+            idsController.current?.abort();
             selectProduct("");
             setCategory("");
             setPage(1);
@@ -994,9 +1127,9 @@ export function InventoryWorkspace({
         >
           <BatchControls
             active={batchMode}
-            pending={pending}
+            pending={busy}
             selectedCount={checked.length}
-            hasItems={filtered.length > 0}
+            hasItems={Boolean(listData?.total)}
             manageLabel={it.batchManage}
             selectedLabel={it.inventory.selectedCount.replace(
               "{count}",
@@ -1010,11 +1143,12 @@ export function InventoryWorkspace({
               selectProduct("");
               setChecked([]);
             }}
-            onSelectAll={() =>
-              setChecked(filtered.map((product) => product.id))
-            }
+            onSelectAll={selectAll}
             onDelete={removeSelected}
             onFinish={() => {
+              ++idsRequest.current;
+              idsController.current?.abort();
+              setSelection(null);
               setBatchMode(false);
               setChecked([]);
             }}
@@ -1026,6 +1160,27 @@ export function InventoryWorkspace({
           {error}
         </p>
       )}
+      {metadata.usage === usage && metadata.error && (
+        <p className="message error" role="alert">
+          {it.connectionError}{" "}
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setMetadataRetry((value) => value + 1)}
+          >
+            {it.retry}
+          </Button>
+        </p>
+      )}
+      {selectionError && (
+        <p className="message error" role="alert">
+          {it.connectionError}{" "}
+          <Button type="button" variant="ghost" onClick={selectAll}>
+            {it.retry}
+          </Button>
+        </p>
+      )}
+      {selectingAll && <p role="status">{it.loading}</p>}
       <div className={inventoryStyles.workspace}>
         <nav
           className={inventoryStyles.navigation}
@@ -1130,7 +1285,20 @@ export function InventoryWorkspace({
                     .filter(Boolean)
                     .join(" / ")}
             </p>
-            {filtered.length ? (
+            {loading ? (
+              <p role="status">{it.loading}</p>
+            ) : listError ? (
+              <p className="message error" role="alert">
+                {it.connectionError}{" "}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setRetry((value) => value + 1)}
+                >
+                  {it.retry}
+                </Button>
+              </p>
+            ) : listData?.total ? (
               <>
                 <table className={`${inventoryStyles.table} inventory-table`}>
                   <thead>
@@ -1243,13 +1411,13 @@ export function InventoryWorkspace({
                     {it.inventory.pageOf
                       .replace("{current}", String(currentPage))
                       .replace("{total}", String(pageCount))
-                      .replace("{count}", String(filtered.length))}
+                      .replace("{count}", String(listData?.total ?? 0))}
                   </span>
                   <div>
                     <Button
                       type="button"
                       variant="ghost"
-                      disabled={currentPage === 1}
+                      disabled={busy || currentPage === 1}
                       onClick={() => {
                         setPage(currentPage - 1);
                         selectProduct("");
@@ -1260,7 +1428,7 @@ export function InventoryWorkspace({
                     <Button
                       type="button"
                       variant="ghost"
-                      disabled={currentPage === pageCount}
+                      disabled={busy || currentPage === pageCount}
                       onClick={() => {
                         setPage(currentPage + 1);
                         selectProduct("");

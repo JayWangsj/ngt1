@@ -1,14 +1,18 @@
 import { db } from "@/lib/db";
-import { cents, romeDay } from "@/lib/domain";
+import { romeDay } from "@/lib/domain";
 import { getLocale, getMessages } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
 import { getLatestInventoryMovement } from "@/lib/inventory-history";
+import {
+  getInventoryProductPage,
+  getInventoryProductMetadata,
+  inventoryProductParameters,
+} from "@/lib/inventory-products";
 import { PageHeader } from "@/components/common";
 import {
   InventoryHistoryCard,
   InventoryWorkspace,
   NewProductDialogButton,
-  type ProductView,
 } from "@/components/inventory";
 
 export default async function InventoryPage({
@@ -27,59 +31,24 @@ export default async function InventoryPage({
       ? requestedStatus
       : "";
   const [
-    products,
+    initialData,
+    initialMetadata,
     categories,
     latestMovement,
-    reservations,
     catalogDeletions,
     projectCatalog,
   ] = await Promise.all([
-    db.product.findMany({
-      where: { enabled: true },
-      include: {
-        compatibilities: true,
-        requiredByRules: {
-          where: { enabled: true },
-          select: {
-            brand: true,
-            category: true,
-            model: true,
-            project: true,
-          },
-          orderBy: [
-            { brand: "asc" },
-            { category: "asc" },
-            { model: "asc" },
-            { project: "asc" },
-          ],
-        },
-      },
-      orderBy: [{ favorite: "desc" }, { name: "asc" }],
-    }),
+    getInventoryProductPage(
+      inventoryProductParameters(
+        new URLSearchParams({ status: initialStatus }),
+      )!,
+    ),
+    getInventoryProductMetadata("REPAIR"),
     db.inventoryCategory.findMany({
       where: { deletedAt: null },
       orderBy: { name: "asc" },
     }),
     getLatestInventoryMovement(locale),
-    db.workOrderProduct.groupBy({
-      by: ["productId"],
-      where: {
-        kind: "REPAIR_PART",
-        consumedAt: null,
-        stockTracked: true,
-        order: {
-          status: {
-            in: [
-              "REPAIRING",
-              "PARTS_PENDING_CONFIRMATION",
-              "READY",
-              "REWORKING",
-            ],
-          },
-        },
-      },
-      _sum: { quantity: true },
-    }),
     db.deviceCatalogDeletion.findMany({
       select: { category: true, kind: true, brand: true, value: true },
     }),
@@ -88,33 +57,6 @@ export default async function InventoryPage({
       select: { brand: true, category: true, model: true, project: true },
     }),
   ]);
-  const reservedByProduct = new Map(
-    reservations.map((entry) => [entry.productId, entry._sum.quantity ?? 0]),
-  );
-  const productViews: ProductView[] = products.map((product) => ({
-    id: product.id,
-    name: product.name,
-    category: product.category,
-    usage: product.usage,
-    costPrice: cents(product.costPrice),
-    salePrice: cents(product.salePrice),
-    stockQuantity: product.stockQuantity,
-    unlimitedStock: product.unlimitedStock,
-    reservedQuantity: reservedByProduct.get(product.id) ?? 0,
-    minStock: product.minStock,
-    favorite: product.favorite,
-    enabled: product.enabled,
-    compatibilities: [
-      ...new Map(
-        [...product.compatibilities, ...product.requiredByRules].map((rule) => [
-          [rule.brand, rule.category, rule.model, rule.project]
-            .map((value) => value.trim().toLocaleLowerCase())
-            .join("\u0000"),
-          rule,
-        ]),
-      ).values(),
-    ],
-  }));
   return (
     <div className="workspace-list-page inventory-page">
       <PageHeader
@@ -134,7 +76,8 @@ export default async function InventoryPage({
             latest={latestMovement}
           />
         }
-        products={productViews}
+        initialData={initialData}
+        initialMetadata={initialMetadata}
         categories={categories}
         catalogDeletions={catalogDeletions}
         projectCatalog={projectCatalog}
