@@ -1,21 +1,18 @@
-import {
-  Boxes,
-  CircleAlert,
-  PackageCheck,
-  PackageX,
-  Wallet,
-} from "lucide-react";
 import { db } from "@/lib/db";
-import { cents, dateTime, inventoryStatus, money, romeDay } from "@/lib/domain";
+import { romeDay } from "@/lib/domain";
 import { getLocale, getMessages } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
+import { getLatestInventoryMovement } from "@/lib/inventory-history";
+import {
+  getInventoryProductPage,
+  getInventoryProductMetadata,
+  inventoryProductParameters,
+} from "@/lib/inventory-products";
 import { PageHeader } from "@/components/common";
-import styles from "@/components/inventory.module.css";
 import {
   InventoryHistoryCard,
   InventoryWorkspace,
   NewProductDialogButton,
-  type ProductView,
 } from "@/components/inventory";
 
 export default async function InventoryPage({
@@ -34,62 +31,24 @@ export default async function InventoryPage({
       ? requestedStatus
       : "";
   const [
-    products,
+    initialData,
+    initialMetadata,
     categories,
-    movements,
-    reservations,
+    latestMovement,
     catalogDeletions,
     projectCatalog,
   ] = await Promise.all([
-    db.product.findMany({
-      where: { enabled: true },
-      include: {
-        compatibilities: true,
-        requiredByRules: {
-          where: { enabled: true },
-          select: {
-            brand: true,
-            category: true,
-            model: true,
-            project: true,
-          },
-          orderBy: [
-            { brand: "asc" },
-            { category: "asc" },
-            { model: "asc" },
-            { project: "asc" },
-          ],
-        },
-      },
-      orderBy: [{ favorite: "desc" }, { name: "asc" }],
-    }),
+    getInventoryProductPage(
+      inventoryProductParameters(
+        new URLSearchParams({ status: initialStatus }),
+      )!,
+    ),
+    getInventoryProductMetadata("REPAIR"),
     db.inventoryCategory.findMany({
       where: { deletedAt: null },
       orderBy: { name: "asc" },
     }),
-    db.inventoryMovement.findMany({
-      include: { product: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
-    }),
-    db.workOrderProduct.groupBy({
-      by: ["productId"],
-      where: {
-        kind: "REPAIR_PART",
-        consumedAt: null,
-        stockTracked: true,
-        order: {
-          status: {
-            in: [
-              "REPAIRING",
-              "PARTS_PENDING_CONFIRMATION",
-              "READY",
-              "REWORKING",
-            ],
-          },
-        },
-      },
-      _sum: { quantity: true },
-    }),
+    getLatestInventoryMovement(locale),
     db.deviceCatalogDeletion.findMany({
       select: { category: true, kind: true, brand: true, value: true },
     }),
@@ -98,71 +57,6 @@ export default async function InventoryPage({
       select: { brand: true, category: true, model: true, project: true },
     }),
   ]);
-  const reservedByProduct = new Map(
-    reservations.map((entry) => [entry.productId, entry._sum.quantity ?? 0]),
-  );
-  const productViews: ProductView[] = products.map((product) => ({
-    id: product.id,
-    name: product.name,
-    category: product.category,
-    usage: product.usage,
-    costPrice: cents(product.costPrice),
-    salePrice: cents(product.salePrice),
-    stockQuantity: product.stockQuantity,
-    unlimitedStock: product.unlimitedStock,
-    reservedQuantity: reservedByProduct.get(product.id) ?? 0,
-    minStock: product.minStock,
-    favorite: product.favorite,
-    enabled: product.enabled,
-    compatibilities: [
-      ...new Map(
-        [...product.compatibilities, ...product.requiredByRules].map((rule) => [
-          [rule.brand, rule.category, rule.model, rule.project]
-            .map((value) => value.trim().toLocaleLowerCase())
-            .join("\u0000"),
-          rule,
-        ]),
-      ).values(),
-    ],
-  }));
-  const enabled = productViews.filter((product) => product.enabled);
-  const tracked = enabled.filter((product) => !product.unlimitedStock);
-  const metrics = [
-    { label: it.inventory.productCount, value: enabled.length, icon: Boxes },
-    {
-      label: it.inventory.stockTotal,
-      value: tracked.reduce((sum, product) => sum + product.stockQuantity, 0),
-      icon: PackageCheck,
-    },
-    {
-      label: it.inventory.stockCost,
-      value: money(
-        tracked.reduce(
-          (sum, product) => sum + product.costPrice * product.stockQuantity,
-          0,
-        ),
-      ),
-      icon: Wallet,
-    },
-    {
-      label: it.inventory.lowStock,
-      value: tracked.filter(
-        (product) =>
-          inventoryStatus(product.stockQuantity, product.minStock) ===
-          "LOW_STOCK",
-      ).length,
-      icon: CircleAlert,
-    },
-    {
-      label: it.inventory.outOfStock,
-      value: tracked.filter(
-        (product) =>
-          inventoryStatus(product.stockQuantity, product.minStock) ===
-          "OUT_OF_STOCK",
-      ).length,
-      icon: PackageX,
-    },
-  ];
   return (
     <div className="workspace-list-page inventory-page">
       <PageHeader
@@ -175,34 +69,15 @@ export default async function InventoryPage({
           />
         }
       />
-      <div className={`${styles.metrics} inventory-metrics`}>
-        {metrics.map(({ label, value, icon: Icon }) => (
-          <div className="metric" key={label}>
-            <div className="metric-top">
-              <span>{label}</span>
-              <span className="metric-icon orange">
-                <Icon size={20} />
-              </span>
-            </div>
-            <strong>{value}</strong>
-          </div>
-        ))}
-        <InventoryHistoryCard
-          currentPeriod={romeDay().slice(0, 7)}
-          movements={movements.map((movement) => ({
-            id: movement.id,
-            productName: movement.product.name,
-            quantity: movement.quantity,
-            stockBefore: movement.stockBefore,
-            stockAfter: movement.stockAfter,
-            type: movement.type,
-            at: dateTime(movement.createdAt, locale),
-            period: romeDay(movement.createdAt).slice(0, 7),
-          }))}
-        />
-      </div>
       <InventoryWorkspace
-        products={productViews}
+        history={
+          <InventoryHistoryCard
+            currentPeriod={romeDay().slice(0, 7)}
+            latest={latestMovement}
+          />
+        }
+        initialData={initialData}
+        initialMetadata={initialMetadata}
         categories={categories}
         catalogDeletions={catalogDeletions}
         projectCatalog={projectCatalog}

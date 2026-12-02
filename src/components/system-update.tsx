@@ -558,7 +558,7 @@ export function SystemUpdate({
           )}
         </div>
       )}
-      {(failed || startError) && (
+      {(failed || startError || task.phase === "superseded") && (
         <>
           <Button
             type="button"

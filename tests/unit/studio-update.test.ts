@@ -649,6 +649,25 @@ describe("studio update", () => {
     );
   });
 
+  it("starts the next update after a verified installation superseded a failed recovery", async () => {
+    const { root, installRoot } = await studioRoot();
+    await writeFile(
+      path.join(installRoot, "update-status.json"),
+      JSON.stringify({
+        status: "superseded",
+        previousStatus: "failed",
+        previousUpdateId: "0bd7d5ac-4cd6-4a7e-9fd4-d11c136caf16",
+        manualInstallId: "manual-repair",
+        currentVersion: "1.11.57",
+        actualVersion: "1.11.57",
+        manualReview: false,
+      }),
+    );
+    await expect(
+      startStudioUpdate({ root, inspect: async () => false }),
+    ).resolves.toMatchObject({ status: "checking" });
+  });
+
   it("keeps a stale lock while its updater identity is still alive", async () => {
     const { root, installRoot } = await studioRoot();
     const updateId = "0bd7d5ac-4cd6-4a7e-9fd4-d11c136caf16";

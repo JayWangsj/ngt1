@@ -142,7 +142,7 @@ describe("Windows persistent startup", () => {
     expect(database).toContain("shutdownFromManager = true");
     expect(database).toContain("if (shutdownFromManager)");
     expect(database.indexOf('process.stdin.on("data"')).toBeLessThan(
-      database.indexOf("await resolvePostgresRuntime()"),
+      database.indexOf("await resolvePostgresRuntime("),
     );
   });
 

@@ -15,6 +15,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { resolvePostgresRuntime } from "./postgres-runtime.mjs";
 
+const scriptStarted = performance.now();
 const workspace = resolve(process.env.NGT_RUNTIME_STATE ?? ".local");
 const readyFile = join(workspace, "database-ready.pid");
 let dataDir;
@@ -44,7 +45,7 @@ async function stopFromSignal() {
     await run("pg_ctl.exe", ["-D", dataDir, "-m", "fast", "stop"]);
     process.exit(0);
   } catch (error) {
-    emitFailure(
+    emitDiagnostic(
       "database.postgres.stop_failed",
       "shutdown",
       safeErrorCode(error),
@@ -56,9 +57,33 @@ async function stopFromSignal() {
 }
 process.on("SIGINT", stopFromSignal);
 process.on("SIGTERM", stopFromSignal);
+process.stdin.on("end", () => {
+  if (
+    process.env.NGT_MANAGER_ROOT &&
+    process.env.NGT_DATABASE_MANAGED_READINESS === "1" &&
+    !stopping
+  )
+    void stopFromSignal();
+});
 const require = createRequire(import.meta.url);
 const { Client } = require("pg");
-const { runtime, cache } = await resolvePostgresRuntime();
+const resolutionStarted = performance.now();
+const { runtime, cache } = await resolvePostgresRuntime((phase, metrics) =>
+  emitDiagnostic("database.startup." + phase + ".completed", phase, "none", {
+    severity: "info",
+    ...metrics,
+  }),
+);
+emitDiagnostic(
+  "database.startup.runtime_resolution.completed",
+  "runtime-resolution",
+  "none",
+  {
+    severity: "info",
+    elapsedMs: Math.round(performance.now() - resolutionStarted),
+  },
+);
+const preparationStarted = performance.now();
 const MAX_CAPTURE_BYTES = 64 * 1024;
 const configuredDataRoot = process.env.NGT_DATA_ROOT?.trim();
 const persistentRoot = configuredDataRoot
@@ -172,16 +197,19 @@ function safeErrorCode(error) {
   const code = error && typeof error.code === "string" ? error.code : "UNKNOWN";
   return /^[A-Z0-9_]{1,40}$/.test(code) ? code : "UNKNOWN";
 }
-function emitFailure(eventCode, phase, errorCode, extra = {}) {
+function emitDiagnostic(eventCode, phase, errorCode, extra = {}) {
   process.stderr.write(
     `NGT_DIAGNOSTIC:${JSON.stringify({
       formatVersion: 1,
       diagnosticId: randomUUID(),
       component: "database",
-      severity: "error",
+      severity: extra.severity === "info" ? "info" : "error",
       eventCode,
       phase,
       errorCode,
+      phaseItemCount: Number.isInteger(extra.phaseItemCount)
+        ? extra.phaseItemCount
+        : undefined,
       attempts:
         Number.isInteger(extra.attempts) && extra.attempts >= 1
           ? Math.min(extra.attempts, 1000)
@@ -259,7 +287,7 @@ if (!initialized) {
         `--pwfile=${passwordFile}`,
       ]);
     } catch (error) {
-      emitFailure(
+      emitDiagnostic(
         "database.initialization.failed",
         "initialization",
         safeErrorCode(error),
@@ -290,15 +318,40 @@ if (!initialized) {
   }
 }
 if (initOnly) process.exit(0);
+emitDiagnostic(
+  "database.startup.prepare.completed",
+  "data-preparation",
+  "none",
+  {
+    severity: "info",
+    elapsedMs: Math.round(performance.now() - preparationStarted),
+  },
+);
 console.log(`Starting PostgreSQL from ${runtime}.`);
+const postgresStarted = performance.now();
 const postgres = spawn(
   join(runtime, "bin/postgres.exe"),
   ["-D", dataDir, "-h", "127.0.0.1", "-p", String(databasePort)],
   { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
 );
 postgresProcess = postgres;
+postgres.once("spawn", () =>
+  emitDiagnostic(
+    "database.startup.process.completed",
+    "process-spawn",
+    "none",
+    {
+      severity: "info",
+      elapsedMs: Math.round(performance.now() - postgresStarted),
+    },
+  ),
+);
 postgres.on("error", (error) => {
-  emitFailure("database.postgres.start_failed", "spawn", safeErrorCode(error));
+  emitDiagnostic(
+    "database.postgres.start_failed",
+    "spawn",
+    safeErrorCode(error),
+  );
   process.stderr.write("PostgreSQL process could not be started.\n", () =>
     process.exit(1),
   );
@@ -320,7 +373,7 @@ postgres.on("exit", (code, signal) => {
       process.exitCode = 0;
       return;
     }
-    emitFailure(
+    emitDiagnostic(
       "database.postgres.stop_failed",
       "shutdown",
       `POSTGRES_EXIT_${code ?? "UNKNOWN"}`,
@@ -337,7 +390,7 @@ postgres.on("exit", (code, signal) => {
     earlyExitCode = errorCode;
     return;
   }
-  emitFailure("database.postgres.exited", "runtime", errorCode, {
+  emitDiagnostic("database.postgres.exited", "runtime", errorCode, {
     droppedDetailBytes: postgresErrorBytes - postgresErrorCapturedBytes,
   });
   const details = [
@@ -352,15 +405,23 @@ postgres.on("exit", (code, signal) => {
   process.stderr.write(`${details}\n`, () => process.exit(code || 1));
 });
 const connection = `postgresql://ngt:${secrets.password}@127.0.0.1:${databasePort}/`;
-const readinessStarted = Date.now();
+const readinessStarted = performance.now();
+const supervisedReadiness =
+  managerManaged && process.env.NGT_DATABASE_MANAGED_READINESS === "1";
+const readinessDeadline = supervisedReadiness
+  ? Infinity
+  : scriptStarted + 90_000;
+
 let readinessAttempts = 0;
 let lastConnectionCode = "DB_READY_TIMEOUT";
-for (let attempt = 0; attempt < 100; attempt++) {
-  if (earlyExitCode) break;
-  readinessAttempts = attempt + 1;
+while (performance.now() < readinessDeadline) {
+  if (earlyExitCode || stopping) break;
+  readinessAttempts += 1;
+  const remaining = readinessDeadline - performance.now();
   const client = new Client({
     connectionString: `${connection}postgres`,
-    connectionTimeoutMillis: 500,
+    connectionTimeoutMillis: Math.max(1, Math.min(500, remaining)),
+    query_timeout: supervisedReadiness ? 0 : Math.max(1, remaining),
   });
   try {
     await client.connect();
@@ -374,21 +435,38 @@ for (let attempt = 0; attempt < 100; attempt++) {
   } catch (error) {
     lastConnectionCode = safeErrorCode(error);
     await client.end().catch(() => {});
-    if (earlyExitCode || stopping) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (
+      earlyExitCode ||
+      stopping ||
+      !["57P03", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "08006"].includes(
+        lastConnectionCode,
+      )
+    )
+      break;
+    await new Promise((resolve) =>
+      setTimeout(
+        resolve,
+        Math.max(0, Math.min(250, readinessDeadline - performance.now())),
+      ),
+    );
   }
 }
 if (!ready) {
   if (stopping) process.exit(0);
-  const elapsedMs = Date.now() - readinessStarted;
+  const elapsedMs = Math.round(performance.now() - readinessStarted);
+  const timedOut = performance.now() >= readinessDeadline;
   const errorCode =
     earlyExitCode ??
-    (lastConnectionCode === "UNKNOWN"
+    (timedOut || lastConnectionCode === "UNKNOWN"
       ? "DB_READY_TIMEOUT"
       : lastConnectionCode);
-  emitFailure(
+  emitDiagnostic(
     "database.readiness.failed",
-    earlyExitCode ? "early-exit" : "connection-check",
+    earlyExitCode
+      ? "early-exit"
+      : timedOut
+        ? "connection-timeout"
+        : "connection-check",
     errorCode,
     {
       attempts: readinessAttempts,
@@ -398,11 +476,21 @@ if (!ready) {
   );
   await new Promise((resolve) =>
     process.stderr.write(
-      `Database readiness failed; attempts=${readinessAttempts}; elapsedMs=${elapsedMs}; errorCode=${errorCode}.\n${postgresError.trim()}\n`,
+      `Database readiness failed; attempts=${readinessAttempts}; elapsedMs=${elapsedMs}; errorCode=${errorCode}; lastConnectionCode=${lastConnectionCode}.\n${postgresError.trim()}\n`,
       resolve,
     ),
   );
-  postgres.kill();
+  if (!supervisedReadiness) {
+    try {
+      await run("pg_ctl.exe", ["-D", dataDir, "-m", "fast", "-w", "stop"]);
+    } catch (error) {
+      emitDiagnostic(
+        "database.postgres.stop_failed",
+        "startup-cleanup",
+        safeErrorCode(error),
+      );
+    }
+  }
   throw new Error(
     `Database did not start; attempts=${readinessAttempts}; elapsedMs=${elapsedMs}; errorCode=${errorCode}.`,
   );
@@ -421,4 +509,9 @@ try {
     );
 }
 await writeFile(readyFile, String(process.pid));
+emitDiagnostic("database.startup.ready", "connection-check", "none", {
+  severity: "info",
+  attempts: readinessAttempts,
+  elapsedMs: Math.round(performance.now() - readinessStarted),
+});
 console.log(`Business PostgreSQL ready on 127.0.0.1:${databasePort}.`);

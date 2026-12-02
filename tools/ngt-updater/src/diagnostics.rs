@@ -2330,8 +2330,10 @@ fn is_desktop_lifecycle_event(event: &DiagnosticEvent) -> bool {
         && (event.event_code.starts_with("manager.browser.")
             || event.event_code.starts_with("manager.startup.")
             || event.event_code == "manager.build"
-            || event.event_code == "runtime.startup.lightweight_verification.completed"
+            || event.event_code.starts_with("runtime.startup.")
             || event.event_code.starts_with("runtime.shutdown."))
+        || (event.component == Component::Database
+            && event.event_code.starts_with("database.startup."))
 }
 
 fn same_event_group(first: &DiagnosticEvent, next: &DiagnosticEvent) -> bool {

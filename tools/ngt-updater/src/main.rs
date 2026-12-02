@@ -3,6 +3,10 @@
 use chrono::{SecondsFormat, Utc};
 use fs2::{available_space, FileExt};
 use ngt_updater::diagnostics::{Component as DiagnosticComponent, LogOwner, LogSession};
+#[cfg(test)]
+use ngt_updater::update_mutex::normalize_mutex_root;
+#[cfg(windows)]
+use ngt_updater::update_mutex::WindowsMutex;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
 use serde::Deserialize;
@@ -272,7 +276,8 @@ fn run_update_mutex_hold() -> Option<ExitCode> {
         return Some(ExitCode::FAILURE);
     }
     let result: Result<()> = (|| {
-        let _guard = WindowsMutex::acquire(&root)?;
+        let _guard =
+            WindowsMutex::acquire(&root).map_err(|error| UpdateError::new("running", error))?;
         fs::write(&ready_path, "READY")
             .map_err(|error| UpdateError::new("running", error.to_string()))?;
         let mut input = std::io::stdin();
@@ -1733,79 +1738,17 @@ fn replace_file(source: &Path, destination: &Path) -> Result<()> {
 
 fn with_update_mutex<T>(install_root: &Path, action: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(windows)]
-    let _guard = WindowsMutex::acquire(install_root)?;
+    let _guard =
+        WindowsMutex::acquire(install_root).map_err(|error| UpdateError::new("running", error))?;
     #[cfg(not(windows))]
     let _ = install_root;
     action()
 }
 
-#[cfg(windows)]
-struct WindowsMutex(windows_sys::Win32::Foundation::HANDLE);
-
-#[cfg(windows)]
-impl WindowsMutex {
-    fn acquire(install_root: &Path) -> Result<Self> {
-        use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
-        use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-        let mutex_name = update_mutex_name(install_root)?;
-        let name: Vec<u16> = mutex_name.encode_utf16().chain(Some(0)).collect();
-        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
-        if handle.is_null() {
-            return Err(UpdateError::new(
-                "running",
-                "Unable to create the update mutex.",
-            ));
-        }
-        let result = unsafe { WaitForSingleObject(handle, 15_000) };
-        if result != WAIT_OBJECT_0 && result != WAIT_ABANDONED {
-            unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(handle);
-            }
-            return Err(UpdateError::new(
-                "running",
-                if result == windows_sys::Win32::Foundation::WAIT_TIMEOUT {
-                    "Timed out waiting for the update mutex after 15 seconds."
-                } else {
-                    "Unable to acquire the update mutex."
-                },
-            ));
-        }
-        Ok(Self(handle))
-    }
-}
-
+#[cfg(all(feature = "acceptance-api", windows))]
 fn update_mutex_name(install_root: &Path) -> Result<String> {
-    let path = canonical(install_root)?;
-    let identity = normalize_mutex_root(&path.to_string_lossy());
-    let digest = hex_digest(&Sha256::digest(identity.as_bytes()));
-    Ok(format!("Global\\NGTStudioUpdate-{}", digest))
-}
-
-fn normalize_mutex_root(path: &str) -> String {
-    let mut root = path.replace('/', "\\");
-    if root
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\UNC\\"))
-    {
-        root = format!("\\\\{}", &root[8..]);
-    } else if root
-        .get(..4)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\"))
-    {
-        root = root[4..].to_owned();
-    }
-    root.trim_end_matches('\\').to_lowercase()
-}
-
-#[cfg(windows)]
-impl Drop for WindowsMutex {
-    fn drop(&mut self) {
-        use windows_sys::Win32::System::Threading::ReleaseMutex;
-        unsafe {
-            ReleaseMutex(self.0);
-            windows_sys::Win32::Foundation::CloseHandle(self.0);
-        }
-    }
+    ngt_updater::update_mutex::update_mutex_name(install_root)
+        .map_err(|error| UpdateError::new("running", error))
 }
 
 fn append_log(path: &Path, message: &str) -> Result<()> {

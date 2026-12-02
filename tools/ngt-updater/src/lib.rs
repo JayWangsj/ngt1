@@ -6,3 +6,5 @@ pub mod memory_sample;
 pub fn run_manager() -> std::process::ExitCode {
     manager::main()
 }
+
+pub mod update_mutex;

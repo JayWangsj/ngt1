@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   Banknote,
   BatteryCharging,
@@ -20,10 +20,17 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import type { SaleSummaryRow } from "@/lib/retail-history";
 import { createRetailSaleAction } from "@/app/actions";
-import { cents, creatablePaymentMethods, decimal, money } from "@/lib/domain";
-import { FormDialog } from "./forms";
-import { useMessages } from "./language";
+import {
+  cents,
+  creatablePaymentMethods,
+  decimal,
+  money,
+  romeDay,
+} from "@/lib/domain";
+import { DialogBody, FormDialog } from "./forms";
+import { useLanguage, useMessages } from "./language";
 import { NewProductDialogButton } from "./inventory";
 import type { CategoryView } from "./inventory";
 import {
@@ -81,7 +88,9 @@ type RetailDialog =
   | { view: "history" }
   | {
       view: "detail";
-      sale: SaleHistoryRow;
+      id: string;
+      sale?: SaleHistoryRow;
+      summary?: SaleSummaryRow;
       returnTo: "history" | "completed";
     }
   | { view: "completed"; sale: SaleHistoryRow };
@@ -90,24 +99,25 @@ export function RetailWorkbench({
   products,
   quickServices,
   categories: productCategories,
-  sales: initialSales,
   initialPeriod,
   initialView,
   initialSaleId,
+  initialPeriodExplicit,
   title,
   description,
 }: {
   products: RetailProduct[];
   quickServices: RetailQuickService[];
   categories: CategoryView[];
-  sales: SaleHistoryRow[];
   initialPeriod: string;
   initialView?: "history" | "detail";
   initialSaleId?: string;
+  initialPeriodExplicit: boolean;
   title: string;
   description: string;
 }) {
   const it = useMessages();
+  const { locale } = useLanguage();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [favorites, setFavorites] = useState(false);
@@ -118,16 +128,63 @@ export function RetailWorkbench({
   const [editingDiscount, setEditingDiscount] = useState(false);
   const [method, setMethod] =
     useState<(typeof creatablePaymentMethods)[number]>("CASH");
-  const [sales, setSales] = useState(initialSales);
+  const [historyPage, setHistoryPage] = useState(1);
   const [period, setPeriod] = useState(initialPeriod);
-  const [dialog, setDialog] = useState<RetailDialog | null>(() => {
+  const [dialog, updateDialog] = useState<RetailDialog | null>(() => {
     if (initialView === "history") return { view: "history" };
-    if (initialView === "detail") {
-      const sale = initialSales.find((item) => item.id === initialSaleId);
-      if (sale) return { view: "detail", sale, returnTo: "history" };
-    }
+    if (initialView === "detail")
+      return { view: "detail", id: initialSaleId ?? "", returnTo: "history" };
     return null;
   });
+  const [loadedSale, setLoadedSale] = useState<{
+    key: string;
+    sale: SaleHistoryRow;
+  } | null>(null);
+  const [detailError, setDetailError] = useState<{
+    key: string;
+    missing: boolean;
+  } | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const detailRequest = useRef(0);
+  const detailId = dialog?.view === "detail" ? dialog.id : "";
+  const suppliedSale = dialog?.view === "detail" ? dialog.sale : undefined;
+  const detailKey = JSON.stringify([detailId, locale]);
+  const detail =
+    suppliedSale ??
+    (loadedSale?.key === detailKey ? loadedSale.sale : undefined);
+  const detailFailed = detailError?.key === detailKey;
+  const detailMissing = !detailId || (detailFailed && detailError.missing);
+  useEffect(() => {
+    if (!detailId || suppliedSale) return;
+    const controller = new AbortController();
+    const requestId = ++detailRequest.current;
+    void fetch("/api/retail/sales/" + encodeURIComponent(detailId), {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (response.status === 404) {
+          if (!controller.signal.aborted && detailRequest.current === requestId)
+            setDetailError({ key: detailKey, missing: true });
+          return;
+        }
+        if (!response.ok) throw new Error("retail_sale_unavailable");
+        const value = (await response.json()) as { sale: SaleHistoryRow };
+        if (!controller.signal.aborted && detailRequest.current === requestId)
+          setLoadedSale({ key: detailKey, sale: value.sale });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && detailRequest.current === requestId)
+          setDetailError({ key: detailKey, missing: false });
+      });
+    return () => controller.abort();
+  }, [detailId, detailKey, suppliedSale, detailAttempt]);
+  function setDialog(value: RetailDialog | null) {
+    detailRequest.current++;
+    setLoadedSale(null);
+    setDetailError(null);
+    updateDialog(value);
+  }
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const categories = useMemo(
@@ -218,10 +275,6 @@ export function RetailWorkbench({
       if (!result.ok || !result.data)
         return setError(result.ok ? it.connectionError : result.error);
       const sale = result.data;
-      setSales((current) => [
-        sale,
-        ...current.filter((item) => item.id !== sale.id),
-      ]);
       setCart({});
       setServiceCart({});
       setDiscount("0");
@@ -244,7 +297,10 @@ export function RetailWorkbench({
         <Button
           variant="outline"
           className="retail-sales-trigger"
-          onClick={() => setDialog({ view: "history" })}
+          onClick={() => {
+            setHistoryPage(1);
+            setDialog({ view: "history" });
+          }}
         >
           <ClipboardList size={18} />
           {it.retail.sales}
@@ -576,13 +632,13 @@ export function RetailWorkbench({
                   type="button"
                   variant="outline"
                   className={`back-link ${backButtonStyles.backLink} ${retailSalesHistoryStyles.dialogBack}`}
-                  onClick={() =>
-                    setDialog(
-                      dialog.returnTo === "history"
-                        ? { view: "history" }
-                        : { view: "completed", sale: dialog.sale },
-                    )
-                  }
+                  onClick={() => {
+                    if (dialog.returnTo === "history") {
+                      if (!dialog.summary && !initialPeriodExplicit && detail)
+                        setPeriod(detail.period);
+                      setDialog({ view: "history" });
+                    } else setDialog({ view: "completed", sale: dialog.sale! });
+                  }}
                 >
                   ←{" "}
                   {dialog.returnTo === "history"
@@ -590,7 +646,10 @@ export function RetailWorkbench({
                     : it.retail.completed}
                 </Button>
                 <span>
-                  {it.retail.detail} · {dialog.sale.code}
+                  {it.retail.detail}
+                  {detail?.code || dialog.summary?.code
+                    ? " · " + (detail?.code ?? dialog.summary?.code)
+                    : ""}
                 </span>
               </span>
             ) : dialog.view === "history" ? (
@@ -599,23 +658,63 @@ export function RetailWorkbench({
               <span className="sr-only">{it.retail.completed}</span>
             )
           }
-          subtitle={dialog.view === "detail" ? dialog.sale.date : undefined}
+          subtitle={
+            dialog.view === "detail"
+              ? (detail?.date ?? dialog.summary?.date)
+              : undefined
+          }
           onClose={closeDialog}
         >
           {dialog.view === "history" && (
             <RetailSalesHistory
-              sales={sales}
               period={period}
-              onPeriodChange={setPeriod}
-              onDeleted={(id) =>
-                setSales((current) => current.filter((sale) => sale.id !== id))
-              }
+              page={historyPage}
+              onPageChange={setHistoryPage}
+              onPeriodChange={(value) => {
+                setPeriod(value || romeDay().slice(0, 7));
+                setHistoryPage(1);
+              }}
               onSelect={(sale) =>
-                setDialog({ view: "detail", sale, returnTo: "history" })
+                setDialog({
+                  view: "detail",
+                  id: sale.id,
+                  summary: sale,
+                  returnTo: "history",
+                })
               }
             />
           )}
-          {dialog.view === "detail" && <RetailSaleDetail sale={dialog.sale} />}
+          {dialog.view === "detail" &&
+            (detail ? (
+              <RetailSaleDetail sale={detail} />
+            ) : (
+              <DialogBody>
+                {detailFailed || detailMissing ? (
+                  <div className="message error" role="alert">
+                    <p>
+                      {detailMissing
+                        ? it.retail.saleNotFound
+                        : it.connectionError}
+                    </p>
+                    {!detailMissing && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          detailRequest.current++;
+                          setDetailError(null);
+                          setDetailAttempt((value) => value + 1);
+                        }}
+                      >
+                        {it.retry}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <p role="status">{it.loading}</p>
+                )}
+              </DialogBody>
+            ))}
           {dialog.view === "completed" && (
             <section
               className={`retail-success retail-success-dialog ${retailSuccessStyles.successDialog}`}
@@ -636,6 +735,7 @@ export function RetailWorkbench({
                   onClick={() =>
                     setDialog({
                       view: "detail",
+                      id: dialog.sale.id,
                       sale: dialog.sale,
                       returnTo: "completed",
                     })

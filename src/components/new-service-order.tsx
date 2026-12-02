@@ -37,6 +37,7 @@ import quickServiceDeviceCardStyles from "./quick-service-device-card.module.css
 import quickServicePickerListStyles from "./quick-service-picker-list.module.css";
 import quickServicePickerContentStyles from "./quick-service-picker-content.module.css";
 import newServiceOrderStyles from "./new-service-order.module.css";
+import sectionTabsStyles from "./ui/section-tabs.module.css";
 import quickServiceActionStyles from "./quick-service-actions.module.css";
 
 type Customer = CustomerOption & { devices: { id: string }[] };
@@ -195,25 +196,27 @@ export function NewServiceOrder({
 
   return (
     <>
-      <div
-        className={`service-mode-switch panel ${newServiceOrderStyles.modeSwitch}`}
-      >
-        <button
+      <div className={`service-mode-switch ${sectionTabsStyles.tabs}`}>
+        <Button
           type="button"
+          variant="tertiary"
+          aria-pressed={mode === "REPAIR"}
           className={mode === "REPAIR" ? "active" : ""}
           onClick={() => changeMode("REPAIR")}
         >
           <Wrench size={17} aria-hidden="true" />
           {it.quickService.repairMode}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="tertiary"
+          aria-pressed={mode === "QUICK_SERVICE"}
           className={mode === "QUICK_SERVICE" ? "active" : ""}
           onClick={() => changeMode("QUICK_SERVICE")}
         >
           <Zap size={17} aria-hidden="true" />
           {it.quickService.quickMode}
-        </button>
+        </Button>
       </div>
       <div className="service-mode-form-repair" hidden={mode !== "REPAIR"}>
         {repairForm}
