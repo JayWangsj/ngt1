@@ -1099,42 +1099,114 @@ fn copy_release_file(
     Ok(copied)
 }
 
-fn verify_required_runtime_files(root: &Path, manifest: &ReleaseManifest) -> Result<(), String> {
-    for relative in REQUIRED_RUNTIME_FILES {
-        let expected_hash = manifest
-            .files
-            .get(relative)
-            .ok_or_else(|| format!("Release is missing required runtime file: {relative}"))?;
-        let relative_path = Path::new(relative);
-        verify_path_components(root, relative_path, relative)?;
-        let mut file = File::open(root.join(relative_path))
-            .map_err(|error| format!("Unable to open required runtime file {relative}: {error}"))?;
-        let mut hash = Sha256::new();
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer).map_err(|error| {
-                format!("Unable to read required runtime file {relative}: {error}")
-            })?;
-            if count == 0 {
-                break;
-            }
-            hash.update(&buffer[..count]);
+fn verify_runtime_file(
+    root: &Path,
+    manifest: &ReleaseManifest,
+    relative: &str,
+    bytes: &mut u64,
+) -> Result<(), String> {
+    let expected_hash = manifest
+        .files
+        .get(relative)
+        .ok_or_else(|| format!("Release is missing required runtime file: {relative}"))?;
+    let relative_path = Path::new(relative);
+    verify_path_components(root, relative_path, relative)?;
+    let mut file = File::open(root.join(relative_path))
+        .map_err(|error| format!("Unable to open required runtime file {relative}: {error}"))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("Unable to read required runtime file {relative}: {error}"))?;
+        if count == 0 {
+            break;
         }
-        if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected_hash) {
-            return Err(format!(
-                "Required runtime file failed integrity verification: {relative}"
-            ));
-        }
+        *bytes += count as u64;
+        hash.update(&buffer[..count]);
+    }
+    if !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected_hash) {
+        return Err(format!(
+            "Required runtime file failed integrity verification: {relative}"
+        ));
     }
     Ok(())
 }
 
-fn verify_release_for_startup(root: &Path, version: &str) -> Result<ReleaseManifest, String> {
+fn verify_required_runtime_files(root: &Path, manifest: &ReleaseManifest) -> Result<(), String> {
+    verify_required_runtime_files_observed(root, manifest, None)
+}
+
+fn verify_required_runtime_files_observed(
+    root: &Path,
+    manifest: &ReleaseManifest,
+    logger: Option<&LogSession>,
+) -> Result<(), String> {
+    let mut measurements = Vec::with_capacity(REQUIRED_RUNTIME_FILES.len());
+    let result = REQUIRED_RUNTIME_FILES.into_iter().try_for_each(|relative| {
+        let started = Instant::now();
+        let mut bytes = 0;
+        let result = verify_runtime_file(root, manifest, relative, &mut bytes);
+        measurements.push((
+            relative,
+            started.elapsed().as_millis() as u64,
+            bytes,
+            result.is_ok(),
+        ));
+        result
+    });
+    // Queue diagnostics after hashing so log I/O does not compete with the file reads.
+    if let Some(logger) = logger {
+        for (relative, elapsed_ms, bytes, succeeded) in measurements {
+            logger.record_with_metrics(
+                DiagnosticComponent::Manager,
+                if succeeded { "info" } else { "error" },
+                if succeeded {
+                    "runtime.startup.file.completed"
+                } else {
+                    "runtime.startup.file.failed"
+                },
+                &relative.replace('/', "."),
+                if succeeded {
+                    "none"
+                } else {
+                    "RUNTIME_FILE_VERIFICATION_FAILED"
+                },
+                diagnostics::EventMetrics {
+                    elapsed_ms: Some(elapsed_ms),
+                    phase_item_count: Some(1),
+                    phase_bytes: Some(bytes),
+                },
+            );
+        }
+    }
+    result
+}
+
+fn verify_release_for_startup(
+    root: &Path,
+    version: &str,
+    logger: Option<&LogSession>,
+) -> Result<ReleaseManifest, String> {
+    let started = Instant::now();
     let manifest = load_release_manifest(root)?;
     if manifest.version != version {
         return Err("The active release version does not match the installation state.".to_owned());
     }
-    verify_required_runtime_files(root, &manifest)?;
+    if let Some(logger) = logger {
+        logger.record_with_metrics(
+            DiagnosticComponent::Manager,
+            "info",
+            "runtime.startup.manifest.completed",
+            "release-manifest",
+            "none",
+            diagnostics::EventMetrics {
+                elapsed_ms: Some(started.elapsed().as_millis() as u64),
+                ..Default::default()
+            },
+        );
+    }
+    verify_required_runtime_files_observed(root, &manifest, logger)?;
     Ok(manifest)
 }
 
@@ -1486,6 +1558,7 @@ fn ensure_port_available(port: u16) -> Result<(), String> {
     Ok(())
 }
 
+static MANAGER_ENTRY_STARTED: OnceLock<Instant> = OnceLock::new();
 static MANAGER_DIAGNOSTICS: OnceLock<Option<LogSession>> = OnceLock::new();
 static INSTALL_CANCEL_FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
 static INSTALL_PROGRESS_FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -4727,6 +4800,28 @@ fn start_database(
     stop: Option<&StopEvent>,
     run_state: &mut RuntimeRunRecord,
 ) -> Result<Child, String> {
+    let started = Instant::now();
+    start_database_until(
+        job,
+        release,
+        root,
+        stop,
+        run_state,
+        started,
+        started + Duration::from_secs(90),
+    )
+}
+
+#[cfg(windows)]
+fn start_database_until(
+    job: &RuntimeJob,
+    release: &Path,
+    root: &Path,
+    stop: Option<&StopEvent>,
+    run_state: &mut RuntimeRunRecord,
+    started: Instant,
+    deadline: Instant,
+) -> Result<Child, String> {
     run_state.phase = "database-starting".to_owned();
     write_runtime_run(root, run_state)?;
     let temp = ascii_temp_directory()?;
@@ -4752,6 +4847,7 @@ fn start_database(
         ])
         .stdin(Stdio::piped());
     configure_runtime_command(&mut command, release, root, &temp);
+    command.env("NGT_DATABASE_MANAGED_READINESS", "1");
     hide_console(&mut command);
     let mut database = match spawn_runtime_process_controlled(
         job,
@@ -4759,39 +4855,30 @@ fn start_database(
         root,
         DiagnosticComponent::Database,
         stop,
-        None,
+        Some(deadline),
     ) {
         Ok(database) => database,
         Err(error) => {
-            if stop.is_some_and(StopEvent::is_signaled) {
-                run_state.source = runtime_stop_source(root).to_owned();
-                let clean =
-                    job.terminate_and_wait().is_ok() && job.active_processes().ok() == Some(0);
-                run_state.phase = if clean {
-                    "completed".to_owned()
+            let cancelled = stop.is_some_and(StopEvent::is_signaled);
+            let confirmed =
+                job.terminate_and_wait().is_ok() && job.active_processes().ok() == Some(0);
+            let outcome = StopOutcome {
+                confirmed,
+                error_code: if !confirmed {
+                    Some("DATABASE_START_CLEANUP_UNCONFIRMED")
+                } else if cancelled {
+                    None
                 } else {
-                    "database-stop-unconfirmed".to_owned()
-                };
-                run_state.database_elapsed_ms = Some(0);
-                run_state.ended_at_utc = Some(iso_timestamp());
-                let _ = write_runtime_run(root, run_state);
-                log_shutdown_phase(
-                    root,
-                    if clean { "info" } else { "error" },
-                    "runtime.shutdown.phase.completed",
-                    "database-start-cancelled-before-ready",
-                    if clean {
-                        "none"
-                    } else {
-                        "DATABASE_START_CLEANUP_UNCONFIRMED"
-                    },
-                    0,
-                );
-            }
+                    Some("DATABASE_START_FAILED_BEFORE_READY")
+                },
+                exit_code: None,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            };
+            record_startup_database_stop(root, run_state, &outcome, cancelled);
             return Err(error);
         }
     };
-    for _ in 0..180 {
+    while Instant::now() < deadline {
         if stop.is_some_and(StopEvent::is_signaled) {
             let outcome =
                 stop_database_launcher(job, &mut database, release, root, Duration::from_secs(4));
@@ -4814,6 +4901,7 @@ fn start_database(
                 record_startup_database_stop(root, run_state, &outcome, false);
                 return Err(error);
             }
+            log_startup_phase(root, "database_ready", started);
             log_line(root, "Database runtime started.");
             return Ok(database);
         }
@@ -4841,7 +4929,22 @@ fn start_database(
             record_startup_database_stop(root, run_state, &outcome, false);
             return Err(error);
         }
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(
+            Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+    if let Some(logger) = manager_diagnostics(root) {
+        logger.record_with_metrics(
+            DiagnosticComponent::Manager,
+            "error",
+            "runtime.startup.database.failed",
+            "database-ready",
+            "DATABASE_READY_TIMEOUT",
+            diagnostics::EventMetrics {
+                elapsed_ms: Some(started.elapsed().as_millis() as u64),
+                ..Default::default()
+            },
+        );
     }
     let outcome =
         stop_database_launcher(job, &mut database, release, root, Duration::from_secs(30));
@@ -4864,7 +4967,7 @@ fn record_startup_database_stop(
     let clean = outcome.confirmed && outcome.error_code.is_none();
     run_state.phase = if clean && session_end {
         "completed".to_owned()
-    } else if clean {
+    } else if outcome.confirmed {
         "startup-failed".to_owned()
     } else {
         "database-stop-unconfirmed".to_owned()
@@ -4945,6 +5048,30 @@ fn run_migrations(
     Ok(())
 }
 
+fn startup_poll_interval(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_secs(5) {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_millis(500)
+    }
+}
+
+fn log_startup_phase(root: &Path, phase: &str, started: Instant) {
+    if let Some(logger) = manager_diagnostics(root) {
+        logger.record_with_metrics(
+            DiagnosticComponent::Manager,
+            "info",
+            "runtime.startup.phase.completed",
+            phase,
+            "none",
+            diagnostics::EventMetrics {
+                elapsed_ms: Some(started.elapsed().as_millis() as u64),
+                ..Default::default()
+            },
+        );
+    }
+}
+
 fn health_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(1))
@@ -4954,7 +5081,19 @@ fn health_client() -> Result<reqwest::blocking::Client, String> {
 }
 
 fn health_matches_at(client: &reqwest::blocking::Client, url: &str, version: &str) -> bool {
-    let Ok(response) = client.get(url).send() else {
+    health_matches_at_timeout(client, url, version, Duration::from_secs(1))
+}
+
+fn health_matches_at_timeout(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    version: &str,
+    timeout: Duration,
+) -> bool {
+    if timeout.is_zero() {
+        return false;
+    }
+    let Ok(response) = client.get(url).timeout(timeout).send() else {
         return false;
     };
     if !response.status().is_success() {
@@ -4982,11 +5121,20 @@ fn wait_for_health(
     stop: Option<&StopEvent>,
 ) -> Result<(), String> {
     let client = health_client()?;
-    for _ in 0..180 {
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(180);
+    while Instant::now() < deadline {
         if stop.is_some_and(StopEvent::is_signaled) {
             return Err("Runtime stop was requested during application startup.".to_owned());
         }
-        if health_matches(&client, version) {
+        if health_matches_at_timeout(
+            &client,
+            &format!("http://127.0.0.1:{APPLICATION_PORT}/api/health"),
+            version,
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(1)),
+        ) {
             return Ok(());
         }
         if let Some(status) = application
@@ -4998,7 +5146,10 @@ fn wait_for_health(
                 status_code(&status)
             ));
         }
-        thread::sleep(Duration::from_secs(1));
+        thread::sleep(
+            startup_poll_interval(started.elapsed())
+                .min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
     Err("Application did not pass the versioned health check within three minutes.".to_owned())
 }
@@ -8199,7 +8350,11 @@ fn start_supervised_runtime(
 ) -> Result<(RuntimeJob, RuntimeChildren), String> {
     let root = &config.install_root;
     let verification_started = Instant::now();
-    verify_release_for_startup(&config.active_release, &config.version)?;
+    verify_release_for_startup(
+        &config.active_release,
+        &config.version,
+        manager_diagnostics(root),
+    )?;
     if let Some(logger) = manager_diagnostics(root) {
         logger.record_with_metrics(
             DiagnosticComponent::Manager,
@@ -8226,6 +8381,7 @@ fn start_supervised_runtime(
     let mut database = start_database(&job, &config.active_release, root, Some(stop), run_state)?;
     let application_job = RuntimeJob::application()?;
     update_runtime_ui_phase(RUNTIME_UI_PHASE_APPLICATION);
+    let application_started = Instant::now();
     let mut application =
         match start_application(&application_job, &config.active_release, root, Some(stop)) {
             Ok(application) => application,
@@ -8264,6 +8420,8 @@ fn start_supervised_runtime(
             }
         };
     update_runtime_ui_phase(RUNTIME_UI_PHASE_HEALTH);
+    log_startup_phase(root, "application_process", application_started);
+    let health_started = Instant::now();
     if let Err(error) = wait_for_health(&mut application, &config.version, Some(stop)) {
         let mut children = RuntimeChildren {
             database,
@@ -8285,6 +8443,7 @@ fn start_supervised_runtime(
         );
         return Err(error);
     }
+    log_startup_phase(root, "application_health", health_started);
     Ok((
         job,
         RuntimeChildren {
@@ -8356,6 +8515,9 @@ fn run_supervisor(
     };
     drop(operation_lock);
     report_unconfirmed_previous_run(&root);
+    if let Some(started) = MANAGER_ENTRY_STARTED.get() {
+        log_startup_phase(&root, "startup_ownership", *started);
+    }
     let mut memory_sampler = memory_sample::MemorySamplingSupervisor::new(&root);
     let mut restarts = 0;
     let mut should_open_browser = open_browser_after_health;
@@ -9307,6 +9469,7 @@ fn identify_browser_window(
 
 #[cfg(windows)]
 fn queue_browser_open(open_lock: Option<File>) -> bool {
+    let started = Instant::now();
     if TRAY_EXIT_REQUESTED.load(Ordering::SeqCst)
         || BROWSER_OPENING
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -9318,6 +9481,14 @@ fn queue_browser_open(open_lock: Option<File>) -> bool {
         .name("ngt-open-browser".to_owned())
         .spawn(move || {
             let result = open_browser();
+            if let Ok(root) = stable_root() {
+                let phase = match result {
+                    Ok(true) => "browser_window_confirmed",
+                    Ok(false) => "browser_request_unconfirmed",
+                    Err(_) => "browser_request_failed",
+                };
+                log_startup_phase(&root, phase, started);
+            }
             BROWSER_OPENING.store(false, Ordering::SeqCst);
             drop(open_lock);
             if result.is_err() && !TRAY_EXIT_REQUESTED.load(Ordering::SeqCst) {
@@ -9490,12 +9661,20 @@ fn close_managed_browser_window(root: &Path) -> bool {
 fn wait_for_runtime_and_open(root: &Path) -> Result<String, String> {
     let config = read_config(root)?.ok_or_else(|| "NGTManager is not installed.".to_owned())?;
     let client = health_client()?;
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(180);
     while Instant::now() < deadline {
         if config.maintenance || root.join("state/update-maintenance.json").exists() {
             return Err("NGTManager is in maintenance. Try opening it after the current operation finishes.".to_owned());
         }
-        if health_matches(&client, &config.version) {
+        if health_matches_at_timeout(
+            &client,
+            &format!("http://127.0.0.1:{APPLICATION_PORT}/api/health"),
+            &config.version,
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(1)),
+        ) {
             return if signal_existing_runtime_ui(RUNTIME_UI_OPEN_MESSAGE) {
                 Ok("NGTManager open request sent to the running manager.".to_owned())
             } else {
@@ -9505,7 +9684,10 @@ fn wait_for_runtime_and_open(root: &Path) -> Result<String, String> {
         if !runtime_is_active(root)? {
             break;
         }
-        thread::sleep(Duration::from_secs(1));
+        thread::sleep(
+            startup_poll_interval(started.elapsed())
+                .min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
     let phase = fs::read(root.join("state/runtime/run-state.json"))
         .ok()
@@ -9532,10 +9714,12 @@ fn wait_for_start_owner(root: &Path, open_lock: File) -> Result<String, String> 
 
 #[cfg(windows)]
 fn open_system(root: &Path) -> Result<String, String> {
+    let started = Instant::now();
     let Some(open_lock) = acquire_runtime_file_lock(root, "open.lock")? else {
         signal_existing_runtime_ui(RUNTIME_UI_SHOW_MESSAGE);
         return Ok("NGTManager is already being opened.".to_owned());
     };
+    log_startup_phase(root, "open_ownership", started);
     if runtime_is_active(root)? {
         signal_existing_runtime_ui(RUNTIME_UI_SHOW_MESSAGE);
         wait_for_runtime_and_open(root)
@@ -10035,6 +10219,7 @@ fn write_setup_result(path: &Path, contents: &str) -> io::Result<()> {
 }
 
 pub fn main() -> std::process::ExitCode {
+    let _ = MANAGER_ENTRY_STARTED.set(Instant::now());
     let mut arguments = Vec::new();
     let mut result_file = None;
     let mut cancel_file = None;
@@ -10157,6 +10342,14 @@ pub fn main() -> std::process::ExitCode {
     let _ = INSTALL_CANCEL_FILE.set(cancel_file);
     let _ = INSTALL_PROGRESS_FILE.set(progress_file);
     initialize_manager_diagnostics(&arguments);
+    if arguments
+        .first()
+        .is_some_and(|command| command == "open" || command == "run")
+    {
+        if let (Ok(root), Some(started)) = (stable_root(), MANAGER_ENTRY_STARTED.get()) {
+            log_startup_phase(&root, "entry", *started);
+        }
+    }
     let result = run(&arguments);
     if let Err(message) = &result {
         let diagnostic_id = if let Ok(root) = stable_root() {
@@ -11449,12 +11642,12 @@ mod tests {
         )
         .unwrap();
 
-        verify_release_for_startup(&root, "2.0.25").unwrap();
+        verify_release_for_startup(&root, "2.0.25", None).unwrap();
         fs::write(&unrelated_path, b"changed").unwrap();
-        verify_release_for_startup(&root, "2.0.25").unwrap();
+        verify_release_for_startup(&root, "2.0.25", None).unwrap();
         let required = root.join(REQUIRED_RUNTIME_FILES[0]);
         fs::write(required, b"changed").unwrap();
-        assert!(verify_release_for_startup(&root, "2.0.25")
+        assert!(verify_release_for_startup(&root, "2.0.25", None)
             .unwrap_err()
             .contains("integrity verification"));
 
@@ -12228,6 +12421,332 @@ mod tests {
         assert!(read_config(&root)
             .unwrap_err()
             .contains("configuration is invalid"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn startup_failure_with_confirmed_cleanup_does_not_claim_processes_are_still_running() {
+        let root = std::env::temp_dir().join(format!("ngt-startup-cleanup-{}", unique_id()));
+        let mut record = RuntimeRunRecord::new("startup-test".to_owned(), "runtime-exit");
+        let outcome = StopOutcome {
+            confirmed: true,
+            error_code: Some("DATABASE_LAUNCHER_EXIT_UNEXPECTED"),
+            exit_code: Some(1),
+            elapsed_ms: 12,
+        };
+        record_startup_database_stop(&root, &mut record, &outcome, false);
+        assert_eq!(record.phase, "startup-failed");
+        assert_eq!(record.database_exit_code, Some(1));
+        assert!(record.ended_at_utc.is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_failure_without_confirmed_cleanup_keeps_the_shutdown_guard() {
+        let root = std::env::temp_dir().join(format!("ngt-startup-unconfirmed-{}", unique_id()));
+        let mut record = RuntimeRunRecord::new("startup-test".to_owned(), "runtime-exit");
+        let outcome = StopOutcome {
+            confirmed: false,
+            error_code: Some("DATABASE_SHUTDOWN_TIMEOUT"),
+            exit_code: None,
+            elapsed_ms: 30_000,
+        };
+        record_startup_database_stop(&root, &mut record, &outcome, false);
+        assert_eq!(record.phase, "database-stop-unconfirmed");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_metrics_export_every_verified_file_without_paths_or_cache_shortcuts() {
+        let root = std::env::temp_dir().join(format!("ngt-startup-metrics-{}", unique_id()));
+        let mut files = BTreeMap::new();
+        for relative in REQUIRED_RUNTIME_FILES {
+            let path = root.join("release").join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"original").unwrap();
+            files.insert(
+                relative.to_owned(),
+                format!("{:x}", Sha256::digest(b"original")),
+            );
+        }
+        let manifest = ReleaseManifest {
+            version: "2.0.27".to_owned(),
+            commit: "a".repeat(40),
+            files,
+        };
+        let release = root.join("release");
+        fs::write(
+            release.join("studio-release.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let logs = LogSession::start(&root, "startup-test", "2.0.27", LogOwner::Manager).unwrap();
+        verify_release_for_startup(&release, "2.0.27", Some(&logs)).unwrap();
+        assert!(verify_release_for_startup(&release, "2.0.26", None).is_err());
+        logs.record_with_metrics(
+            DiagnosticComponent::Database,
+            "info",
+            "database.startup.ready",
+            "connection-check",
+            "none",
+            diagnostics::EventMetrics {
+                elapsed_ms: Some(25_000),
+                ..Default::default()
+            },
+        );
+        logs.record_with_metrics(
+            DiagnosticComponent::Database,
+            "info",
+            "database.startup.ready",
+            "connection-check",
+            "none",
+            diagnostics::EventMetrics {
+                elapsed_ms: Some(26_000),
+                ..Default::default()
+            },
+        );
+        logs.finish();
+        let export = root.join("export.txt");
+        diagnostics::export_diagnostics(&root, &export).unwrap();
+        let text = fs::read_to_string(export).unwrap();
+        let events: Vec<diagnostics::DiagnosticEvent> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let file_events: Vec<_> = events
+            .iter()
+            .filter(|event| event.event_code == "runtime.startup.file.completed")
+            .collect();
+        assert_eq!(file_events.len(), 17);
+        assert!(file_events.iter().all(|event| event.phase_bytes == Some(8)
+            && event.phase_item_count == Some(1)
+            && event.elapsed_ms.is_some()));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_code == "database.startup.ready")
+                .count(),
+            2
+        );
+        assert!(!text.contains(&root.to_string_lossy().to_string()));
+        for relative in REQUIRED_RUNTIME_FILES {
+            let path = release.join(relative);
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::write(&path, b"modified").unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+            assert!(
+                verify_release_for_startup(&release, "2.0.27", None).is_err(),
+                "{relative} was not rehashed"
+            );
+            fs::write(&path, b"original").unwrap();
+            fs::remove_file(&path).unwrap();
+            assert!(
+                verify_release_for_startup(&release, "2.0.27", None).is_err(),
+                "{relative} missing was ignored"
+            );
+            fs::write(path, b"original").unwrap();
+        }
+        drop(logs);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_polling_is_responsive_without_changing_the_total_budget() {
+        assert_eq!(
+            startup_poll_interval(Duration::ZERO),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            startup_poll_interval(Duration::from_millis(4999)),
+            Duration::from_millis(250)
+        );
+        assert_eq!(
+            startup_poll_interval(Duration::from_secs(5)),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            startup_poll_interval(Duration::from_secs(179)),
+            Duration::from_millis(500)
+        );
+        let client = health_client().unwrap();
+        assert!(!health_matches_at_timeout(
+            &client,
+            "http://127.0.0.1:1/api/health",
+            "2.0.27",
+            Duration::ZERO
+        ));
+    }
+
+    #[test]
+    #[ignore = "manual warm file-read benchmark; requires an isolated extracted release"]
+    fn startup_verification_benchmark() {
+        let root = PathBuf::from(
+            std::env::var_os("NGT_STARTUP_BENCH_ROOT")
+                .expect("explicit benchmark fixture required"),
+        );
+        let manifest = load_release_manifest(&root).unwrap();
+        let log_root = root.join("benchmark-logs");
+        let logger =
+            LogSession::start(&log_root, "benchmark", &manifest.version, LogOwner::Manager)
+                .unwrap();
+        for iteration in 0..11 {
+            for mode in ["serial", "observed", "two-workers-prototype"] {
+                let started = Instant::now();
+                match mode {
+                    "serial" => verify_required_runtime_files(&root, &manifest).unwrap(),
+                    "observed" => {
+                        verify_required_runtime_files_observed(&root, &manifest, Some(&logger))
+                            .unwrap()
+                    }
+                    _ => std::thread::scope(|scope| {
+                        let work = |offset: usize| {
+                            for relative in REQUIRED_RUNTIME_FILES.iter().skip(offset).step_by(2) {
+                                verify_runtime_file(&root, &manifest, relative, &mut 0).unwrap();
+                            }
+                        };
+                        let first = scope.spawn(move || work(0));
+                        let second = scope.spawn(move || work(1));
+                        first.join().unwrap();
+                        second.join().unwrap();
+                    }),
+                }
+                println!(
+                    "STARTUP_BENCH {iteration} {mode} {}",
+                    started.elapsed().as_micros()
+                );
+            }
+        }
+        logger.finish();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn health_request_respects_the_remaining_budget() {
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let responder = thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request);
+            thread::sleep(Duration::from_secs(1));
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"currentVersion\":\"2.0.27\"}");
+        });
+        let client = health_client().unwrap();
+        let started = Instant::now();
+        assert!(!health_matches_at_timeout(
+            &client,
+            &format!("http://{address}/api/health"),
+            "2.0.27",
+            Duration::from_millis(100)
+        ));
+        assert!(started.elapsed() < Duration::from_millis(600));
+        responder.join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn supervised_database_waits_for_its_matching_launcher_after_twenty_five_seconds() {
+        let (root, release) = startup_launcher_fixture();
+        let job = RuntimeJob::new().unwrap();
+        let mut record =
+            RuntimeRunRecord::new("readiness-fixture".to_owned(), "supervised-runtime");
+        let started = Instant::now();
+        let mut child = start_database(&job, &release, &root, None, &mut record).unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(25));
+        assert!(started.elapsed() < Duration::from_secs(40));
+        assert_eq!(record.phase, "database-started");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"shutdown\n")
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        job.terminate_and_wait().unwrap();
+        drop(job);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    fn startup_launcher_fixture() -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("ngt-manager-readiness-{}", unique_id()));
+        let release = root.join("release");
+        fs::create_dir_all(release.join("runtime")).unwrap();
+        fs::create_dir_all(release.join("scripts")).unwrap();
+        let node = std::env::var_os("NGT_STARTUP_TEST_NODE")
+            .or_else(|| {
+                let output = Command::new("where.exe").arg("node.exe").output().ok()?;
+                if !output.status.success() {
+                    return None;
+                }
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .map(|line| std::ffi::OsString::from(line.trim()))
+            })
+            .expect("Node executable is required for the Windows process test");
+        fs::copy(node, release.join("runtime/node.exe")).unwrap();
+        fs::write(
+            release.join("scripts/runtime-start-gate.cjs"),
+            include_bytes!("../../../scripts/runtime-start-gate.cjs"),
+        )
+        .unwrap();
+        fs::write(release.join("scripts/windows-db.mjs"), r#"
+            import {writeFileSync} from 'node:fs'; import {join} from 'node:path';
+            if(process.env.NGT_DATABASE_MANAGED_READINESS!=='1')process.exit(73);
+            const marker=join(process.env.NGT_RUNTIME_STATE,'database-ready.pid');
+            writeFileSync(marker,'1');
+            setTimeout(()=>writeFileSync(marker,String(process.pid)),25000);
+            process.stdin.on('data',data=>{if(data.toString().includes('shutdown'))process.exit(0)});
+            setInterval(()=>{},1000);
+        "#).unwrap();
+        (root, release)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn supervised_database_deadline_cleans_owned_processes_and_preserves_a_failed_start() {
+        let (root, release) = startup_launcher_fixture();
+        let job = RuntimeJob::new().unwrap();
+        let mut record = RuntimeRunRecord::new("deadline-fixture".to_owned(), "supervised-runtime");
+        let started = Instant::now();
+        let error = start_database_until(
+            &job,
+            &release,
+            &root,
+            None,
+            &mut record,
+            started,
+            started + Duration::from_secs(3),
+        )
+        .unwrap_err();
+        assert!(error.contains("did not become ready"));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert_eq!(job.active_processes().unwrap(), 0);
+        assert_eq!(record.phase, "startup-failed");
+        assert!(record.ended_at_utc.is_some());
+        drop(job);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn failed_launcher_gate_records_confirmed_cleanup_before_returning() {
+        let (root, release) = startup_launcher_fixture();
+        fs::remove_file(release.join("scripts/runtime-start-gate.cjs")).unwrap();
+        let job = RuntimeJob::new().unwrap();
+        let mut record = RuntimeRunRecord::new("gate-failure".to_owned(), "supervised-runtime");
+        assert!(start_database(&job, &release, &root, None, &mut record).is_err());
+        assert_eq!(job.active_processes().unwrap(), 0);
+        assert_eq!(record.phase, "startup-failed");
+        assert!(record.ended_at_utc.is_some());
+        drop(job);
         fs::remove_dir_all(root).unwrap();
     }
 }
