@@ -33,14 +33,14 @@ it.each([0, 1])(
         stdout: new EventEmitter(),
         stderr: new EventEmitter(),
         kill: vi.fn(),
-      });
+      }) as unknown as ChildProcess;
       void writeFile(resultPath, 'SUCCESS\n{"executorConfirmed":true}').then(
         () => {
           child.emit("exit", code, null);
         },
       );
       // The close callback deliberately never fires: an updater owns the pipe.
-      return child as ChildProcess;
+      return child;
     }) as typeof spawn);
     const result = runManagerCommand(root, ["start-update", "fixture"]);
     if (code === 0)
