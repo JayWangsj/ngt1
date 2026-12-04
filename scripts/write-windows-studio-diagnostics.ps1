@@ -59,7 +59,9 @@ foreach ($sourcePath in $SourcePaths) {
       else { $null }
     }
     "installer-acceptance" {
-      if ((Split-Path -Leaf $sourcePath) -in @("installer.log", "active-manager-reinstall.log", "install.log", "install-stages.log", "studio-database.log", "studio-database.error.log", "supervisor.error.log", "manager.log", "database.log", "database.error.log", "application.log", "application.error.log", "acceptance-manager-run.stdout.log", "acceptance-manager-run.stderr.log", "acceptance-web-update.stderr.log", "acceptance-web-update.stdout.log", "acceptance-runtime-diagnostics.log", "candidate-run.json", "run-state.json", "update-status.json") -or (Split-Path -Leaf $sourcePath) -match '^migration-[A-Za-z0-9-]+\.log$' -or (Split-Path -Leaf $sourcePath) -match '^update-[A-Za-z0-9-]+\.log$') { Split-Path -Leaf $sourcePath }
+      $sourceName = Split-Path -Leaf $sourcePath
+      if ($sourceName -match '^NGTManager-setup-result-(?<id>[A-Fa-f0-9-]{36})\.txt$') { "setup-result-$($Matches.id).txt" }
+      elseif ($sourceName -in @("installer.log", "active-manager-reinstall.log", "install.log", "install-stages.log", "studio-database.log", "studio-database.error.log", "supervisor.error.log", "manager.log", "database.log", "database.error.log", "application.log", "application.error.log", "acceptance-manager-run.stdout.log", "acceptance-manager-run.stderr.log", "acceptance-web-update.stderr.log", "acceptance-web-update.stdout.log", "acceptance-runtime-diagnostics.log", "candidate-run.json", "run-state.json", "update-status.json") -or $sourceName -match '^migration-[A-Za-z0-9-]+\.log$' -or $sourceName -match '^update-[A-Za-z0-9-]+\.log$') { $sourceName }
       else { $null }
     }
   }

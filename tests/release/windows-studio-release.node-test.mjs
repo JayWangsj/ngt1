@@ -632,7 +632,7 @@ test("release gates require exact candidate install, Rust update, and versioned 
         "utf8",
       ),
     ]);
-  const [installer, auth, authTest, releaseTool, ci, documentation] =
+  const [installer, auth, authTest, releaseTool, ci, documentation, diagnosticWriter] =
     await Promise.all([
       readFile("scripts/test-windows-studio-installer.ps1", "utf8"),
       readFile("scripts/windows-studio-online-update-auth.ps1", "utf8"),
@@ -640,6 +640,7 @@ test("release gates require exact candidate install, Rust update, and versioned 
       readFile("scripts/windows-studio-release.mjs", "utf8"),
       readFile(".github/workflows/ci.yml", "utf8"),
       readFile("docs/windows-studio-release-ready.md", "utf8"),
+      readFile("scripts/write-windows-studio-diagnostics.ps1", "utf8"),
     ]);
 
   assert.ok(release.includes("acceptance: production-update"));
@@ -688,6 +689,8 @@ test("release gates require exact candidate install, Rust update, and versioned 
   assert.ok(standardUser.includes("echo 1 >"));
   assert.ok(standardUser.includes('set "GH_TOKEN="'));
   assert.ok(standardUser.includes('set "GITHUB_TOKEN="'));
+  assert.ok(installer.includes("NGTManager-setup-result-"));
+  assert.ok(diagnosticWriter.includes("NGTManager-setup-result-"));
   assert.ok(standardUser.includes('set "GH_CONFIG_DIR={0}"'));
   assert.ok(!standardUser.includes("echo %ERRORLEVEL%"));
   assert.ok(!standardUser.includes("$authProbeProcess.ExitCode"));

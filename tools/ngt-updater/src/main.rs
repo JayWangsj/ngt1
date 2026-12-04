@@ -24,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const GITHUB_API: &str = "https://api.github.com";
 const CHECKSUM_LIMIT: u64 = 1024;
+const SETUP_RESULT_LIMIT: u64 = 4096;
 const UPDATE_LOG_FILE_LIMIT: u64 = 512 * 1024;
 const UPDATE_LOG_TOTAL_LIMIT: u64 = 6 * 1024 * 1024;
 static UPDATER_DIAGNOSTICS: OnceLock<Option<LogSession>> = OnceLock::new();
@@ -1375,7 +1376,67 @@ fn health_document_reports_release(body: &Value, version: &str, commit: &str) ->
             .is_some_and(|actual| actual.eq_ignore_ascii_case(commit))
 }
 
+fn setup_result_path(update_id: &str) -> Option<PathBuf> {
+    is_uuid(update_id)
+        .then(|| env::temp_dir().join(format!("NGTManager-setup-result-{update_id}.txt")))
+}
+
+fn setup_result_failure(path: &Path) -> Option<String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some("Setup returned a result that could not be read safely.".to_owned()),
+    };
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() > SETUP_RESULT_LIMIT
+    {
+        return Some("Setup returned an invalid or oversized result file.".to_owned());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if File::open(path)
+        .and_then(|file| file.take(SETUP_RESULT_LIMIT + 1).read_to_end(&mut bytes))
+        .is_err()
+        || bytes.len() as u64 > SETUP_RESULT_LIMIT
+    {
+        return Some("Setup returned a result that could not be read safely.".to_owned());
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Some("Setup returned an invalid result file.".to_owned()),
+    };
+    let Some((status, details)) = text.split_once('\n') else {
+        return Some("Setup returned an invalid result file.".to_owned());
+    };
+    match status.trim_end_matches('\r') {
+        "SUCCESS" => None,
+        "ERROR" => {
+            let details = details.split_whitespace().collect::<Vec<_>>().join(" ");
+            if details.is_empty() {
+                Some("NGTManager setup failed without a detailed result.".to_owned())
+            } else {
+                let details = redact(&details).chars().take(1800).collect::<String>();
+                Some(format!("NGTManager setup failed: {details}"))
+            }
+        }
+        _ => Some("Setup returned an invalid result file.".to_owned()),
+    }
+}
+
+fn setup_result_failure_for_update(update_id: &str) -> Option<String> {
+    setup_result_path(update_id).and_then(|path| setup_result_failure(&path))
+}
+
+fn remove_setup_result_for_update(update_id: &str) {
+    if let Some(path) = setup_result_path(update_id) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn ensure_installer_succeeded(args: &Args, installer: &ExitStatus) -> Result<()> {
+    if let Some(message) = setup_result_failure_for_update(&args.update_id) {
+        return Err(UpdateError::new("installing", message));
+    }
     if installer.success() {
         if semver::Version::parse(&args.target_version)
             .is_ok_and(|version| (version.major, version.minor, version.patch) >= (2, 0, 25))
@@ -1394,6 +1455,7 @@ fn ensure_installer_succeeded(args: &Args, installer: &ExitStatus) -> Result<()>
                 ));
             }
         }
+        remove_setup_result_for_update(&args.update_id);
         return Ok(());
     }
     Err(installer_exit_error(
@@ -2554,6 +2616,59 @@ mod tests {
             .message
             .contains("update-00000000-0000-4000-8000-000000000001.inno.log"));
         assert!(error.message.contains("install-preflight.log"));
+    }
+
+    #[test]
+    fn setup_core_error_is_reported_instead_of_a_stale_registration_mismatch() {
+        #[cfg(windows)]
+        fn successful_status() -> ExitStatus {
+            use std::os::windows::process::ExitStatusExt;
+            ExitStatus::from_raw(0)
+        }
+        #[cfg(unix)]
+        fn successful_status() -> ExitStatus {
+            use std::os::unix::process::ExitStatusExt;
+            ExitStatus::from_raw(0)
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let update_id = format!(
+            "{:08x}-{:04x}-4000-8000-{:012x}",
+            std::process::id(),
+            (nonce >> 48) & 0xffff,
+            nonce & 0x0000_ffff_ffff_ffff
+        );
+        let root = env::temp_dir().join(format!("ngt-updater-setup-result-{update_id}"));
+        let result_path = setup_result_path(&update_id).unwrap();
+        fs::create_dir_all(root.join("state")).unwrap();
+        fs::write(
+            root.join("state/installer-registration.json"),
+            json!({"operationId":"previous", "version":"2.0.29", "outcome":"complete"}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            &result_path,
+            "ERROR\nUnable to open release file node_modules/example.js: The system cannot find the file specified.\n",
+        )
+        .unwrap();
+        let args = Args {
+            install_root: root.clone(),
+            release_root: root.clone(),
+            update_id,
+            target_version: "2.0.29".to_owned(),
+            repository: "JayWangsj/ngt1".to_owned(),
+        };
+
+        let error = ensure_installer_succeeded(&args, &successful_status()).unwrap_err();
+
+        assert_eq!(error.stage, "installing");
+        assert!(error.message.contains("node_modules/example.js"));
+        assert!(!error.message.contains("registration does not match"));
+        let _ = fs::remove_file(result_path);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

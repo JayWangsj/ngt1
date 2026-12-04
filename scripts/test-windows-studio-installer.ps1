@@ -995,8 +995,13 @@ try {
       $attemptLog = Get-Content -LiteralPath $logPath -Raw -ErrorAction SilentlyContinue
       $attemptMatch = [regex]::Match($attemptLog, 'NGTManager install attempt ID: (?<id>[A-Za-z0-9-]{1,64})')
       if ($attemptMatch.Success) {
+        $attemptId = $attemptMatch.Groups["id"].Value
+        $setupResult = Join-Path ([System.IO.Path]::GetTempPath()) ("NGTManager-setup-result-" + $attemptId + ".txt")
+        if (Test-Path -LiteralPath $setupResult -PathType Leaf) {
+          $diagnosticSources += $setupResult
+        }
         $documents = [Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)
-        $attemptDiagnostics = Join-Path $documents ("NGTManager-diagnostics-" + $attemptMatch.Groups["id"].Value + ".txt")
+        $attemptDiagnostics = Join-Path $documents ("NGTManager-diagnostics-" + $attemptId + ".txt")
         if (Test-Path -LiteralPath $attemptDiagnostics -PathType Leaf) {
           $diagnosticSources += $attemptDiagnostics
         }
