@@ -632,16 +632,23 @@ test("release gates require exact candidate install, Rust update, and versioned 
         "utf8",
       ),
     ]);
-  const [installer, auth, authTest, releaseTool, ci, documentation, diagnosticWriter] =
-    await Promise.all([
-      readFile("scripts/test-windows-studio-installer.ps1", "utf8"),
-      readFile("scripts/windows-studio-online-update-auth.ps1", "utf8"),
-      readFile("scripts/test-windows-studio-online-update-auth.ps1", "utf8"),
-      readFile("scripts/windows-studio-release.mjs", "utf8"),
-      readFile(".github/workflows/ci.yml", "utf8"),
-      readFile("docs/windows-studio-release-ready.md", "utf8"),
-      readFile("scripts/write-windows-studio-diagnostics.ps1", "utf8"),
-    ]);
+  const [
+    installer,
+    auth,
+    authTest,
+    releaseTool,
+    ci,
+    documentation,
+    diagnosticWriter,
+  ] = await Promise.all([
+    readFile("scripts/test-windows-studio-installer.ps1", "utf8"),
+    readFile("scripts/windows-studio-online-update-auth.ps1", "utf8"),
+    readFile("scripts/test-windows-studio-online-update-auth.ps1", "utf8"),
+    readFile("scripts/windows-studio-release.mjs", "utf8"),
+    readFile(".github/workflows/ci.yml", "utf8"),
+    readFile("docs/windows-studio-release-ready.md", "utf8"),
+    readFile("scripts/write-windows-studio-diagnostics.ps1", "utf8"),
+  ]);
 
   assert.ok(release.includes("acceptance: production-update"));
   assert.ok(ready.includes("backup-import-acceptance"));
