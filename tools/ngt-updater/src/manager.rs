@@ -9980,6 +9980,10 @@ fn run(args: &[String]) -> Result<String, String> {
             Ok("NGTManager was stopped. Business data and backups were retained.".to_owned())
         }
         [command] if command == "diagnose" => diagnose_json(&stable_root()?),
+        #[cfg(windows)]
+        [command, id] if command == "diagnose-save" => crate::diagnostic_reports::save(&stable_root()?, id),
+        #[cfg(windows)]
+        [command, id] if command == "diagnose-reveal" => crate::diagnostic_reports::reveal(id),
         [command, output] if command == "diagnose-export" => {
             diagnostics::export_diagnostics(&stable_root()?, Path::new(output))
                 .map_err(|_| "Unable to create the diagnostic export.".to_owned())?;
@@ -10135,7 +10139,14 @@ fn require_transition(current: &Stage, next: &Stage) -> Result<(), String> {
 fn validate_result_file_path(path: &Path, arguments: &[String]) -> Result<(), String> {
     if matches!(
         arguments.first().map(String::as_str),
-        Some("reserve-update" | "start-update" | "clear-update-lock" | "update-process")
+        Some(
+            "reserve-update"
+                | "start-update"
+                | "clear-update-lock"
+                | "update-process"
+                | "diagnose-save"
+                | "diagnose-reveal"
+        )
     ) {
         let name = path
             .file_name()
@@ -10772,6 +10783,8 @@ mod tests {
             "start-update",
             "clear-update-lock",
             "update-process",
+            "diagnose-save",
+            "diagnose-reveal",
         ] {
             validate_result_file_path(&path, &[command.to_owned()]).unwrap();
         }

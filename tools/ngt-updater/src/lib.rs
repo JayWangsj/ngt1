@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod diagnostic_reports;
 pub mod diagnostics;
 #[path = "manager.rs"]
 mod manager;

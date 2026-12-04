@@ -1,4 +1,5 @@
 "use client";
+import { DiagnosticReportButton } from "./diagnostic-report-button";
 
 import {
   useCallback,
@@ -698,44 +699,6 @@ export function DataSettings() {
     }
   }
 
-  async function exportDiagnostics() {
-    setPending(true);
-    setMessage("");
-    setError("");
-    try {
-      const response = await fetch("/api/diagnostics/export");
-      if (!response.ok) {
-        const result = (await response.json().catch(() => ({}))) as {
-          error?: string;
-          diagnosticId?: string;
-        };
-        throw new Error(
-          `${it.diagnosticsExportFailed}${result.diagnosticId ? ` ${it.diagnosticIdLabel}: ${result.diagnosticId}` : ""}`,
-        );
-      }
-      const blob = await response.blob();
-      const disposition = response.headers.get("Content-Disposition") ?? "";
-      const filename =
-        disposition.match(/filename="([^"]+)"/)?.[1] ??
-        "NGTManager-diagnostics.txt";
-      await saveBlob(
-        blob,
-        filename,
-        "NGTManager diagnostics",
-        "text/plain",
-        ".txt",
-      );
-      setMessage(it.diagnosticsExported);
-    } catch (cause) {
-      if (cause instanceof DOMException && cause.name === "AbortError") return;
-      setError(
-        cause instanceof Error ? cause.message : it.diagnosticsExportFailed,
-      );
-    } finally {
-      setPending(false);
-    }
-  }
-
   async function reportClientFailure(
     diagnosticId: string,
     eventCode: "IMPORT_FILE_READ_FAILED" | "IMPORT_REQUEST_FAILED",
@@ -919,15 +882,7 @@ export function DataSettings() {
           <strong>{it.exportDiagnostics}</strong>
           <p>{it.exportDiagnosticsHelp}</p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => void exportDiagnostics()}
-        >
-          <Download size={17} />
-          {it.exportDiagnostics}
-        </Button>
+        <DiagnosticReportButton />
       </div>
       <div className={`settings-action ${settingsActionStyles.action}`}>
         <div>

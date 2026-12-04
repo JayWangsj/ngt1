@@ -1,4 +1,5 @@
 "use server";
+import { emitApplicationDiagnostic } from "@/lib/app-diagnostics";
 import { requireActor } from "@/lib/session";
 import * as service from "@/lib/service";
 import {
@@ -77,8 +78,16 @@ async function execute<Work extends { id?: string } | void, Data = undefined>(
         ok: false,
         error: "Record già presente. Controlla i dati e riprova.",
       };
-    // Redirect errors must propagate; infrastructure errors are deliberately not logged with PII.
+    // Redirect errors must propagate; log infrastructure failures without business data.
     if (error instanceof Error && "digest" in error) throw error;
+    emitApplicationDiagnostic({
+      diagnosticId: crypto.randomUUID(),
+      component: "application",
+      severity: "error",
+      eventCode: "application.write.failed",
+      phase: "action",
+      errorCode: "BUSINESS_WRITE_FAILED",
+    });
     return {
       ok: false,
       error: "Operazione non riuscita. Aggiorna la pagina e riprova.",

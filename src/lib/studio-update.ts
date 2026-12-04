@@ -1,15 +1,19 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  appendFile,
-  mkdir,
-  readFile,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  ManagerCommandError,
+  managerFailureCode,
+  readBoundedFile,
+  readUpdateAttempt,
+  writeUpdateAttempt,
+  updateInstallationIdentity,
+  type UpdateAttempt,
+} from "./update-attempt";
+import { emitApplicationDiagnostic } from "./app-diagnostics";
 import { appVersion } from "./version";
 
 const repository = "JayWangsj/ngt1";
@@ -350,62 +354,107 @@ async function readUpdateLock(filePath: string) {
   }
 }
 
-export function runManagerCommand(installRoot: string, args: string[]) {
+export async function runManagerCommand(installRoot: string, args: string[]) {
   const managerPath = path.join(installRoot, "tools", "NGTManager.exe");
-  if (!existsSync(managerPath))
-    return Promise.reject(new Error("The installed Rust manager is missing."));
   const diagnosticId = randomUUID();
+  const started = Date.now();
+  const tracked = ["reserve-update", "start-update"].includes(args[0]);
+  const attempt: UpdateAttempt = {
+    diagnosticId,
+    command: args[0],
+    installationIdentity: tracked
+      ? await updateInstallationIdentity(installRoot)
+      : undefined,
+    phase: args[0],
+    outcome: "running",
+    startedAt: new Date(started).toISOString(),
+    updatedAt: new Date(started).toISOString(),
+    elapsedMs: 0,
+    installationStarted: args[0] === "start-update" ? null : false,
+    recoveryStatus: args[0] === "start-update" ? "unknown" : "not-started",
+  };
+  // Diagnostics must never replace a command's original result.
+  const persist = async () => {
+    if (tracked)
+      await writeUpdateAttempt(installRoot, attempt).catch(() => undefined);
+  };
+  await persist();
   const resultPath = path.join(
     tmpdir(),
     `ngt-manager-command-${diagnosticId}.txt`,
   );
   return new Promise<string>((resolve, reject) => {
     let settled = false;
-    const complete = async (error: Error | null, stdout = "", stderr = "") => {
+    let tail = "";
+    const complete = async (error: NodeJS.ErrnoException | null) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      let result = "";
       try {
-        const result = await readFile(resultPath, "utf8");
-        if (error || !result.startsWith("SUCCESS\n")) {
-          await mkdir(path.join(installRoot, "logs"), { recursive: true });
-          await appendFile(
-            path.join(installRoot, "logs", "update-manager.log"),
-            `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog(result.slice(0, 8192))}\n`,
-          );
-          reject(new Error(`manager_command_failed:${diagnosticId}`));
+        result = await readBoundedFile(resultPath, 256 * 1024);
+        if (!result.startsWith("SUCCESS\n") && !result.startsWith("ERROR\n"))
+          result = "invalid command result";
+      } catch (cause) {
+        result =
+          cause instanceof Error && cause.message === "record_invalid"
+            ? "invalid command result"
+            : tail || "missing command result";
+      }
+      try {
+        attempt.updatedAt = new Date().toISOString();
+        attempt.elapsedMs = Date.now() - started;
+        if (!error && result.startsWith("SUCCESS\n")) {
+          attempt.outcome = "succeeded";
+          await persist();
+          resolve(result.slice(8).trim());
           return;
         }
-        resolve(result.slice(8).trim());
-      } catch {
-        await mkdir(path.join(installRoot, "logs"), {
-          recursive: true,
-        }).catch(() => undefined);
-        await appendFile(
-          path.join(installRoot, "logs", "update-manager.log"),
-          `${new Date().toISOString()} ${diagnosticId} ${args[0]} ${redactUpdateLog((stderr || stdout || "missing command result").slice(0, 8192))}\n`,
-        ).catch(() => undefined);
-        reject(new Error(`manager_command_failed:${diagnosticId}`));
+        attempt.outcome = "failed";
+        attempt.errorCode = managerFailureCode(result, error);
+        attempt.exitCode = error?.code
+          ? String(error.code).slice(0, 32)
+          : undefined;
+        await persist();
+        emitApplicationDiagnostic({
+          diagnosticId,
+          component: "application",
+          severity: "error",
+          eventCode: "system_update.command.failed",
+          phase: "preflight",
+          errorCode: attempt.errorCode!,
+        });
+        reject(new ManagerCommandError(attempt));
       } finally {
         await unlink(resultPath).catch(() => undefined);
       }
     };
-    const child = execFile(
-      managerPath,
-      [...args, "--result-file", resultPath],
-      { timeout: 120_000, windowsHide: true },
-      (error, stdout, stderr) => {
-        void complete(error, stdout, stderr);
-      },
-    );
-    // A detached updater can retain inherited pipes after this command exits.
-    // Its lifetime must not delay the verified native result or the HTTP reply.
-    child.once("exit", (code, signal) => {
-      void complete(
-        code === 0 && !signal
-          ? null
-          : new Error(`manager_exit:${code ?? signal}`),
-      );
+    const timer = setTimeout(() => {
+      child.kill();
+      void complete(Object.assign(new Error("timeout"), { killed: true }));
+    }, 120_000);
+    timer.unref();
+    const child = spawn(managerPath, [...args, "--result-file", resultPath], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    const collect = (chunk: Buffer) => {
+      tail = (tail + chunk.toString("utf8")).slice(-8192);
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    child.once("error", (error) => void complete(error));
+    child.once(
+      "exit",
+      (code, signal) =>
+        void complete(
+          code === 0 && !signal
+            ? null
+            : Object.assign(new Error("manager exit"), {
+                code: String(code ?? signal),
+              }),
+        ),
+    );
   });
 }
 
@@ -1653,5 +1702,24 @@ export async function startStudioUpdate(
     return { ...handshake, logAvailable: true };
   } finally {
     activeUpdateRoots.delete(installRoot);
+  }
+}
+
+export async function getStudioUpdateAttempt() {
+  try {
+    const configPath = process.env.NGT_MANAGER_ROOT
+      ? path.join(process.env.NGT_MANAGER_ROOT, "state/studio.json")
+      : path.join(resolveStudioRoot(), ".local/studio.json");
+    const config = JSON.parse(await readBoundedFile(configPath));
+    if (typeof config.installRoot !== "string") return undefined;
+    const attempt = await readUpdateAttempt(config.installRoot);
+    const identity = await updateInstallationIdentity(config.installRoot);
+    return attempt?.installationIdentity &&
+      identity &&
+      attempt.installationIdentity !== identity
+      ? undefined
+      : attempt;
+  } catch {
+    return undefined;
   }
 }

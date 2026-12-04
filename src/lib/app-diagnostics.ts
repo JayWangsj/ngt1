@@ -3,6 +3,9 @@ export type SafeApplicationDiagnostic = {
   component: "application" | "backup-import";
   severity: "warning" | "error";
   eventCode:
+    | "system_update.command.failed"
+    | "application.write.failed"
+    | "application.client.failed"
     | "application.request.unhandled"
     | "application.health_check.failed"
     | "backup_import.failed"
@@ -27,6 +30,23 @@ export type SafeApplicationDiagnostic = {
 };
 
 const safeErrorCodes = new Set([
+  "BUSINESS_WRITE_FAILED",
+  "CLIENT_RENDER_FAILED",
+  "CLIENT_RUNTIME_FAILED",
+  "CLIENT_REJECTION_UNHANDLED",
+  "RELEASE_INTEGRITY_FAILED",
+  "MANAGER_MISSING",
+  "MANAGER_ACCESS_DENIED",
+  "MANAGER_TIMEOUT",
+  "MANAGER_RESULT_MISSING",
+  "MANAGER_RESULT_INVALID",
+  "MANAGER_COMMAND_FAILED",
+  "DOCUMENTS_NOT_WRITABLE",
+  "DOCUMENTS_FOLDER_UNAVAILABLE",
+  "REPORT_REVEAL_FAILED",
+  "REPORT_UNAVAILABLE",
+  "REPORT_EXPORT_IN_PROGRESS",
+  "DISK_FULL",
   "NEXT_UNHANDLED_REQUEST_ERROR",
   "HEALTH_CHECK_FAILED",
   "BACKUP_FILE_INVALID",
@@ -46,6 +66,9 @@ const safeErrorCodes = new Set([
 ]);
 
 const safeEventCodes = new Set([
+  "system_update.command.failed",
+  "application.write.failed",
+  "application.client.failed",
   "application.request.unhandled",
   "application.health_check.failed",
   "backup_import.failed",

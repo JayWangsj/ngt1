@@ -685,8 +685,24 @@ export const it = {
   updateBackingUp: "Backup dei dati in corso…",
   updateInstalling:
     "Installazione della nuova versione. La pagina tornerà disponibile automaticamente…",
+
+  updateStartFailed:
+    "Impossibile avviare l’aggiornamento. Esporta la diagnostica per verificarne lo stato.",
+  updateIntegrityFailed:
+    "Impossibile avviare: verifica dei file non riuscita. Installazione non iniziata. Esporta la diagnostica.",
+  diagnosticsExporting: "Esportazione diagnostica…",
+  diagnosticsDocumentsUnavailable:
+    "Impossibile accedere o scrivere nella cartella Documenti. Controlla i permessi.",
+  diagnosticsDiskFull: "Spazio su disco insufficiente per salvare il rapporto.",
+  diagnosticsRetentionWarning:
+    "Rapporto salvato, ma pulizia dei rapporti precedenti non completata.",
+  diagnosticsSaved: "Rapporto salvato.",
+  diagnosticsOpenFolder: "Apri cartella",
+  diagnosticsOpenFailed:
+    "Impossibile aprire la cartella. Il rapporto è stato salvato.",
+
   updateFailed:
-    "Aggiornamento non riuscito. È stato tentato il ripristino della versione precedente.",
+    "Aggiornamento non riuscito. Esito del ripristino non confermato.",
   updateTimeout:
     "Tempo di attesa scaduto. Riapri il sistema per verificarne lo stato.",
   updateSuccess: "Aggiornamento completato",
@@ -727,7 +743,7 @@ export const it = {
   dataManagementHelp: "Esporta, importa o cancella i dati del sistema.",
   exportData: "Esporta dati",
   exportHelp: "Scarica un file compatibile con le versioni future.",
-  exportDiagnostics: "Esporta diagnostica",
+  exportDiagnostics: "Esporta rapporto diagnostico",
   exportDiagnosticsHelp:
     "Crea un file diagnostico senza dati personali per analizzare i problemi di installazione, avvio e importazione.",
   sampleMemory: "Campiona memoria",

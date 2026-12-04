@@ -220,9 +220,14 @@ function reportClientFailure(diagnosticId: string, eventCode: string) {
   clientFailureTimes.push(now);
   emitApplicationDiagnostic({
     diagnosticId,
-    component: "backup-import",
+    component: eventCode.startsWith("CLIENT_")
+      ? "application"
+      : "backup-import",
     severity: "error",
-    eventCode: "backup_import.client_failed",
+    eventCode:
+      eventCode === "CLIENT_RENDER_FAILED"
+        ? "application.client.failed"
+        : "backup_import.client_failed",
     phase: eventCode === "IMPORT_FILE_READ_FAILED" ? "file-read" : "request",
     errorCode: eventCode,
   });
@@ -489,7 +494,10 @@ export async function POST(request: Request) {
       value.diagnosticId,
     ) ||
     (value.eventCode !== "IMPORT_FILE_READ_FAILED" &&
-      value.eventCode !== "IMPORT_REQUEST_FAILED")
+      value.eventCode !== "IMPORT_REQUEST_FAILED" &&
+      value.eventCode !== "CLIENT_RENDER_FAILED" &&
+      value.eventCode !== "CLIENT_RUNTIME_FAILED" &&
+      value.eventCode !== "CLIENT_REJECTION_UNHANDLED")
   )
     return Response.json({ error: "invalid_diagnostic" }, { status: 400 });
   const accepted = reportClientFailure(value.diagnosticId, value.eventCode);

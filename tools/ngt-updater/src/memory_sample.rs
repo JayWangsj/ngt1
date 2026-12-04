@@ -1835,7 +1835,7 @@ fn filetime_utc(low: u32, high: u32) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn documents_path() -> Result<PathBuf, String> {
+pub(crate) fn documents_path() -> Result<PathBuf, String> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};

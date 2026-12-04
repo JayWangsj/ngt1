@@ -1,3 +1,4 @@
+import { ClientDiagnostics } from "@/components/client-diagnostics";
 import type { Metadata } from "next";
 import "./globals.css";
 import formControlStyles from "@/components/ui/form-controls.module.css";
@@ -75,6 +76,7 @@ export default async function RootLayout({
       <body
         className={`${formControlStyles.scope} ${statusDropdownStyles.scope}`}
       >
+        <ClientDiagnostics />
         <LanguageProvider initial={locale}>
           <ComfortableScrollManager />
           {children}
