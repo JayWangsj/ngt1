@@ -26,7 +26,6 @@ it.each([0, 1])(
     await mkdir(path.join(root, "tools"));
     await writeFile(path.join(root, "tools", "NGTManager.exe"), "fixture");
     let resultPath = "";
-    const child = new EventEmitter();
     vi.mocked(spawn).mockImplementation(((...parameters: unknown[]) => {
       const args = parameters[1] as string[];
       resultPath = args[args.length - 1];
