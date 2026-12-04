@@ -165,7 +165,7 @@ var
   FinishInfo: TPanel;
   FinishBrandLabel: TNewStaticText;
   FinishVersionLabel: TNewStaticText;
-  BrandProgressDeterminate: Boolean;
+  BrandProgressDeterminate, BrandProgressStopped: Boolean;
   BrandProgressPosition: Integer;
   BrandProgressAnimationTick: Int64;
   DesktopLayoutReady: Boolean;
@@ -426,6 +426,7 @@ end;
 
 procedure ApplyRoundedCard(Panel: TPanel); forward;
 procedure UpdateCompactDetails; forward;
+procedure RenderBrandProgress; forward;
 #ifdef DesktopUiTest
 procedure RunDesktopUiSelfTests; forward;
 #endif
@@ -568,6 +569,7 @@ begin
     WizardForm.FinishedLabel.Visible := not CompactDesktopLayout;
     FinishDetails.SetBounds(LeftEdge, DetailY, ContentWidth, InfoY - DetailY - ScaleY(4)); FinishDetails.Visible := CompactDesktopLayout;
     UpdateCompactDetails;
+    RenderBrandProgress;
     WizardForm.Bevel.Left := 0; if ShowBrandRail then WizardForm.Bevel.Left := ScaleX(144);
     WizardForm.Bevel.SetBounds(WizardForm.Bevel.Left, WizardForm.ClientHeight - ScaleY(48), WizardForm.ClientWidth - WizardForm.Bevel.Left, ScaleY(1));
     WizardForm.CancelButton.SetBounds(WizardForm.ClientWidth - ScaleX(116), WizardForm.ClientHeight - ScaleY(39), ScaleX(100), ScaleY(30));
@@ -644,45 +646,90 @@ begin
     SetWindowRgn(Panel.Handle, Region, True);
 end;
 
-procedure SetBrandProgress(Value, Total: Int64);
+procedure RenderBrandProgress;
 var
-  AvailableWidth: Integer;
+  AvailableWidth, SegmentWidth, FillLeft, FillWidth: Integer;
 begin
-  if (Total <= 0) or (Value < 0) then
-  begin
-    BrandProgressDeterminate := False;
-    exit;
-  end;
-  if Value > Total then Value := Total;
-  BrandProgressDeterminate := True;
-  if (Value * 1000) div Total > BrandProgressPosition then
-    BrandProgressPosition := (Value * 1000) div Total;
+  if (BrandProgressTrack = nil) or (BrandProgressFill = nil) then exit;
   AvailableWidth := BrandProgressTrack.ClientWidth;
-  BrandProgressFill.Left := 0;
-  BrandProgressFill.Width := (AvailableWidth * BrandProgressPosition) div 1000;
-  ApplyRoundedCard(BrandProgressFill);
+  FillLeft := 0;
+  FillWidth := 0;
+  if AvailableWidth > 0 then
+  begin
+    if BrandProgressDeterminate then
+      FillWidth := (Int64(AvailableWidth) * BrandProgressPosition) div 1000
+    else if (not BrandProgressStopped) and (ActiveBrandPage = wpInstalling) then
+    begin
+      SegmentWidth := AvailableWidth div 4;
+      if SegmentWidth < ScaleX(48) then SegmentWidth := ScaleX(48);
+      if SegmentWidth > AvailableWidth then SegmentWidth := AvailableWidth;
+      FillWidth := SegmentWidth;
+      FillLeft := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod
+        (AvailableWidth + SegmentWidth) - SegmentWidth;
+    end;
+  end;
+  if (BrandProgressFill.Width <> FillWidth) or
+    (BrandProgressFill.Height <> BrandProgressTrack.ClientHeight) then
+  begin
+    BrandProgressFill.SetBounds(FillLeft, 0, FillWidth, BrandProgressTrack.ClientHeight);
+    if FillWidth > 0 then ApplyRoundedCard(BrandProgressFill);
+  end
+  else if BrandProgressFill.Left <> FillLeft then BrandProgressFill.Left := FillLeft;
+  BrandProgressFill.Visible := (FillWidth > 0) and
+    (FillLeft < AvailableWidth) and (FillLeft + FillWidth > 0);
+end;
+
+procedure ResetBrandProgress;
+begin
+  BrandProgressDeterminate := False;
+  BrandProgressStopped := False;
+  BrandProgressPosition := 0;
+  BrandProgressAnimationTick := GetTickCount64;
+  RenderBrandProgress;
 end;
 
 procedure SetBrandProgressActive;
 begin
-  if BrandProgressDeterminate then BrandProgressAnimationTick := GetTickCount64;
+  if BrandProgressDeterminate or BrandProgressStopped then
+    BrandProgressAnimationTick := GetTickCount64;
   BrandProgressDeterminate := False;
+  BrandProgressStopped := False;
+  RenderBrandProgress;
+end;
+
+procedure SetBrandProgress(Value, Total: Int64);
+var
+  Position: Integer;
+begin
+  if (Total <= 0) or (Value < 0) then
+  begin
+    SetBrandProgressActive;
+    exit;
+  end;
+  if Value > Total then Value := Total;
+  Position := (Value * 1000) div Total;
+  BrandProgressDeterminate := True;
+  BrandProgressStopped := False;
+  if Position > BrandProgressPosition then BrandProgressPosition := Position;
+  RenderBrandProgress;
+end;
+
+procedure StopBrandProgress(Succeeded: Boolean);
+begin
+  BrandProgressStopped := True;
+  if Succeeded then
+  begin
+    BrandProgressPosition := 1000;
+    BrandProgressDeterminate := True;
+  end;
+  RenderBrandProgress;
 end;
 
 procedure AnimateBrandProgress;
-var
-  AvailableWidth: Integer;
-  SegmentWidth: Integer;
-  Travel: Integer;
 begin
-  if BrandProgressDeterminate or (BrandProgressTrack = nil) then exit;
-  AvailableWidth := BrandProgressTrack.ClientWidth;
-  SegmentWidth := AvailableWidth div 4;
-  if SegmentWidth < ScaleX(48) then SegmentWidth := ScaleX(48);
-  Travel := AvailableWidth + SegmentWidth;
-  BrandProgressFill.Width := SegmentWidth;
-  ApplyRoundedCard(BrandProgressFill);
-  BrandProgressFill.Left := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod Travel - SegmentWidth;
+  if BrandProgressDeterminate or BrandProgressStopped or
+    (ActiveBrandPage <> wpInstalling) then exit;
+  RenderBrandProgress;
 end;
 
 procedure ApplyDesktopTheme;
@@ -854,12 +901,13 @@ begin
   BrandProgressTrack.ParentBackground := False;
   BrandProgressTrack.Color := $00E9E7E1;
   BrandProgressFill := TPanel.Create(WizardForm);
+  BrandProgressFill.Visible := False;
+  BrandProgressFill.SetBounds(0, 0, 0, BrandProgressTrack.ClientHeight);
   BrandProgressFill.Parent := BrandProgressTrack;
-  BrandProgressFill.SetBounds(0, 0, ScaleX(96), BrandProgressTrack.ClientHeight);
   BrandProgressFill.BevelOuter := bvNone;
   BrandProgressFill.ParentBackground := False;
   BrandProgressFill.Color := $002DC6F4;
-  SetBrandProgressActive;
+  ResetBrandProgress;
 
   InstallMetrics := TPanel.Create(WizardForm);
   InstallMetrics.Parent := InstallCard;
@@ -1279,9 +1327,7 @@ begin
     exit;
   if CurrentPhase <> Phase then
   begin
-    BrandProgressDeterminate := False;
-    BrandProgressPosition := 0;
-    BrandProgressAnimationTick := GetTickCount64;
+    ResetBrandProgress;
     SendMessage(CompactSummary.Handle, $00B6, 0, -SendMessage(CompactSummary.Handle, $00CE, 0, 0));
   end;
   CurrentPhase := Phase;
@@ -1460,7 +1506,7 @@ begin
   DeleteFile(CancelPath);
   DeleteFile(ProgressPath);
   DeleteFile(ProcessIdPath);
-  SetBrandProgressActive;
+  ResetBrandProgress;
   Log('NGTManager package extraction completed; files={#PackageFileCount}');
   CoreRunning := True;
   CancelRequested := False;
@@ -1490,7 +1536,7 @@ var
 begin
   PollManagerProgress;
   CoreRunning := False;
-  SetBrandProgress(1, 1);
+  StopBrandProgress(ManagerResultSucceeded);
   Failure := '';
   ManagerPath := ExpandConstant('{tmp}\ngt-package\tools\NGTManager.exe');
   if ManagerResultSucceeded then
@@ -1570,7 +1616,7 @@ end;
 
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
-  if not CoreRunning then
+  if (not CoreRunning) and (not BrandProgressStopped) then
     SetBrandProgress(CurProgress, MaxProgress);
   ProcessWizardMessages;
 end;
@@ -1578,6 +1624,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   ActiveBrandPage := CurPageID;
+  if CurPageID = wpInstalling then ResetBrandProgress;
   if OriginalWizardProc <> 0 then
   begin
     UseBrandButton(WizardForm.NextButton);

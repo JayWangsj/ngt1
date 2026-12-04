@@ -6948,6 +6948,7 @@ test("system update page checks a private release and shows real progress", asyn
 }) => {
   let updateStarted = false;
   let statusPolls = 0;
+  const diagnosticActions: string[] = [];
   const updateId = "0bd7d5ac-4cd6-4a7e-9fd4-d11c136caf16";
   await page.route("**/api/system-update", async (route) => {
     if (route.request().method() === "POST") {
@@ -7035,15 +7036,21 @@ test("system update page checks a private release and shows real progress", asyn
       body: JSON.stringify(nextStatus),
     });
   });
-  await page.route("**/api/system-update/status/log", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        log: "Rollback verificato in ambiente di prova.",
-      }),
-    }),
-  );
+  await page.route("**/api/diagnostics/reports", (route) => {
+    const body = route.request().postDataJSON() as {
+      action: "save" | "reveal";
+    };
+    diagnosticActions.push(body.action);
+    return route.fulfill({
+      json:
+        body.action === "save"
+          ? {
+              reportId:
+                "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+            }
+          : { opened: true },
+    });
+  });
 
   await page.goto("/settings/system-update");
   const italianButton = page.getByRole("button", {
@@ -7068,10 +7075,19 @@ test("system update page checks a private release and shows real progress", asyn
   await expect(releaseCard.getByRole("alert")).toContainText("ripristinata", {
     timeout: 10000,
   });
-  await page.locator(".update-diagnostics-toggle").click();
-  await expect(page.locator(".update-log")).toContainText(
-    "Rollback verificato in ambiente di prova.",
-  );
+  await releaseCard
+    .getByRole("button", {
+      name: "Esporta rapporto diagnostico",
+      exact: true,
+    })
+    .click();
+  await expect(
+    releaseCard
+      .getByRole("status")
+      .filter({ hasText: "NGTManager-diagnostics-20261204T010000Z-" }),
+  ).toContainText("NGTManager-diagnostics-20261204T010000Z-");
+  await releaseCard.getByRole("button", { name: "Apri cartella" }).click();
+  await expect.poll(() => diagnosticActions).toEqual(["save", "reveal"]);
 });
 test("system update keeps the check action visible when an old run completed", async ({
   page,

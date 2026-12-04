@@ -84,7 +84,7 @@ function Invoke-NgtManagerCommand {
   $startInfo.FileName = $ManagerPath
   $startInfo.Arguments = [string]::Join(" ", $Arguments)
   $commandResultPath = $null
-  if ($Arguments[0] -in @("reserve-update", "start-update", "clear-update-lock", "update-process")) {
+  if ($Arguments[0] -in @("reserve-update", "start-update", "clear-update-lock", "update-process", "diagnose-save", "diagnose-reveal")) {
     $commandResultPath = Join-Path ([System.IO.Path]::GetTempPath()) ("ngt-manager-command-" + [guid]::NewGuid().ToString() + ".txt")
     $startInfo.Arguments += ' --result-file "' + $commandResultPath + '"'
   }
@@ -803,6 +803,20 @@ try {
           Start-Sleep -Milliseconds 500
         } while ([DateTime]::UtcNow -lt $webDeadline)
         if (-not $webHealth -or $webHealth.status -ne "ok") { throw "The real web update probe runtime did not become ready." }
+        $diagnosticSave = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("diagnose-save", [guid]::NewGuid().ToString()) -WorkingDirectory $installRoot
+        if ($diagnosticSave.ExitCode -ne 0) { throw "The installed manager could not save a diagnostic report through the web command protocol." }
+        $savedDiagnostic = $diagnosticSave.Stdout | ConvertFrom-Json
+        $savedDiagnosticPath = Join-Path ([Environment]::GetFolderPath("MyDocuments")) ("NGTManager\diagnostics\" + [string]$savedDiagnostic.reportId)
+        if (-not (Test-Path -LiteralPath $savedDiagnosticPath -PathType Leaf) -or (Get-Item -LiteralPath $savedDiagnosticPath).Length -gt 15MB) {
+          throw "The standard-user diagnostic report was not saved within its size limit."
+        }
+        # A used installation can contain image cache written by an older Next build.
+        # Keep candidate-package verification strict; only the installed-release policy accepts these files.
+        foreach ($cacheRoot in @(".next/cache/images/acceptance-cache", ".next/standalone/.local/device-button-production/cache/images/acceptance-cache")) {
+          $cacheDirectory = Join-Path $releaseRoot $cacheRoot
+          New-Item -ItemType Directory -Path $cacheDirectory -Force | Out-Null
+          [IO.File]::WriteAllBytes((Join-Path $cacheDirectory "14400.1796271078982.hash.etag.png"), [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2Xb8AAAAASUVORK5CYII="))
+        }
         Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
         $webProbe = Invoke-NgtManagerCommand -ManagerPath (Get-Command node).Source `
           -Arguments @(('"' + (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") + '"'), $ExpectedVersion) `

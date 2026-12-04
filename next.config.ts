@@ -3,6 +3,7 @@ const config: NextConfig = {
   output: "standalone",
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
+  images: { unoptimized: true },
   async headers() {
     return [
       {

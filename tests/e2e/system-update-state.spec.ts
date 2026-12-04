@@ -68,6 +68,87 @@ async function mockIdleTask(page: Page) {
   );
 }
 
+test("persists a reservation failure across refresh and exports its diagnostic report", async ({
+  page,
+}) => {
+  let failed = false;
+  let reveals = 0;
+  const attempt = {
+    diagnosticId: "40617e25-5319-4527-9ffe-db10dc43d67a",
+    command: "reserve-update",
+    phase: "reserve-update",
+    outcome: "failed",
+    errorCode: "RELEASE_INTEGRITY_FAILED",
+    installationStarted: false,
+    recoveryStatus: "not-started",
+    updatedAt: "2026-12-04T01:00:00Z",
+  };
+  const status = () => ({
+    status: "idle",
+    currentVersion: "2.0.27",
+    ...(failed ? { latestAttempt: attempt } : {}),
+  });
+  await page.route("**/api/system-update/status", (route) =>
+    route.fulfill({ json: status() }),
+  );
+  await page.route("**/api/system-update", (route) => {
+    if (route.request().method() === "POST") {
+      failed = true;
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: `manager_command_failed:${attempt.diagnosticId}`,
+          latestAttempt: attempt,
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        ...availableRelease(),
+        currentVersion: "2.0.27",
+        latestVersion: "2.0.28",
+        status: status(),
+      },
+    });
+  });
+  await page.route("**/api/diagnostics/reports", (route) => {
+    if (route.request().postDataJSON().action === "reveal") {
+      reveals++;
+      return route.fulfill({ json: { opened: true } });
+    }
+    return route.fulfill({
+      json: {
+        reportId:
+          "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+      },
+    });
+  });
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    document.cookie = "ngt-locale=zh; Path=/; SameSite=Lax";
+  });
+  await page.reload();
+  await page.locator(".sidebar-update-entry").click();
+  let dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "现在更新", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "当前版本文件校验未通过",
+  );
+  await expect(dialog.getByRole("alert")).not.toContainText("已尝试恢复");
+  await expect(dialog).toContainText(attempt.diagnosticId);
+  await dialog.getByRole("button", { name: "检查更新", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("尚未开始安装");
+  await page.reload();
+  await page.locator(".sidebar-update-entry").click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "当前版本文件校验未通过",
+  );
+  await dialog.getByRole("button", { name: "导出诊断报告" }).click();
+  await dialog.getByRole("button", { name: "打开所在文件夹" }).click();
+  await expect.poll(() => reveals).toBe(1);
+});
+
 test("keeps a superseded recovery failure informational with diagnostics and the next update", async ({
   page,
 }) => {
@@ -138,10 +219,18 @@ test("keeps a superseded recovery failure informational with diagnostics and the
     "历史更新任务已由经过验证的安装替代",
   );
   await expect(dialog.getByRole("alert")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "诊断详情" }).click();
-  await expect(dialog.locator(".update-log")).toContainText(
-    "Original update and recovery failure",
+  await page.route("**/api/diagnostics/reports", (route) =>
+    route.fulfill({
+      json: {
+        reportId:
+          "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+      },
+    }),
   );
+  await dialog.getByRole("button", { name: "导出诊断报告" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "打开所在文件夹" }),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "现在更新", exact: true }).click();
   await expect.poll(() => started).toBe(true);
 });
@@ -171,7 +260,9 @@ test("keeps an unverified recovery failure visible as an error", async ({
   await page.locator(".sidebar-update-entry").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("旧版本恢复未通过验证");
-  await expect(dialog.getByRole("button", { name: "诊断详情" })).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "导出诊断报告" }),
+  ).toBeVisible();
 });
 
 test("shows concise sidebar update-check statuses in both locales", async ({
@@ -916,4 +1007,87 @@ test("sidebar version entry hover stays contained and collapses cleanly", async 
       "08-sidebar-update-entry-collapsed.png",
     ),
   });
+});
+
+for (const width of [1280, 390]) {
+  test(`saves diagnostic report and keeps it available after folder reveal failure at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockAvailableCheck(page);
+    await mockIdleTask(page);
+    await page.route("**/api/diagnostics/reports", (route) =>
+      route.fulfill(
+        route.request().postDataJSON().action === "reveal"
+          ? { status: 503, json: { errorCode: "REPORT_UNAVAILABLE" } }
+          : {
+              json: {
+                reportId:
+                  "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+              },
+            },
+      ),
+    );
+    await page.goto("/settings/data");
+    await page.evaluate(() => {
+      document.cookie = "ngt-locale=zh; Path=/; SameSite=Lax";
+    });
+    await page.reload();
+    const card = page
+      .locator(".settings-action")
+      .filter({ has: page.locator("strong", { hasText: "导出诊断报告" }) });
+    await card
+      .getByRole("button", { name: "导出诊断报告", exact: true })
+      .click();
+    await expect(card.getByRole("status")).toContainText("报告已保存");
+    await card.getByRole("button", { name: "打开所在文件夹" }).click();
+    await expect(card.getByRole("alert")).toContainText("报告仍已保存");
+    await expect(card.getByRole("status")).toContainText(
+      "NGTManager-diagnostics-",
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: `.local/update-verification/diagnostics-${width}.png`,
+      fullPage: true,
+    });
+  });
+}
+
+test("captures bounded client failures without private messages or rejection reasons", async ({
+  page,
+}) => {
+  await mockAvailableCheck(page);
+  await mockIdleTask(page);
+  const reports: string[] = [];
+  await page.route("**/api/diagnostics/export", (route) => {
+    reports.push(route.request().postData() || "");
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.goto("/settings");
+  await expect(page.locator(".sidebar-update-entry")).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PromiseRejectionEvent("unhandledrejection", {
+        promise: Promise.resolve(),
+        reason: "PRIVATE_CUSTOMER_SECRET",
+      }),
+    );
+    for (let i = 0; i < 40; i++)
+      window.dispatchEvent(
+        new ErrorEvent("error", {
+          message: "PRIVATE_CUSTOMER_SECRET",
+          filename: "C:/private/customer.txt",
+        }),
+      );
+  });
+  await expect.poll(() => reports.length).toBe(30);
+  expect(reports.join("")).not.toContain("PRIVATE_CUSTOMER_SECRET");
+  expect(reports.join("")).not.toContain("customer.txt");
+  expect(reports.map((body) => JSON.parse(body).eventCode)).toContain(
+    "CLIENT_REJECTION_UNHANDLED",
+  );
 });

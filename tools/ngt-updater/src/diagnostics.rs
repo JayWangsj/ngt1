@@ -1330,6 +1330,7 @@ struct SnapshotFile {
     file: File,
     length: u64,
     truncated: bool,
+    modified: SystemTime,
 }
 
 #[derive(Default)]
@@ -1427,6 +1428,131 @@ fn candidate_runtime_summary(root: &Path) -> serde_json::Value {
 }
 
 /// Creates a bounded, redacted diagnostics file without overwriting any path.
+fn update_state_summary(root: &Path) -> serde_json::Value {
+    let mut summaries = serde_json::Map::new();
+    for name in [
+        "studio.json",
+        "diagnostic-runtime.json",
+        "update-attempt.json",
+        "update-status.json",
+        "update.lock",
+        "update-maintenance.json",
+        "runtime/run-state.json",
+    ] {
+        let read = || -> io::Result<serde_json::Value> {
+            let file = open_snapshot_file(&root.join("state").join(name))?;
+            let m = file.metadata()?;
+            if !m.is_file() || is_reparse(&m) || m.len() > 16384 {
+                return Err(io::Error::other("invalid record"));
+            }
+            serde_json::from_reader(file.take(16384)).map_err(io::Error::other)
+        };
+        let summary = match read() {
+            Ok(value) => {
+                let mut safe = serde_json::Map::new();
+                safe.insert("availability".into(), "available".into());
+                for key in [
+                    "version",
+                    "buildCommit",
+                    "installInstanceId",
+                    "versionSource",
+                    "diagnosticId",
+                    "updateId",
+                    "command",
+                    "phase",
+                    "stage",
+                    "failedStage",
+                    "source",
+                    "operation",
+                    "operationId",
+                    "status",
+                    "outcome",
+                    "errorCode",
+                    "recoveryStatus",
+                    "currentVersion",
+                    "targetVersion",
+                    "actualVersion",
+                    "startedAt",
+                    "updatedAt",
+                    "elapsedMs",
+                    "exitCode",
+                    "startedAtUtc",
+                    "endedAtUtc",
+                    "applicationExitCode",
+                    "applicationElapsedMs",
+                    "databaseExitCode",
+                    "databaseElapsedMs",
+                    "manualReview",
+                    "executorAlive",
+                    "executorConfirmed",
+                    "installationStarted",
+                    "maintenance",
+                ] {
+                    match &value[key] {
+                        serde_json::Value::String(s)
+                            if s.len() <= 96
+                                && s.bytes().all(|b| {
+                                    b.is_ascii_alphanumeric() || b"-_: .+".contains(&b)
+                                }) =>
+                        {
+                            safe.insert(key.into(), s.clone().into());
+                        }
+                        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                            safe.insert(key.into(), value[key].clone());
+                        }
+                        serde_json::Value::Null if key == "installationStarted" => {
+                            safe.insert(key.into(), serde_json::Value::Null);
+                        }
+                        _ => {}
+                    }
+                }
+                serde_json::Value::Object(safe)
+            }
+            Err(error) => {
+                serde_json::json!({"availability":if error.kind()==io::ErrorKind::NotFound {"missing"} else {"unreadable-or-invalid"}})
+            }
+        };
+        summaries.insert(name.into(), summary);
+    }
+    serde_json::Value::Object(summaries)
+}
+
+fn legacy_update_summary(root: &Path) -> String {
+    let path = root.join("logs/update-manager.log");
+    let Some(snapshot) = snapshot_file(&path, 32 * 1024) else {
+        return "Legacy manager command log: missing or unreadable\n".into();
+    };
+    let mut summary = String::new();
+    let _ = visit_lines(snapshot, |line| {
+        let line = String::from_utf8_lossy(line);
+        let words: Vec<_> = line.split_whitespace().take(4).collect();
+        if words.len() >= 3
+            && chrono::DateTime::parse_from_rfc3339(words[0]).is_ok()
+            && words[1].len() == 36
+            && words[1].bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            && ["reserve-update", "start-update"].contains(&words[2])
+        {
+            summary.push_str(&format!(
+                "{} diagnosticId={} command={}\n",
+                words[0], words[1], words[2]
+            ));
+        }
+        if line.contains("inventory differs from its manifest") {
+            summary.push_str("errorCode=RELEASE_INTEGRITY_FAILED; installation not started; recovery not attempted\n");
+            if line.contains("/cache/images/") {
+                summary.push_str("unexpected file category: generated image cache\n");
+            }
+        } else if line.contains("missing command result") {
+            summary.push_str("errorCode=MANAGER_RESULT_MISSING; command outcome unknown\n");
+        }
+        if summary.len() > 8192 {
+            summary = summary[summary.len() - 4096..].to_owned();
+        }
+        Ok(())
+    });
+    summary
+}
+
 pub fn export_diagnostics(root: &Path, output: &Path) -> io::Result<()> {
     export_diagnostics_with_installer_log(root, output, None)
 }
@@ -1459,6 +1585,14 @@ pub fn export_diagnostics_with_installer_log(
         };
         budget.append(b"NGTManager diagnostic export v1\n")?;
         budget.append(format!("Exported UTC: {}\n\n", utc_now()).as_bytes())?;
+        budget.append(
+            format!(
+                "CURRENT UPDATE STATE\nUpdate snapshot: {}\n{}\n",
+                update_state_summary(root),
+                legacy_update_summary(root)
+            )
+            .as_bytes(),
+        )?;
         budget.append(b"INSTALLATION STATE (paths and raw error text omitted)\n")?;
         budget.append(format!("Transaction snapshot: {installation_state}\n\n").as_bytes())?;
         budget.append(
@@ -1469,7 +1603,7 @@ pub fn export_diagnostics_with_installer_log(
             .as_bytes(),
         )?;
         budget.append(b"FAILURE EVENTS\n")?;
-        events.sort_by(|a, b| a.name.cmp(&b.name));
+        events.sort_by_key(|file| Reverse(file.modified));
         let mut event_groups: HashMap<u64, Vec<DiagnosticEvent>> = HashMap::new();
         let grouping_hasher = std::collections::hash_map::RandomState::new();
         let mut seen_diagnostic_ids: HashMap<String, (u64, usize)> = HashMap::new();
@@ -1501,6 +1635,10 @@ pub fn export_diagnostics_with_installer_log(
                 }
                 if event.event_code == "diagnostics.detail.unavailable" {
                     unavailable_detail_ids.insert(event.diagnostic_id);
+                    return Ok(());
+                }
+                if seen_diagnostic_ids.len() >= 4096 {
+                    budget.note_omitted_event(&source, 1);
                     return Ok(());
                 }
                 let diagnostic_id = event.diagnostic_id.clone();
@@ -1587,7 +1725,7 @@ pub fn export_diagnostics_with_installer_log(
             budget.append_event(&safe, &event.process_start_id)?;
         }
         budget.append(b"\nSAFE DETAIL SUMMARY (raw output withheld)\n")?;
-        details.sort_by(|a, b| a.name.cmp(&b.name));
+        details.sort_by_key(|file| Reverse(file.modified));
         for snapshot in details {
             let source = snapshot.name.clone();
             if snapshot.name.starts_with("details-")
@@ -2149,6 +2287,7 @@ fn snapshot_file(path: &Path, max_file_bytes: u64) -> Option<SnapshotFile> {
         file,
         length,
         truncated: full_length > length,
+        modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
     })
 }
 
@@ -2710,6 +2849,24 @@ fn append_source_list(output: &mut String, title: &str, sources: &BTreeSet<Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn export_covers_pre_reservation_failure_without_exposing_private_details() {
+        let root =
+            std::env::temp_dir().join(format!("ngt-current-diagnostic-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        std::fs::write(root.join("state/update-attempt.json"), br#"{"diagnosticId":"00000000-0000-4000-8000-000000000001","command":"reserve-update","outcome":"failed","errorCode":"RELEASE_INTEGRITY_FAILED","installationStarted":false,"recoveryStatus":"not-started","password":"secret-value"}"#).unwrap();
+        std::fs::write(root.join("logs/update-manager.log"), "2026-12-03T00:31:21.478Z 40617e25-5319-4527-9ffe-db10dc43d67a reserve-update ERROR\nRelease file inventory differs from its manifest (missing: none; unexpected: .next/cache/images/a/1.2.hash.etag.png).\n").unwrap();
+        let output = root.join("diagnostic.txt");
+        super::export_diagnostics(&root, &output).unwrap();
+        let text = std::fs::read_to_string(output).unwrap();
+        assert!(text.contains("RELEASE_INTEGRITY_FAILED"));
+        assert!(text.contains("40617e25-5319-4527-9ffe-db10dc43d67a"));
+        assert!(text.contains("generated image cache"));
+        assert!(text.contains("update-status.json\":{\"availability\":\"missing"));
+        assert!(!text.contains("secret-value"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
     use super::*;
 
     fn temp_root(label: &str) -> PathBuf {

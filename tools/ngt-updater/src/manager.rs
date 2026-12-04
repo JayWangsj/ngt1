@@ -273,7 +273,7 @@ fn installed_release_is_retry(
     }
     // Only a no-op retry relies on the old files. A different candidate is
     // verified independently and must proceed through the normal safe stop.
-    verify_release(&config.active_release).map(|_| true)
+    verify_installed_release(&config.active_release).map(|_| true)
 }
 
 fn verify_release_with_progress(
@@ -287,6 +287,48 @@ fn verify_release_until(
     root: &Path,
     progress: Option<&InstallProgress>,
     deadline: Option<Instant>,
+) -> Result<ReleaseManifest, String> {
+    verify_release_policy(root, progress, deadline, false)
+}
+
+fn verify_installed_release(root: &Path) -> Result<ReleaseManifest, String> {
+    verify_release_policy(root, None, None, true)
+}
+
+fn installed_image_cache_path(relative: &str) -> bool {
+    let tail = [
+        ".next/cache/images/",
+        ".next/standalone/.next/cache/images/",
+        ".next/standalone/.local/device-button-production/cache/images/",
+    ]
+    .into_iter()
+    .find_map(|prefix| relative.strip_prefix(prefix));
+    let Some((key, file)) = tail.and_then(|tail| tail.split_once('/')) else {
+        return false;
+    };
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    };
+    let parts: Vec<_> = file.split('.').collect();
+    safe(key)
+        && parts.len() == 5
+        && parts[..2]
+            .iter()
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        && parts[2..4].iter().all(|s| safe(s))
+        && matches!(
+            parts[4],
+            "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "ico"
+        )
+}
+
+fn verify_release_policy(
+    root: &Path,
+    progress: Option<&InstallProgress>,
+    deadline: Option<Instant>,
+    installed: bool,
 ) -> Result<ReleaseManifest, String> {
     let manifest = load_release_manifest(root)?;
     if let Some(progress) = progress {
@@ -354,7 +396,12 @@ fn verify_release_until(
             ));
         }
     }
-    let actual_paths = release_files(root)?;
+    let mut actual_paths = release_files(root)?;
+    if installed {
+        actual_paths.retain(|relative| {
+            expected_paths.contains(relative) || !installed_image_cache_path(relative)
+        });
+    }
     if actual_paths != expected_paths {
         let missing = expected_paths.difference(&actual_paths).next();
         let unexpected = actual_paths.difference(&expected_paths).next();
@@ -4263,10 +4310,11 @@ fn ensure_legacy_runtime_confirmed(
     }
     // File verification and process shutdown have independent budgets.
     let stop_budget = deadline.saturating_duration_since(Instant::now());
-    let manifest = verify_release_until(
+    let manifest = verify_release_policy(
         &release,
         progress,
         Some(Instant::now() + Duration::from_secs(600)),
+        true,
     )
     .map_err(|error| {
         if failure_code(&error) == "RELEASE_VERIFICATION_TIMEOUT" {
@@ -6160,7 +6208,7 @@ fn restore_database(
             .previous_config
             .as_ref()
             .ok_or_else(|| "The previous database runtime could not be verified.".to_owned())?;
-        verify_release(&previous.active_release)?;
+        verify_installed_release(&previous.active_release)?;
         check_space(
             &data_root,
             directory_size(&backup)?.saturating_add(128 * 1024 * 1024),
@@ -7370,7 +7418,7 @@ fn rollback_transaction(root: &Path, transaction: &mut Transaction) -> Result<()
         let mut restored = previous.clone();
         restored.maintenance = false;
         if !abandon {
-            verify_release(&restored.active_release)?;
+            verify_installed_release(&restored.active_release)?;
             for relative in [
                 "tools/NGTManager.exe",
                 "tools/NGTUpdater.exe",
@@ -7908,7 +7956,7 @@ fn reconcile_previous_update_at(root: &Path, health_url: &str) -> Result<(), Str
     if already_reconciled && lock.is_none() {
         return Ok(());
     }
-    let manifest = verify_release(&config.active_release)?;
+    let manifest = verify_installed_release(&config.active_release)?;
     if manifest.version != config.version || manifest.commit.is_empty() {
         return Err("The active release identity does not match the installation.".to_owned());
     }
@@ -8015,7 +8063,7 @@ fn clear_update_lock(root: &Path, update_id: &str, result: &str) -> Result<Strin
     if status["updateId"].as_str() != Some(update_id) {
         return Err("The update status belongs to a different task.".to_owned());
     }
-    let manifest = verify_release(&config.active_release)?;
+    let manifest = verify_installed_release(&config.active_release)?;
     if manifest.version != config.version {
         return Err("The active release does not match the installed version.".to_owned());
     }
@@ -8143,7 +8191,7 @@ fn reserve_online_update(
 ) -> Result<String, String> {
     let _operation_lock = lock_state(root)?;
     let config = read_config(root)?.ok_or_else(|| "NGTManager is not installed.".to_owned())?;
-    let current_release = verify_release(&config.active_release)?;
+    let current_release = verify_installed_release(&config.active_release)?;
     if current_release.version != config.version {
         return Err("The active release does not match the installed version.".to_owned());
     }
@@ -8154,7 +8202,7 @@ fn reserve_online_update(
 fn start_online_update(root: &Path, update_id: &str) -> Result<String, String> {
     let _operation_lock = lock_state(root)?;
     let config = read_config(root)?.ok_or_else(|| "NGTManager is not installed.".to_owned())?;
-    let current_release = verify_release(&config.active_release)?;
+    let current_release = verify_installed_release(&config.active_release)?;
     if current_release.version != config.version {
         return Err("The active release does not match the installed version.".to_owned());
     }
@@ -9932,6 +9980,10 @@ fn run(args: &[String]) -> Result<String, String> {
             Ok("NGTManager was stopped. Business data and backups were retained.".to_owned())
         }
         [command] if command == "diagnose" => diagnose_json(&stable_root()?),
+        #[cfg(windows)]
+        [command, id] if command == "diagnose-save" => crate::diagnostic_reports::save(&stable_root()?, id),
+        #[cfg(windows)]
+        [command, id] if command == "diagnose-reveal" => crate::diagnostic_reports::reveal(id),
         [command, output] if command == "diagnose-export" => {
             diagnostics::export_diagnostics(&stable_root()?, Path::new(output))
                 .map_err(|_| "Unable to create the diagnostic export.".to_owned())?;
@@ -10087,7 +10139,14 @@ fn require_transition(current: &Stage, next: &Stage) -> Result<(), String> {
 fn validate_result_file_path(path: &Path, arguments: &[String]) -> Result<(), String> {
     if matches!(
         arguments.first().map(String::as_str),
-        Some("reserve-update" | "start-update" | "clear-update-lock" | "update-process")
+        Some(
+            "reserve-update"
+                | "start-update"
+                | "clear-update-lock"
+                | "update-process"
+                | "diagnose-save"
+                | "diagnose-reveal"
+        )
     ) {
         let name = path
             .file_name()
@@ -10724,6 +10783,8 @@ mod tests {
             "start-update",
             "clear-update-lock",
             "update-process",
+            "diagnose-save",
+            "diagnose-reveal",
         ] {
             validate_result_file_path(&path, &[command.to_owned()]).unwrap();
         }
@@ -11058,7 +11119,7 @@ mod tests {
         let cache = config.active_release.join(".next/cache");
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join("runtime-cache.bin"), b"generated while running").unwrap();
-        assert!(verify_release(&config.active_release).is_err());
+        assert!(verify_installed_release(&config.active_release).is_err());
         candidate.commit = "b".repeat(40);
         let before = read_config(&root).unwrap();
         assert!(!installed_release_is_retry(&config, &candidate).unwrap());
@@ -12319,6 +12380,51 @@ mod tests {
         drop(lease);
         assert!(!update_process_active(&root, update_id).unwrap());
         assert!(update_process_active(&root, "../outside").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn installed_image_cache_does_not_block_update_reservation() {
+        let root = create_test_install("1.0.0");
+        let release = read_config(&root).unwrap().unwrap().active_release;
+        let cache =
+            release.join(".next/standalone/.local/device-button-production/cache/images/abc-123");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(
+            cache.join("14400.1796271078982.hash.etag.png"),
+            b"cached image",
+        )
+        .unwrap();
+        assert!(
+            verify_release(&release).is_err(),
+            "candidate verification stays strict"
+        );
+        reserve_online_update(&root, "00000000-0000-4000-8000-000000000001", "1.0.1").unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn installed_cache_exception_rejects_program_files_and_manifest_changes() {
+        let root = create_test_install("1.0.0");
+        let release = read_config(&root).unwrap().unwrap().active_release;
+        let cache = release.join(".next/cache/images/abc");
+        fs::create_dir_all(&cache).unwrap();
+        let image = cache.join("1.2.hash.etag.png");
+        fs::write(&image, b"image").unwrap();
+        assert!(verify_installed_release(&release).is_ok());
+        fs::write(cache.join("payload.exe"), b"program").unwrap();
+        assert!(verify_installed_release(&release).is_err());
+        fs::remove_file(cache.join("payload.exe")).unwrap();
+        fs::write(release.join("application.bin"), b"modified").unwrap();
+        assert!(verify_installed_release(&release)
+            .unwrap_err()
+            .contains("integrity"));
+        assert!(!installed_image_cache_path(
+            "other/cache/images/abc/1.2.hash.etag.png"
+        ));
+        assert!(!installed_image_cache_path(
+            ".next/cache/images/../1.2.hash.etag.png"
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 

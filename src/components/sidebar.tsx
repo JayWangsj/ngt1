@@ -371,6 +371,7 @@ export function Sidebar() {
   }
 
   const updateFailed = [
+    "start-failed",
     "failed",
     "rollback-succeeded",
     "rollback-failed",

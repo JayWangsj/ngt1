@@ -566,7 +566,20 @@ export const zh: typeof it = {
   updateDownloading: "正在下载新版本…",
   updateBackingUp: "正在备份业务数据…",
   updateInstalling: "正在安装新版本，页面将自动恢复…",
-  updateFailed: "更新失败，旧版本已尝试恢复。",
+
+  updateStartFailed: "无法启动更新，请导出诊断报告核查执行状态。",
+  updateIntegrityFailed:
+    "无法启动更新：当前版本文件校验未通过。尚未开始安装，请导出诊断报告。",
+  diagnosticsExporting: "正在导出诊断报告…",
+  diagnosticsDocumentsUnavailable:
+    "无法访问或写入文档文件夹，请检查文件夹权限。",
+  diagnosticsDiskFull: "磁盘空间不足，无法保存诊断报告。",
+  diagnosticsRetentionWarning: "报告已保存，但旧报告清理未完成。",
+  diagnosticsSaved: "报告已保存。",
+  diagnosticsOpenFolder: "打开所在文件夹",
+  diagnosticsOpenFailed: "无法打开报告文件夹，报告仍已保存。",
+
+  updateFailed: "更新失败，恢复结果尚未确认。",
   updateTimeout: "更新等待超时，请重新打开系统检查状态。",
   updateSuccess: "更新成功",
   updateAvailableLabel: "发现新版本",
@@ -604,7 +617,7 @@ export const zh: typeof it = {
   dataManagementHelp: "导出、导入或清除系统数据。",
   exportData: "导出数据",
   exportHelp: "下载可供后续版本继续导入的备份文件。",
-  exportDiagnostics: "导出诊断",
+  exportDiagnostics: "导出诊断报告",
   exportDiagnosticsHelp:
     "生成一个脱敏诊断文件，供排查安装、运行和数据导入故障。",
   sampleMemory: "采样内存",

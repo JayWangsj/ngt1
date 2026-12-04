@@ -641,7 +641,10 @@ describe("Windows persistent startup", () => {
     expect(installer).toContain(
       "ProgressTotal := StrToInt64Def(TotalBytes, -1)",
     );
-    expect(installer).toContain("BrandProgressFill.Width :=");
+    expect(installer).toContain("procedure RenderBrandProgress");
+    expect(installer).toContain(
+      "BrandProgressFill.SetBounds(FillLeft, 0, FillWidth",
+    );
     expect(installer).toContain("CreateRoundRectRgn");
     expect(installer).toContain(
       "WizardForm.WizardBitmapImage.Visible := False",

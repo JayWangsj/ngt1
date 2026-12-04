@@ -52,4 +52,29 @@ describe("application diagnostics", () => {
 
     expect(write).not.toHaveBeenCalled();
   });
+
+  it("captures update startup and business write boundaries without private error text", () => {
+    const write = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [eventCode, errorCode] of [
+      ["system_update.command.failed", "RELEASE_INTEGRITY_FAILED"],
+      ["application.write.failed", "BUSINESS_WRITE_FAILED"],
+      ["application.client.failed", "CLIENT_RENDER_FAILED"],
+    ] as const) {
+      emitApplicationDiagnostic({
+        diagnosticId: "12345678-1234-1234-1234-123456789abc",
+        component: "application",
+        severity: "error",
+        eventCode,
+        phase: "action",
+        errorCode,
+      });
+    }
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write.mock.calls.map((call) => String(call[0]))).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("RELEASE_INTEGRITY_FAILED"),
+        expect.stringContaining("BUSINESS_WRITE_FAILED"),
+      ]),
+    );
+  });
 });

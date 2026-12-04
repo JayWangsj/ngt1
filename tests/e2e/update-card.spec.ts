@@ -48,7 +48,11 @@ for (const state of [
     await expect(card).not.toHaveAttribute("aria-modal", "true");
     await expect(card.getByRole("alert")).toHaveCount(state.error ? 1 : 0);
     if (state.error)
-      await expect(card.locator(".update-diagnostics-toggle")).toBeVisible();
+      await expect(
+        card.getByRole("button", {
+          name: /Esporta rapporto diagnostico|导出诊断报告/,
+        }),
+      ).toBeVisible();
     else
       await expect(card.getByRole("progressbar")).not.toHaveAttribute(
         "aria-valuenow",

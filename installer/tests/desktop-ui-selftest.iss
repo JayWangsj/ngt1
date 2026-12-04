@@ -26,6 +26,97 @@ function UiDeleteDC(DC: THandle): BOOL;
 function UiGetPixel(DC: THandle; X, Y: Integer): Cardinal;
   external 'GetPixel@gdi32.dll stdcall';
 
+procedure CheckProgressPixels(ExpectFill: Boolean);
+var
+  Screen, DC, Bitmap, OldBitmap: THandle;
+  X, Filled: Integer;
+begin
+  Screen := UiGetDC(0);
+  DC := UiCreateDC(Screen);
+  Bitmap := UiCreateBitmap(Screen, BrandProgressTrack.ClientWidth, BrandProgressTrack.ClientHeight);
+  OldBitmap := SelectObject(DC, Bitmap);
+  try
+    SendMessage(BrandProgressTrack.Handle, $0318, DC, $000C);
+    if BrandProgressFill.Visible then
+      SendMessage(BrandProgressFill.Handle, $0318, DC, $000C);
+    Filled := 0;
+    for X := 0 to BrandProgressTrack.ClientWidth - 1 do
+      if UiGetPixel(DC, X, BrandProgressTrack.ClientHeight div 2) = $002DC6F4 then Filled := Filled + 1;
+    if ExpectFill then CheckUi(Filled > 0, 'Valid measured progress has no painted fill')
+    else CheckUi(Filled = 0, 'Unmeasured progress paints a fixed initial fill');
+  finally
+    SelectObject(DC, OldBitmap);
+    DeleteObject(Bitmap);
+    UiDeleteDC(DC);
+    UiReleaseDC(0, Screen);
+  end;
+end;
+
+procedure CheckProgressTransitions;
+var
+  Tick: Int64;
+  WidthBefore, PositionBefore: Integer;
+begin
+  ActiveBrandPage := wpReady;
+  ResetBrandProgress;
+  CheckUi((BrandProgressPosition = 0) and (BrandProgressFill.Width = 0) and
+    (not BrandProgressFill.Visible), 'Ready page retains a stale progress block');
+  CheckProgressPixels(False);
+  ActiveBrandPage := wpInstalling;
+  ResetBrandProgress;
+  CheckUi(not BrandProgressFill.Visible, 'Installation begins with a fixed progress block');
+  CheckProgressPixels(False);
+  CurInstallProgressChanged(0, 100);
+  CheckUi(BrandProgressDeterminate and (BrandProgressPosition = 0) and
+    (not BrandProgressFill.Visible), 'First zero callback exposes a progress block');
+  CurInstallProgressChanged(25, 100);
+  CheckUi(BrandProgressPosition = 250, 'Extraction does not use real progress');
+  CheckProgressPixels(True);
+  CurInstallProgressChanged(10, 100);
+  CheckUi(BrandProgressPosition = 250, 'Extraction moves backwards');
+  SetBrandProgressActive;
+  CheckUi(not BrandProgressFill.Visible, 'Mode switch exposes the old determinate fill');
+  BrandProgressAnimationTick := GetTickCount64 - 600;
+  Tick := BrandProgressAnimationTick;
+  AnimateBrandProgress;
+  CheckUi(BrandProgressFill.Width > 0, 'Delayed activity progress was not drawn');
+  SetBrandProgressActive;
+  CheckUi(Tick = BrandProgressAnimationTick, 'Repeated activity update resets its clock');
+  SetBrandProgress(0, 100);
+  CheckUi((BrandProgressFill.Left = 0) and
+    (BrandProgressFill.Width = (BrandProgressTrack.ClientWidth * 250) div 1000),
+    'Mode switch leaves stale activity geometry');
+  SetBrandProgress(-1, 100);
+  CheckUi(not BrandProgressDeterminate, 'Negative progress must use activity mode');
+  SetBrandProgress(1, 0);
+  CheckUi(not BrandProgressDeterminate, 'Zero total must use activity mode');
+  ResetBrandProgress;
+  SetBrandProgress(1, 100);
+  CurInstallProgressChanged(500, 100);
+  CheckUi(BrandProgressPosition = 1000, 'Progress exceeds the end of the track');
+  ResetBrandProgress;
+  SetBrandProgress(40, 100);
+  WidthBefore := BrandProgressFill.Width;
+  PositionBefore := BrandProgressPosition;
+  ManagerOutput('NGT_PROGRESS|wrong-attempt|candidate_file_copy|0|0|0|10|100|10|100', False, False);
+  CheckUi((BrandProgressPosition = PositionBefore) and (BrandProgressFill.Width = WidthBefore),
+    'Foreign progress changes the current attempt');
+  StopBrandProgress(False);
+  CurInstallProgressChanged(100, 100);
+  CheckUi((BrandProgressPosition = 400) and BrandProgressStopped,
+    'Failure paints a successful completion');
+  ResetBrandProgress;
+  SetBrandProgressActive;
+  StopBrandProgress(False);
+  AnimateBrandProgress;
+  CheckUi(not BrandProgressFill.Visible, 'Failure keeps an activity animation running');
+  ResetBrandProgress;
+  StopBrandProgress(True);
+  CheckUi((BrandProgressPosition = 1000) and BrandProgressDeterminate,
+    'Verified completion does not fill the track');
+  ResetBrandProgress;
+end;
+
 procedure CheckRoundCard(Panel: TPanel);
 var
   Rgn: THandle;
@@ -95,22 +186,32 @@ end;
 
 procedure CheckCompactLayouts;
 var
-  Resolution, Zoom, W, H, Dpi, SavedWidth, SavedHeight: Integer;
+  Resolution, Zoom, W, H, Dpi, SavedWidth, SavedHeight, SavedPosition: Integer;
+  SavedTick: Int64;
 begin
+  SavedPosition := BrandProgressPosition;
+  SavedTick := BrandProgressAnimationTick;
   for Resolution := 0 to 3 do
-    for Zoom := 0 to 2 do
+    for Zoom := 0 to 3 do
     begin
       W := 1024; H := 768;
       if Resolution = 1 then begin W := 1280; H := 720; end;
       if Resolution = 2 then begin W := 1366; H := 768; end;
       if Resolution = 3 then begin W := 1920; H := 1080; end;
-      Dpi := 96 + Zoom * 48;
+      Dpi := 96;
+      if Zoom = 1 then Dpi := 120;
+      if Zoom = 2 then Dpi := 144;
+      if Zoom = 3 then Dpi := 192;
       W := W * 7 div 10 * 96 div Dpi;
       H := (H - 40 * Dpi div 96) * 6 div 10 * 96 div Dpi;
       if W > 640 then W := 640;
       if H > 300 then H := 300;
       WizardForm.Width := ScaleX(W); WizardForm.Height := ScaleY(H);
       LayoutDesktopWizard(WizardForm);
+      CheckUi(BrandProgressPosition = SavedPosition, 'Layout resets measured progress');
+      CheckUi(BrandProgressAnimationTick = SavedTick, 'Layout restarts activity timing');
+      CheckUi(BrandProgressFill.Width = (BrandProgressTrack.ClientWidth * SavedPosition) div 1000,
+        'Layout leaves the fill at the previous track width');
       CheckRoundCard(FinishInfo);
       CheckUi(WizardForm.CancelButton.Top >= 0, 'Cancel above window');
       CheckUi(WizardForm.CancelButton.Top + WizardForm.CancelButton.Height <= WizardForm.ClientHeight, 'Cancel below window');
@@ -142,12 +243,17 @@ procedure RunDesktopUiSelfTests;
 var
   Tick: Int64;
   Phases: TArrayOfString;
-  I, Loads, Layouts: Integer;
+  I, Loads, Layouts, Pass: Integer;
   Output, ExpectedLanguage: String;
   LanguageId: Integer;
 begin
   Output := ExpandConstant('{param:UiTestResult|}');
   try
+    CheckUi((BrandProgressFill.Width = 0) or
+      (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
+      'Initial progress exposes an unmeasured fill before the first extraction callback');
+    ActiveBrandPage := wpInstalling;
+    for Pass := 1 to 3 do CheckProgressTransitions;
     ExpectedLanguage := ExpandConstant('{param:UiExpectedLanguage|}');
     if ExpectedLanguage = '' then
     begin
@@ -191,7 +297,7 @@ begin
       AnimateBrandProgress;
       CheckUi(BrandProgressFill.Width > 0, 'Activity segment missing');
       ManagerOutput('NGT_PROGRESS|' + AttemptId + '|' + Phases[I] + '|3|3|0|4|40|10|100', False, False);
-      CheckUi(BrandProgressDeterminate and (BrandProgressPosition = 400), 'Determinate byte progress');
+      CheckUi(BrandProgressDeterminate and (BrandProgressPosition = 400), 'Determinate byte progress: ' + IntToStr(BrandProgressPosition));
       ManagerOutput('NGT_PROGRESS|' + AttemptId + '|' + Phases[I] + '|4|4|0|3|30|10|100', False, False);
       CheckUi(BrandProgressPosition = 400, 'Progress moved backwards within a phase');
       ManagerOutput('NGT_PROGRESS|' + AttemptId + '|' + Phases[I] + '|5|5|1|10|100|10|100', False, False);
@@ -210,7 +316,7 @@ begin
     CheckUi(not InstallMetrics.Visible, 'Progress redraw revealed hidden metrics');
     InstallMetrics.Visible := True;
     CheckCompactLayouts;
-    SaveStringToFile(Output, 'PASS: stable heartbeat rendering, button hover/pressed/default styles, automatic language selection, progress, card corners, compact layouts and minimize/restore', False);
+    SaveStringToFile(Output, 'PASS: empty initial fill and native pixels; three progress sequences; mode handoff, invalid counters, foreign task and failure stop; stable heartbeat; language, 16 normalized DPI layouts and minimize/restore', False);
     FinishUiTest(0);
   except
     SaveStringToFile(Output, 'FAIL: ' + GetExceptionMessage, False);

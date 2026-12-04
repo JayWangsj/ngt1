@@ -115,6 +115,7 @@ export function UpdateStateProvider({
   const [task, setTask] = useState<TaskState>({ phase: "idle" });
   const checkPromise = useRef<Promise<boolean> | null>(null);
   const requestId = useRef(0);
+  const taskGeneration = useRef(0);
   const lastSuccessfulCheck = useRef(0);
   const monitorId = useRef(0);
   const monitorTimer = useRef<number | null>(null);
@@ -133,6 +134,7 @@ export function UpdateStateProvider({
         if (cached) return Promise.resolve(true);
       }
       const id = ++requestId.current;
+      const generation = taskGeneration.current;
       setCheck((current) => ({
         ...current,
         phase: "checking",
@@ -172,7 +174,7 @@ export function UpdateStateProvider({
                 : next,
             );
             setCurrentVersion(next.currentVersion || initialVersion);
-            if (nextTask) {
+            if (nextTask && generation === taskGeneration.current) {
               setTask((previous) => ({
                 ...nextTask,
                 lastTrustedStatus:
@@ -367,6 +369,7 @@ export function UpdateStateProvider({
   startMonitoringRef.current = startMonitoring;
 
   const refreshTask = useCallback(async (): Promise<TaskState> => {
+    const generation = taskGeneration.current;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10_000);
     try {
@@ -377,6 +380,7 @@ export function UpdateStateProvider({
       if (!response.ok) throw new Error("status_unavailable");
       const status = (await response.json()) as UpdateStatus;
       const next = taskFromStatus(status);
+      if (generation !== taskGeneration.current) return next;
       setTask(next);
       if (status.currentVersion) setCurrentVersion(status.currentVersion);
       if (
@@ -398,6 +402,7 @@ export function UpdateStateProvider({
       if (isUpdateTaskMonitorable(next.phase)) startMonitoring();
       return next;
     } catch {
+      if (generation !== taskGeneration.current) return { phase: "verifying" };
       setTask((previous) => ({
         ...previous,
         phase: previous.lastTrustedStatus ? "reconnecting" : "verifying",
@@ -424,6 +429,8 @@ export function UpdateStateProvider({
     async (targetVersion: string) => {
       if (updateStartPending.current) return;
       updateStartPending.current = true;
+      taskGeneration.current += 1;
+      stopMonitoring();
       setTask({ phase: "starting", message: "update_task_starting" });
       try {
         const response = await fetch("/api/system-update", {
@@ -434,8 +441,19 @@ export function UpdateStateProvider({
         const result = (await response.json()) as UpdateStatus & {
           error?: string;
         };
-        if (!response.ok)
-          throw new Error(result.error || "update_start_failed");
+        if (!response.ok) {
+          if (result.latestAttempt)
+            setTask(
+              taskFromStatus({
+                status: "idle",
+                latestAttempt: result.latestAttempt,
+              }),
+            );
+          throw Object.assign(
+            new Error(result.error || "update_start_failed"),
+            { latestAttempt: result.latestAttempt },
+          );
+        }
         const next = taskFromStatus(result);
         setTask(next);
         startMonitoring();
@@ -443,13 +461,14 @@ export function UpdateStateProvider({
         const error =
           cause instanceof Error ? cause.message : "update_start_failed";
         if (error === "studio_update_in_progress") await refreshTask();
-        else setTask({ phase: "failed", message: error });
+        else if (!(cause as { latestAttempt?: unknown })?.latestAttempt)
+          setTask({ phase: "start-failed", message: error });
         throw cause;
       } finally {
         updateStartPending.current = false;
       }
     },
-    [refreshTask, startMonitoring],
+    [refreshTask, startMonitoring, stopMonitoring],
   );
 
   useEffect(() => {
