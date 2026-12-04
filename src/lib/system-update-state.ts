@@ -1,3 +1,4 @@
+import type { UpdateAttempt } from "./update-attempt";
 export type UpdateCheckPhase =
   | "not-checked"
   | "checking"
@@ -9,6 +10,7 @@ export type UpdateCheckPhase =
   | "failed";
 
 export type UpdateTaskPhase =
+  | "start-failed"
   | "idle"
   | "starting"
   | "queued"
@@ -24,6 +26,7 @@ export type UpdateTaskPhase =
   | "interrupted";
 
 export type UpdateStatus = {
+  latestAttempt?: UpdateAttempt;
   status?: string;
   stage?: string;
   message?: string;
@@ -91,6 +94,8 @@ export function classifyUpdateCheck(info: UpdateInfo | null): UpdateCheckPhase {
 }
 
 export function classifyUpdateTask(status?: UpdateStatus): UpdateTaskPhase {
+  if (status?.status === "idle" && status.latestAttempt?.outcome === "failed")
+    return "start-failed";
   switch (status?.status) {
     case "starting":
       return "starting";

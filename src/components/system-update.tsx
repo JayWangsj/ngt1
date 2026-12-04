@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, Download, GitBranch, RefreshCw } from "lucide-react";
 import { useLanguage, useMessages } from "./language";
 import { Button } from "./ui/button";
+import { DiagnosticReportButton } from "./diagnostic-report-button";
 import { useUpdateState } from "./update-state";
 import { updateProgress, type UpdateStatus } from "@/lib/system-update-state";
 
@@ -80,6 +81,10 @@ function taskSummary(
   if (phase === "rolling-back") return it.updateRollingBack;
   if (phase === "rollback-succeeded") return it.updateRollbackSucceeded;
   if (phase === "rollback-failed") return it.updateRollbackFailed;
+  if (phase === "start-failed")
+    return status?.latestAttempt?.errorCode === "RELEASE_INTEGRITY_FAILED"
+      ? it.updateIntegrityFailed
+      : it.updateStartFailed;
   if (phase === "failed") return it.updateFailed;
   if (phase === "succeeded") return it.updateSuccess;
   if (phase === "superseded") return it.updateSuperseded;
@@ -128,9 +133,6 @@ export function SystemUpdate({
   const [authMessage, setAuthMessage] = useState("");
   const [authError, setAuthError] = useState("");
   const [startError, setStartError] = useState("");
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<string | null>(null);
-  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const authMonitor = useRef<AbortController | null>(null);
   const monitorGitHubLogin = useCallback(
     async (signal: AbortSignal) => {
@@ -331,29 +333,8 @@ export function SystemUpdate({
     try {
       await launchUpdate(info?.latestVersion || "");
     } catch (cause) {
-      setStartError(
-        errorMessage(
-          cause instanceof Error ? cause.message : undefined,
-          it.updateFailed,
-        ),
-      );
-    }
-  }
-
-  async function loadDiagnostics() {
-    setDiagnosticsOpen((open) => !open);
-    if (diagnostics !== null) return;
-    setDiagnosticsLoading(true);
-    try {
-      const response = await fetch("/api/system-update/status/log", {
-        cache: "no-store",
-      });
-      const result = (await response.json()) as { log?: string };
-      setDiagnostics(result.log || it.updateLogUnavailable);
-    } catch {
-      setDiagnostics(it.updateLogUnavailable);
-    } finally {
-      setDiagnosticsLoading(false);
+      if (!(cause as { latestAttempt?: unknown })?.latestAttempt)
+        setStartError(it.updateStartFailed);
     }
   }
 
@@ -388,6 +369,7 @@ export function SystemUpdate({
     "rolling-back",
   ].includes(task.phase);
   const failed = [
+    "start-failed",
     "failed",
     "rollback-failed",
     "rollback-succeeded",
@@ -473,6 +455,12 @@ export function SystemUpdate({
           )}
         </div>
       )}
+      {taskStatus?.latestAttempt?.diagnosticId &&
+        task.phase === "start-failed" && (
+          <small>
+            {it.diagnosticIdLabel}: {taskStatus.latestAttempt.diagnosticId}
+          </small>
+        )}
       {(startError || authError || failed) && (
         <p role="alert" className="message error">
           {startError ||
@@ -560,25 +548,13 @@ export function SystemUpdate({
       )}
       {(failed || startError || task.phase === "superseded") && (
         <>
-          <Button
-            type="button"
-            variant="outline"
-            className="update-diagnostics-toggle"
-            onClick={() => void loadDiagnostics()}
-          >
-            {it.updateLogDetails}
-          </Button>
+          <DiagnosticReportButton />
           {installerUrl && (
             <a href={installerUrl} target="_blank" rel="noreferrer">
               {it.updateManualInstaller}
             </a>
           )}
         </>
-      )}
-      {diagnosticsOpen && (
-        <pre className="update-log">
-          {diagnosticsLoading ? it.checkingUpdates : diagnostics}
-        </pre>
       )}
     </div>
   );

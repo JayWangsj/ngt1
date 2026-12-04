@@ -1,5 +1,7 @@
+import { ManagerCommandError } from "@/lib/update-attempt";
 import {
   checkStudioUpdate,
+  getStudioUpdateAttempt,
   sanitizeUpdateDiagnostic,
   sanitizeUpdateStatus,
   startStudioUpdate,
@@ -19,7 +21,12 @@ export async function GET(request: Request) {
     const result = await checkStudioUpdate();
     return Response.json({
       ...result,
-      status: result.status ? sanitizeUpdateStatus(result.status) : undefined,
+      status: result.status
+        ? {
+            ...sanitizeUpdateStatus(result.status),
+            latestAttempt: await getStudioUpdateAttempt(),
+          }
+        : undefined,
     });
   } catch (cause) {
     const error = sanitizeUpdateDiagnostic(
@@ -53,6 +60,21 @@ export async function POST(request: Request) {
     const error = sanitizeUpdateDiagnostic(
       cause instanceof Error ? cause.message : "update_failed",
     );
-    return Response.json({ error }, { status: 409 });
+    const details =
+      cause instanceof ManagerCommandError
+        ? {
+            errorCode: cause.attempt.errorCode,
+            diagnosticId: cause.attempt.diagnosticId,
+            phase: cause.attempt.phase,
+            installationStarted: cause.attempt.installationStarted,
+            recoveryStatus: cause.attempt.recoveryStatus,
+            retryable: false,
+            latestAttempt: cause.attempt,
+          }
+        : {};
+    return Response.json(
+      { error, ...details },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }
