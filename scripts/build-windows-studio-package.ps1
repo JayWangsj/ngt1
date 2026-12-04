@@ -374,6 +374,12 @@ if (($LASTEXITCODE -ne 0) -or
 $runtimeHash = Get-NgtRuntimeHash $runtimeDirectory
 $fileManifest = @{}
 $stageFiles = @(Get-ChildItem -LiteralPath $stage -File -Recurse -Force)
+foreach ($stageFile in $stageFiles) {
+  $relativeStagePath = $stageFile.FullName.Substring(([System.IO.Path]::GetFullPath($stage).TrimEnd("\") + "\").Length).Replace("\", "/")
+  if ($relativeStagePath -match '(^|/)\.local/|(^|/)cache/images/') {
+    throw "The release contains local build files or generated image cache: $relativeStagePath"
+  }
+}
 $updaterExecutables = @($stageFiles | Where-Object { $_.Name -ieq "NGTUpdater.exe" })
 if ($updaterExecutables.Count -ne 1 -or
     $updaterExecutables[0].FullName -ine [System.IO.Path]::GetFullPath((Join-Path $stage "tools\NGTUpdater.exe"))) {
