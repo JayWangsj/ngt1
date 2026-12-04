@@ -7081,9 +7081,11 @@ test("system update page checks a private release and shows real progress", asyn
       exact: true,
     })
     .click();
-  await expect(releaseCard.getByRole("status")).toContainText(
-    "NGTManager-diagnostics-20261204T010000Z-",
-  );
+  await expect(
+    releaseCard
+      .getByRole("status")
+      .filter({ hasText: "NGTManager-diagnostics-20261204T010000Z-" }),
+  ).toContainText("NGTManager-diagnostics-20261204T010000Z-");
   await releaseCard.getByRole("button", { name: "Apri cartella" }).click();
   await expect.poll(() => diagnosticActions).toEqual(["save", "reveal"]);
 });
