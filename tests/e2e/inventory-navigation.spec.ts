@@ -477,65 +477,76 @@ test("inventory detail opens only on selection and closes on repeated selection 
   await expect(detail).not.toBeVisible();
 });
 
-test("inventory blank clicks cancel unsaved edits while detail controls and dialogs keep selection", async ({
+test("inventory blank clicks confirm unsaved edits while detail controls and dialogs keep selection", async ({
   page,
 }) => {
   await page.goto("/inventory");
   await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
-    .fill(`${prefix} 01`);
-  const row = page.locator(".inventory-table tbody tr");
-  const button = row.getByRole("button");
-  const detail = page.locator(".inventory-detail");
+    .fill(prefix + " 01");
+  const button = page.locator(".inventory-table tbody tr").getByRole("button");
   await button.click();
+  const detail = page.locator(".inventory-detail");
   const name = detail.getByLabel("Prodotto", { exact: true });
   const stock = detail.getByRole("spinbutton", {
     name: "Disponibilità",
     exact: true,
   });
-  await name.fill(`${prefix} unsaved`);
+  await name.fill(prefix + " unsaved");
   await stock.fill("29");
   await detail.getByLabel("Costo", { exact: true }).fill("99.00");
-  await detail.getByRole("button", { name: "Categoria", exact: true }).click();
-  await page.getByRole("option", { name: "Display", exact: true }).click();
-  await expect(button).toHaveAttribute("aria-pressed", "true");
-  await detail.getByRole("heading", { name: "Dettagli prodotto" }).click();
+  await detail
+    .getByRole("heading", { name: "Modifica dettagli prodotto", exact: true })
+    .click();
   await expect(detail).toBeVisible();
+  await page.getByRole("heading", { name: "Magazzino", exact: true }).click();
+  const confirm = page.getByRole("dialog", {
+    name: "Modifiche non salvate",
+    exact: true,
+  });
+  await confirm
+    .getByRole("button", { name: "Continua a modificare", exact: true })
+    .click();
+  await expect(stock).toHaveValue("29");
   await detail
     .getByRole("button", {
       name: "Modifica dispositivi compatibili",
       exact: true,
     })
     .click();
-  await page
-    .getByRole("dialog")
+  await confirm
+    .getByRole("button", { name: "Scarta le modifiche ed esci", exact: true })
+    .click();
+  const compatibility = page.getByRole("dialog", {
+    name: "Modifica dispositivi compatibili",
+    exact: true,
+  });
+  await compatibility
     .getByRole("button", { name: "Chiudi", exact: true })
     .click();
-  await expect(detail).toBeVisible();
-  await page.getByRole("heading", { name: "Magazzino", exact: true }).click();
+  await expect(name).toHaveValue(prefix + " 01");
+  await expect(stock).toHaveValue("8");
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue(
+    "10.00",
+  );
+  await name.fill(prefix + " cancel again");
+  await button.click();
+  await confirm
+    .getByRole("button", { name: "Scarta le modifiche ed esci", exact: true })
+    .click();
   await expect(detail).not.toBeVisible();
-  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  await expect(name).toHaveValue(prefix + " 01");
   const db = new PrismaClient();
   try {
     const saved = await db.product.findFirstOrThrow({
-      where: { name: `${prefix} 01` },
+      where: { name: prefix + " 01" },
     });
     expect(saved.stockQuantity).toBe(8);
     expect(saved.costPrice.toString()).toBe("10");
   } finally {
     await db.$disconnect();
   }
-  await button.click();
-  await expect(name).toHaveValue(`${prefix} 01`);
-  await expect(stock).toHaveValue("8");
-  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue(
-    "10.00",
-  );
-  await name.fill(`${prefix} cancel again`);
-  await button.click();
-  await expect(detail).not.toBeVisible();
-  await button.click();
-  await expect(name).toHaveValue(`${prefix} 01`);
 });
 
 test("inventory drawer animates table width in both directions and respects reduced motion", async ({

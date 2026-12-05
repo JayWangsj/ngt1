@@ -995,7 +995,15 @@ export function InventoryWorkspace({
   const dirty = Boolean(
     source &&
     product &&
-    (JSON.stringify(product) !== JSON.stringify(source) ||
+    (JSON.stringify({
+      ...product,
+      stockQuantity:
+        numbers.stockQuantity === undefined
+          ? product.stockQuantity
+          : source.stockQuantity,
+      minStock:
+        numbers.minStock === undefined ? product.minStock : source.minStock,
+    }) !== JSON.stringify(source) ||
       Object.entries(numbers).some(
         ([key, value]) =>
           value !==
@@ -1016,7 +1024,6 @@ export function InventoryWorkspace({
           version: (current?.version ?? 0) + 1,
         }));
       } else {
-        setSelectedSource(null);
         if (detailTrigger?.isConnected) focusWithoutScrolling(detailTrigger);
       }
       setDrafts({});

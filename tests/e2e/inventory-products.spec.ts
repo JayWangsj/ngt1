@@ -102,6 +102,11 @@ test("inventory confirms unsaved detail changes and cancel discards unblurred in
     .getByRole("button", { name: "Continua a modificare", exact: true })
     .click();
   await expect(stock).toHaveValue("17");
+  await stock.fill("0");
+  await expect(
+    detail.getByRole("button", { name: "Salva prodotto", exact: true }),
+  ).toBeDisabled();
+  await stock.fill("17");
   await rows(page).nth(1).getByRole("button").click();
   await confirm
     .getByRole("button", { name: "Scarta le modifiche ed esci", exact: true })
