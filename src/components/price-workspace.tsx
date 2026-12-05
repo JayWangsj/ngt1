@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import { deleteRulesAction, updatePriceRuleFieldsAction } from "@/app/actions";
 import { categories, type Category } from "@/lib/catalog";
 import { cents, money } from "@/lib/domain";
@@ -25,6 +25,7 @@ import { useDetailDraftGuard } from "./detail-draft-guard";
 import { useLanguage, useMessages } from "./language";
 import { BatchControls } from "./ui/batch-controls";
 import { Button } from "./ui/button";
+import { DialogCloseButton } from "./ui/dialog-close-button";
 import styles from "./price-workspace.module.css";
 import controls from "./price-list-controls.module.css";
 
@@ -646,15 +647,11 @@ export function PriceList({
                     ].join(" / ")}
                   </small>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  aria-label={it.close}
+                <DialogCloseButton
+                  label={it.close}
                   disabled={busy}
                   onClick={() => request(close)}
-                >
-                  <X size={18} />
-                </Button>
+                />
               </header>
               {!visibleIds.includes(activeRule.id) && (
                 <p role="status">{it.detailOutsideResults}</p>

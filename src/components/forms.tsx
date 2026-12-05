@@ -75,6 +75,7 @@ import {
 } from "simple-icons";
 import { Button } from "./ui/button";
 import dialogStyles from "./ui/dialog.module.css";
+import { DialogCloseButton } from "./ui/dialog-close-button";
 import selectionSummaryStyles from "./selection-summary.module.css";
 import { QuantityStepper } from "./ui/quantity-stepper";
 import {
@@ -6180,17 +6181,12 @@ export function FormDialog({
           <h2 id={titleId}>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <button
-          type="button"
-          className={`${dialogStyles.dialogClose} dialog-close icon-button`}
-          aria-label={it.close}
-          title={it.close}
+        <DialogCloseButton
+          label={it.close}
           onClick={() => {
             if (!busy()) onClose();
           }}
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
+        />
       </div>
       <FormSaveContext.Provider value={null}>
         <FormCloseContext.Provider value={onClose}>

@@ -24,6 +24,16 @@ test("quote details protect drafts, reject invalid and duplicate edits, and pres
   page,
 }) => {
   const detail = await openScreen(page);
+  const close = detail.getByRole("button", { name: "Chiudi", exact: true });
+  await expect(close).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect(close).toHaveCSS("width", "40px");
+  await close.hover();
+  await expect(close).toHaveCSS("background-color", "rgb(255, 240, 238)");
+  await expect(close).toHaveCSS("color", "rgb(166, 70, 66)");
+  await close.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toHaveCSS("outline-offset", "3px");
   const price = detail.getByLabel("Prezzo base (€)", { exact: true });
   const project = detail.getByLabel("Intervento", { exact: true });
   await price.fill("invalid");

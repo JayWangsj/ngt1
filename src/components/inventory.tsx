@@ -53,6 +53,7 @@ import quickServicePickerContentStyles from "./quick-service-picker-content.modu
 import { DatePicker, SimpleSelect } from "./business-select";
 import monthPeriodPickerStyles from "./month-period-picker.module.css";
 import { Button } from "./ui/button";
+import { DialogCloseButton } from "./ui/dialog-close-button";
 import { useDetailDraftGuard } from "./detail-draft-guard";
 import { focusWithoutScrolling } from "@/lib/comfortable-scroll";
 import sectionTabsStyles from "./ui/section-tabs.module.css";
@@ -1626,15 +1627,11 @@ export function InventoryWorkspace({
               >
                 <div className={inventoryStyles.detailHeading}>
                   <h3>{it.inventory.productDetails}</h3>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    aria-label={it.close}
+                  <DialogCloseButton
+                    label={it.close}
                     disabled={pending}
                     onClick={() => request(() => selectProduct(""))}
-                  >
-                    <X size={18} />
-                  </Button>
+                  />
                 </div>
                 {listData &&
                   !visible.some((item) => item.id === product.id) && (
