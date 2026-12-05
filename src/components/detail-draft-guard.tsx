@@ -24,13 +24,34 @@ export function useDetailDraftGuard({
   useEffect(() => {
     latest.current = { dirty, busy, save, discard };
   });
-  const [action, setAction] = useState<(() => void) | null>(null);
+  const [action, setAction] = useState<{
+    run: () => void;
+    finish: (accepted: boolean) => void;
+  } | null>(null);
+  const queued = useRef(false);
   const [saving, setSaving] = useState(false);
-  const request = useCallback((next: () => void) => {
-    if (latest.current.busy) return;
-    if (latest.current.dirty) setAction((current) => current ?? next);
-    else next();
-  }, []);
+  const request = useCallback(
+    (next: () => void): Promise<boolean> =>
+      new Promise((resolve) => {
+        if (latest.current.busy || queued.current) {
+          resolve(false);
+          return;
+        }
+        if (latest.current.dirty) {
+          queued.current = true;
+          setAction({ run: next, finish: resolve });
+        } else {
+          next();
+          resolve(true);
+        }
+      }),
+    [],
+  );
+  function dismiss() {
+    action?.finish(false);
+    queued.current = false;
+    setAction(null);
+  }
   useEffect(() => {
     function unload(event: BeforeUnloadEvent) {
       if (!latest.current.dirty && !latest.current.busy) return;
@@ -74,7 +95,7 @@ export function useDetailDraftGuard({
     <FormDialog
       title={it.unsavedChangesTitle}
       onClose={() => {
-        if (!saving && !busy) setAction(null);
+        if (!saving && !busy) dismiss();
       }}
       restoreFocusComfortably={false}
     >
@@ -86,7 +107,7 @@ export function useDetailDraftGuard({
           type="button"
           variant="cancel"
           disabled={saving || busy}
-          onClick={() => setAction(null)}
+          onClick={dismiss}
         >
           {it.continueEditing}
         </Button>
@@ -96,8 +117,10 @@ export function useDetailDraftGuard({
           disabled={saving || busy}
           onClick={() => {
             latest.current.discard();
+            queued.current = false;
             setAction(null);
-            action();
+            action.run();
+            action.finish(true);
           }}
         >
           {it.discardAndLeave}
@@ -110,10 +133,12 @@ export function useDetailDraftGuard({
             setSaving(true);
             try {
               if (await latest.current.save()) {
+                queued.current = false;
                 setAction(null);
-                action();
+                action.run();
+                action.finish(true);
               } else {
-                setAction(null);
+                dismiss();
               }
             } finally {
               setSaving(false);

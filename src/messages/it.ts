@@ -1113,6 +1113,15 @@ export const it = {
   notRecorded: "Non registrato",
   taxCode: "Codice fiscale",
   vat: "Partita IVA",
+  priceWorkspace: {
+    all: "Tutti i preventivi",
+    detail: "Modifica dettagli preventivo",
+    basePrice: "Prezzo base",
+    optionPrice: "Prezzo suggerito opzione",
+    projects: "Interventi",
+    fullEdit: "Modifica completa",
+    navigation: "Marca / tipo dispositivo / modello",
+  },
   priceDescription:
     "Prezzi coerenti. Preventivi veloci. Il tuo listino sempre aggiornato.",
   batchManage: "Gestisci selezione",
