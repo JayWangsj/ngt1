@@ -133,6 +133,8 @@ export const it = {
   paymentNow: "Registra un pagamento adesso",
   validationError: "Controlla i campi obbligatori e gli importi.",
   missingRequiredFields: "Compila i campi obbligatori: {fields}.",
+  detailOutsideResults:
+    "Questo elemento non è più incluso nei risultati correnti.",
   connectionError: "Connessione non disponibile. Riprova.",
   errorTitle: "Impossibile caricare i dati",
   retry: "Riprova",
@@ -274,7 +276,7 @@ export const it = {
     retailProducts: "Prodotti e accessori retail",
     deviceNavigation: "Marca / tipo dispositivo / modello",
     unassigned: "Senza compatibilità",
-    productDetails: "Dettagli prodotto",
+    productDetails: "Modifica dettagli prodotto",
     searchResults: "Risultati di ricerca",
     pagination: "Pagine prodotti",
     pageOf: "Pagina {current}/{total} · {count} prodotti",

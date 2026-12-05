@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useMemo,
   useTransition,
   type ReactNode,
 } from "react";
@@ -34,7 +35,7 @@ import {
   modelKey,
   type Category,
 } from "@/lib/catalog";
-import { decimal, inventoryStatus, money } from "@/lib/domain";
+import { cents, decimal, inventoryStatus, money } from "@/lib/domain";
 import { useLanguage, useMessages } from "./language";
 import {
   DialogBody,
@@ -52,6 +53,8 @@ import quickServicePickerContentStyles from "./quick-service-picker-content.modu
 import { DatePicker, SimpleSelect } from "./business-select";
 import monthPeriodPickerStyles from "./month-period-picker.module.css";
 import { Button } from "./ui/button";
+import { useDetailDraftGuard } from "./detail-draft-guard";
+import { focusWithoutScrolling } from "@/lib/comfortable-scroll";
 import sectionTabsStyles from "./ui/section-tabs.module.css";
 import { BatchControls } from "./ui/batch-controls";
 import batchControlsStyles from "./ui/batch-controls.module.css";
@@ -136,9 +139,11 @@ function ProductCompatibilityDialog({
   options: ProductCompatibilityDraft[];
   catalogDeletions: DeviceCatalogDeletionView[];
   onClose: () => void;
-  onSave: (value: ProductCompatibilityDraft[]) => void;
+  onSave: (value: ProductCompatibilityDraft[]) => Promise<boolean>;
 }) {
   const it = useMessages();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [value, setValue] = useState<ProductCompatibilityDraft[]>(
     product.compatibilities,
   );
@@ -217,10 +222,17 @@ function ProductCompatibilityDialog({
           : it.inventory.compatibilityListHelp
       }
       size="wide"
-      onClose={() => (adding ? setAdding(null) : onClose())}
+      onClose={() => {
+        if (!saving) {
+          if (adding) setAdding(null);
+          else onClose();
+        }
+      }}
     >
       <DialogBody
         className={inventoryStyles.compatibilityDialog}
+        aria-busy={saving}
+        inert={saving}
         data-product-compatibility-dialog
       >
         {adding ? (
@@ -335,22 +347,43 @@ function ProductCompatibilityDialog({
           </div>
         )}
       </DialogBody>
+      {saveError && (
+        <p role="alert" className="message error">
+          {saveError}
+        </p>
+      )}
       <DialogFooter>
         <Button
           type="button"
           variant="cancel"
+          disabled={saving}
           onClick={() => (adding ? setAdding(null) : onClose())}
         >
           {it.cancel}
         </Button>
         <Button
           type="button"
-          disabled={Boolean(
-            adding
-              ? !adding.brand || !adding.model || adding.projects.length === 0
-              : unchanged,
-          )}
-          onClick={() => (adding ? confirmAdding() : onSave(value))}
+          disabled={
+            saving ||
+            Boolean(
+              adding
+                ? !adding.brand || !adding.model || adding.projects.length === 0
+                : unchanged,
+            )
+          }
+          onClick={async () => {
+            if (adding) {
+              confirmAdding();
+              return;
+            }
+            setSaving(true);
+            setSaveError("");
+            try {
+              if (!(await onSave(value))) setSaveError(it.connectionError);
+            } finally {
+              setSaving(false);
+            }
+          }}
         >
           {adding ? it.confirm : it.save}
         </Button>
@@ -639,10 +672,12 @@ export function NewProductDialogButton({
   categories,
   projectCatalog = [],
   mode = "inventory",
+  requestOpen = (open: () => void) => open(),
 }: {
   categories: CategoryView[];
   projectCatalog?: ProductCompatibilityDraft[];
   mode?: "inventory" | "retail";
+  requestOpen?: (open: () => void) => void;
 }) {
   const it = useMessages();
   const [open, setOpen] = useState(false);
@@ -650,7 +685,7 @@ export function NewProductDialogButton({
     <>
       <Button
         aria-label={it.inventory.newProduct}
-        onClick={() => setOpen(true)}
+        onClick={() => requestOpen(() => setOpen(true))}
       >
         <Plus size={18} />
         {it.inventory.newProductAction}
@@ -677,11 +712,15 @@ function StockEditor({
   label,
   name,
   onSave,
+  rawValue,
+  onValueChange,
 }: {
   value: number;
   label: string;
   name: string;
   onSave: (value: number) => void;
+  rawValue?: string;
+  onValueChange?: (value: string) => void;
 }) {
   return (
     <div onClick={(event) => event.stopPropagation()}>
@@ -691,6 +730,8 @@ function StockEditor({
         ariaLabel={label}
         name={name}
         defaultValue={value}
+        value={rawValue}
+        onValueChange={onValueChange}
         min={0}
         onCommit={onSave}
       />
@@ -734,6 +775,17 @@ export function InventoryWorkspace({
   const [batchMode, setBatchMode] = useState(false);
   const [checked, setChecked] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, ProductView>>({});
+  const [selectedSource, setSelectedSource] = useState<ProductView | null>(
+    null,
+  );
+  const [numbers, setNumbers] = useState<
+    Partial<
+      Record<"costPrice" | "salePrice" | "stockQuantity" | "minStock", string>
+    >
+  >({});
+
+  const savingProduct = useRef(false);
+  const [detailTrigger, setDetailTrigger] = useState<HTMLElement | null>(null);
   const [compatibilityEditor, setCompatibilityEditor] = useState("");
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
@@ -822,9 +874,6 @@ export function InventoryWorkspace({
         listRetry.current = retry;
         setResult({ key: actual.toString(), data, error: false });
         setPage(data.page);
-        setSelectedId((current) =>
-          data.items.some((item) => item.id === current) ? current : "",
-        );
       })
       .catch(() => {
         if (!controller.signal.aborted && identity === listRequest.current)
@@ -924,16 +973,15 @@ export function InventoryWorkspace({
   const loading = !listData && !listError;
   const meta = metadata.usage === usage ? metadata.data : null;
   const busy = pending || !listData || selectingAll;
-  const products = listData?.items ?? [];
+  const products = useMemo(() => listData?.items ?? [], [listData]);
   const visible = products;
   const compatibilities = meta?.navigation ?? [];
   const categories = uniqueValues(meta?.categories ?? []);
   const normalized = query.trim().toLocaleLowerCase();
   const pageCount = listData?.pageCount ?? 1;
   const currentPage = listData?.page ?? page;
-  const detailOpen =
-    !batchMode && visible.some((product) => product.id === selectedId);
-  const source = products.find((product) => product.id === detailSelection?.id);
+  const detailOpen = !batchMode && Boolean(selectedId && selectedSource);
+  const source = selectedSource;
   const product = source ? (drafts[source.id] ?? source) : undefined;
   const deviceTypeLabel = (category: string) =>
     deviceCategories[category as Category]?.[locale === "zh" ? 1 : 0] ??
@@ -944,16 +992,48 @@ export function InventoryWorkspace({
       : value === "LOW_STOCK"
         ? it.inventory.low
         : it.inventory.out;
-  const selectProduct = useCallback((id: string) => {
-    setSelectedId(id);
-    if (id)
-      setDetailSelection((current) => ({
-        id,
-        version: (current?.version ?? 0) + 1,
-      }));
-    setDrafts({});
-    setError("");
-  }, []);
+  const dirty = Boolean(
+    source &&
+    product &&
+    (JSON.stringify(product) !== JSON.stringify(source) ||
+      Object.entries(numbers).some(
+        ([key, value]) =>
+          value !==
+          (key === "costPrice" || key === "salePrice"
+            ? decimal(source[key])
+            : String(source[key as "stockQuantity" | "minStock"])),
+      )),
+  );
+  const selectProduct = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      if (id) {
+        setDetailTrigger(document.activeElement as HTMLElement | null);
+        setSelectedSource(products.find((item) => item.id === id) ?? null);
+
+        setDetailSelection((current) => ({
+          id,
+          version: (current?.version ?? 0) + 1,
+        }));
+      } else {
+        setSelectedSource(null);
+        if (detailTrigger?.isConnected) focusWithoutScrolling(detailTrigger);
+      }
+      setDrafts({});
+      setNumbers({});
+      setError("");
+    },
+    [products, detailTrigger],
+  );
+  const { request, confirmation } = useDetailDraftGuard({
+    dirty,
+    busy: pending,
+    save: () => (product ? saveProduct(product) : Promise.resolve(true)),
+    discard: () => {
+      setDrafts({});
+      setNumbers({});
+    },
+  });
   useEffect(() => {
     if (!selectedId) return;
     function outside(event: PointerEvent) {
@@ -965,11 +1045,29 @@ export function InventoryWorkspace({
         )
       )
         return;
-      selectProduct("");
+      request(() => selectProduct(""));
     }
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [selectedId, selectProduct]);
+  }, [selectedId, selectProduct, request]);
+  useEffect(() => {
+    if (!detailOpen) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        document.querySelector(
+          "dialog[open], [role='listbox'], .business-select-menu",
+        )
+      )
+        return;
+      event.preventDefault();
+      request(() => selectProduct(""));
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [detailOpen, request, selectProduct]);
   function navigate(filter = emptyDeviceFilter, missing = false) {
     setDeviceFilter(filter);
     setUnassigned(missing);
@@ -986,33 +1084,51 @@ export function InventoryWorkspace({
       [product.id]: { ...(current[product.id] ?? product), ...changes },
     }));
   }
-  function saveProduct(next: ProductView, form?: HTMLFormElement) {
-    const fields = form ? new FormData(form) : null;
+  async function saveProduct(next: ProductView): Promise<boolean> {
+    if (savingProduct.current) return false;
+    savingProduct.current = true;
     setError("");
-    startTransition(async () => {
-      const result = await updateProductAction(next.id, {
-        ...next,
-        stockQuantity: fields?.has("stockQuantity")
-          ? Number(fields.get("stockQuantity"))
-          : next.stockQuantity,
-        minStock: fields?.has("minStock")
-          ? Number(fields.get("minStock"))
-          : next.minStock,
-        costPrice: fields
-          ? String(fields.get("costPrice"))
-          : decimal(next.costPrice),
-        salePrice: fields?.has("salePrice")
-          ? String(fields.get("salePrice"))
-          : decimal(next.salePrice),
-      });
-      if (!result.ok) return setError(result.error);
-      router.refresh();
-      setDrafts((current) => {
-        const remaining = { ...current };
-        delete remaining[next.id];
-        return remaining;
-      });
-    });
+    return new Promise((resolve) =>
+      startTransition(async () => {
+        try {
+          const input = {
+            ...next,
+            stockQuantity:
+              numbers.stockQuantity === undefined
+                ? next.stockQuantity
+                : Number(numbers.stockQuantity),
+            minStock:
+              numbers.minStock === undefined
+                ? next.minStock
+                : Number(numbers.minStock),
+            costPrice: numbers.costPrice ?? decimal(next.costPrice),
+            salePrice: numbers.salePrice ?? decimal(next.salePrice),
+          };
+          const result = await updateProductAction(next.id, input);
+          if (!result.ok) {
+            setError(result.error);
+            resolve(false);
+            return;
+          }
+          setSelectedSource({
+            ...next,
+            stockQuantity: input.stockQuantity,
+            minStock: input.minStock,
+            costPrice: cents(input.costPrice),
+            salePrice: cents(input.salePrice),
+          });
+          setDrafts({});
+          setNumbers({});
+          router.refresh();
+          resolve(true);
+        } catch {
+          setError(it.connectionError);
+          resolve(false);
+        } finally {
+          savingProduct.current = false;
+        }
+      }),
+    );
   }
   function removeSelected() {
     if (busy || !checked.length || !window.confirm(it.deleteConfirm)) return;
@@ -1034,7 +1150,7 @@ export function InventoryWorkspace({
         type="button"
         className={`nav-item ${inventoryStyles.navigationButton}${active ? " active" : ""}`}
         aria-pressed={active}
-        onClick={onClick}
+        onClick={() => request(onClick)}
       >
         {label}
       </button>
@@ -1042,6 +1158,18 @@ export function InventoryWorkspace({
   }
   return (
     <section className={`${inventoryStyles.main} inventory-main`}>
+      <header className="page-header">
+        <div>
+          <div className="eyebrow">{it.workspace}</div>
+          <h1>{it.inventory.title}</h1>
+          <p>{it.inventory.description}</p>
+        </div>
+        <NewProductDialogButton
+          categories={categoryOptions}
+          projectCatalog={projectCatalog}
+          requestOpen={request}
+        />
+      </header>
       <div className={sectionTabsStyles.tabs} aria-label={it.inventory.usage}>
         {(["REPAIR", "RETAIL"] as const).map((value) => (
           <Button
@@ -1050,8 +1178,10 @@ export function InventoryWorkspace({
             variant="tertiary"
             aria-pressed={usage === value}
             onClick={() => {
-              setUsage(value);
-              navigate();
+              request(() => {
+                setUsage(value);
+                navigate();
+              });
             }}
           >
             {value === "REPAIR"
@@ -1081,23 +1211,28 @@ export function InventoryWorkspace({
           placeholder={it.inventory.search}
           value={query}
           onChange={(event) => {
-            setQuery(event.target.value);
-            ++idsRequest.current;
-            idsController.current?.abort();
-            selectProduct("");
-            setCategory("");
-            setPage(1);
-            setChecked([]);
+            const value = event.target.value;
+            request(() => {
+              setQuery(value);
+              ++idsRequest.current;
+              idsController.current?.abort();
+              selectProduct("");
+              setCategory("");
+              setPage(1);
+              setChecked([]);
+            });
           }}
         />
         <SimpleSelect
           value={category}
-          onChange={(value) => {
-            setCategory(value);
-            selectProduct("");
-            setPage(1);
-            setChecked([]);
-          }}
+          onChange={(value) =>
+            request(() => {
+              setCategory(value);
+              selectProduct("");
+              setPage(1);
+              setChecked([]);
+            })
+          }
           placeholder={it.inventory.allCategories}
           ariaLabel={it.inventory.category}
           options={[
@@ -1107,12 +1242,14 @@ export function InventoryWorkspace({
         />
         <SimpleSelect
           value={status}
-          onChange={(value) => {
-            setStatus(value as typeof status);
-            selectProduct("");
-            setPage(1);
-            setChecked([]);
-          }}
+          onChange={(value) =>
+            request(() => {
+              setStatus(value as typeof status);
+              selectProduct("");
+              setPage(1);
+              setChecked([]);
+            })
+          }
           placeholder={it.inventory.allStatuses}
           ariaLabel={it.inventory.status}
           options={[
@@ -1138,11 +1275,13 @@ export function InventoryWorkspace({
             selectAllLabel={it.selectAll}
             deleteLabel={it.inventory.deleteBatch}
             finishLabel={it.inventory.finishBatch}
-            onStart={() => {
-              setBatchMode(true);
-              selectProduct("");
-              setChecked([]);
-            }}
+            onStart={() =>
+              request(() => {
+                setBatchMode(true);
+                selectProduct("");
+                setChecked([]);
+              })
+            }
             onSelectAll={selectAll}
             onDelete={removeSelected}
             onFinish={() => {
@@ -1155,7 +1294,7 @@ export function InventoryWorkspace({
           />
         </div>
       </div>
-      {error && (
+      {error && !detailOpen && (
         <p className="message error" role="alert">
           {error}
         </p>
@@ -1371,8 +1510,10 @@ export function InventoryWorkspace({
                               className={`${inventoryStyles.productButton} ${inventoryStyles.stockStatusCell}`}
                               aria-pressed={selectedId === row.id}
                               onClick={() =>
-                                selectProduct(
-                                  selectedId === row.id ? "" : row.id,
+                                request(() =>
+                                  selectProduct(
+                                    selectedId === row.id ? "" : row.id,
+                                  ),
                                 )
                               }
                             >
@@ -1418,10 +1559,12 @@ export function InventoryWorkspace({
                       type="button"
                       variant="ghost"
                       disabled={busy || currentPage === 1}
-                      onClick={() => {
-                        setPage(currentPage - 1);
-                        selectProduct("");
-                      }}
+                      onClick={() =>
+                        request(() => {
+                          setPage(currentPage - 1);
+                          selectProduct("");
+                        })
+                      }
                     >
                       {it.previousPage}
                     </Button>
@@ -1429,10 +1572,12 @@ export function InventoryWorkspace({
                       type="button"
                       variant="ghost"
                       disabled={busy || currentPage === pageCount}
-                      onClick={() => {
-                        setPage(currentPage + 1);
-                        selectProduct("");
-                      }}
+                      onClick={() =>
+                        request(() => {
+                          setPage(currentPage + 1);
+                          selectProduct("");
+                        })
+                      }
                     >
                       {it.nextPage}
                     </Button>
@@ -1457,6 +1602,7 @@ export function InventoryWorkspace({
                 key={`${product.id}:${detailSelection?.version}`}
                 className={`${inventoryStyles.detail} panel inventory-detail`}
                 aria-label={it.inventory.productDetails}
+                aria-busy={pending}
                 onKeyDown={(event) => {
                   if (
                     event.key === "Enter" &&
@@ -1468,226 +1614,290 @@ export function InventoryWorkspace({
                 }}
                 onSubmit={(event) => {
                   event.preventDefault();
-                  saveProduct(product, event.currentTarget);
+                  void saveProduct(product);
                 }}
               >
-                <h3>{it.inventory.productDetails}</h3>
-                <div
-                  className={`${inventoryStyles.nameEdit} inventory-name-edit`}
-                >
-                  <button
+                <div className={inventoryStyles.detailHeading}>
+                  <h3>{it.inventory.productDetails}</h3>
+                  <Button
                     type="button"
-                    aria-label={it.inventory.favorite}
-                    aria-pressed={product.favorite}
-                    className={`${inventoryStyles.favoriteToggle} favorite-toggle`}
-                    onClick={() =>
-                      updateDraft(product, { favorite: !product.favorite })
-                    }
+                    variant="ghost"
+                    aria-label={it.close}
+                    disabled={pending}
+                    onClick={() => request(() => selectProduct(""))}
                   >
-                    <Star
-                      size={16}
-                      fill={product.favorite ? "currentColor" : "none"}
-                    />
-                  </button>
-                  <input
-                    aria-label={it.inventory.product}
-                    value={product.name}
-                    required
-                    onChange={(event) =>
-                      updateDraft(product, { name: event.target.value })
-                    }
-                  />
+                    <X size={18} />
+                  </Button>
                 </div>
-                <div className={inventoryStyles.stockSummary}>
-                  <span>
-                    {it.inventory.currentStock}
-                    <strong>
-                      {product.unlimitedStock ? "∞" : product.stockQuantity}
-                    </strong>
-                  </span>
-                  <span>
-                    {it.reservedStock}
-                    <strong>
-                      {product.unlimitedStock ? "—" : product.reservedQuantity}
-                    </strong>
-                  </span>
-                  <span>
-                    {it.availableStock}
-                    <strong>
-                      {product.unlimitedStock
-                        ? "∞"
-                        : Math.max(
-                            0,
-                            product.stockQuantity - product.reservedQuantity,
-                          )}
-                    </strong>
-                  </span>
-                </div>
+                {listData &&
+                  !visible.some((item) => item.id === product.id) && (
+                    <p role="status">{it.detailOutsideResults}</p>
+                  )}
+                {error && (
+                  <p role="alert" className="message error">
+                    {error}
+                  </p>
+                )}
                 <fieldset disabled={pending}>
-                  <div className={inventoryStyles.detailField}>
-                    <span>{it.inventory.currentStock}</span>
-                    <div className={inventoryStyles.stockControls}>
-                      {!product.unlimitedStock && (
+                  <div
+                    className={`${inventoryStyles.nameEdit} inventory-name-edit`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={it.inventory.favorite}
+                      aria-pressed={product.favorite}
+                      className={`${inventoryStyles.favoriteToggle} favorite-toggle`}
+                      onClick={() =>
+                        updateDraft(product, { favorite: !product.favorite })
+                      }
+                    >
+                      <Star
+                        size={16}
+                        fill={product.favorite ? "currentColor" : "none"}
+                      />
+                    </button>
+                    <input
+                      aria-label={it.inventory.product}
+                      value={product.name}
+                      required
+                      onChange={(event) =>
+                        updateDraft(product, { name: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className={inventoryStyles.stockSummary}>
+                    <span>
+                      {it.inventory.currentStock}
+                      <strong>
+                        {product.unlimitedStock ? "∞" : product.stockQuantity}
+                      </strong>
+                    </span>
+                    <span>
+                      {it.reservedStock}
+                      <strong>
+                        {product.unlimitedStock
+                          ? "—"
+                          : product.reservedQuantity}
+                      </strong>
+                    </span>
+                    <span>
+                      {it.availableStock}
+                      <strong>
+                        {product.unlimitedStock
+                          ? "∞"
+                          : Math.max(
+                              0,
+                              product.stockQuantity - product.reservedQuantity,
+                            )}
+                      </strong>
+                    </span>
+                  </div>
+                  <fieldset disabled={pending}>
+                    <div className={inventoryStyles.detailField}>
+                      <span>{it.inventory.currentStock}</span>
+                      <div className={inventoryStyles.stockControls}>
+                        {!product.unlimitedStock && (
+                          <StockEditor
+                            value={product.stockQuantity}
+                            label={it.inventory.currentStock}
+                            name="stockQuantity"
+                            rawValue={
+                              numbers.stockQuantity ??
+                              String(product.stockQuantity)
+                            }
+                            onValueChange={(value) =>
+                              setNumbers((current) => ({
+                                ...current,
+                                stockQuantity: value,
+                              }))
+                            }
+                            onSave={(value) =>
+                              updateDraft(product, { stockQuantity: value })
+                            }
+                          />
+                        )}
+                        {product.usage === "RETAIL" && (
+                          <button
+                            type="button"
+                            className={inventoryStyles.unlimitedStockToggle}
+                            aria-pressed={product.unlimitedStock}
+                            aria-label={it.inventory.unlimitedStock}
+                            title={it.inventory.unlimitedStock}
+                            onClick={() =>
+                              updateDraft(product, {
+                                unlimitedStock: !product.unlimitedStock,
+                              })
+                            }
+                          >
+                            <span aria-hidden="true">∞</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {!product.unlimitedStock && (
+                      <div className={inventoryStyles.detailField}>
+                        <span>{it.inventory.minimumStock}</span>
                         <StockEditor
-                          value={product.stockQuantity}
-                          label={it.inventory.currentStock}
-                          name="stockQuantity"
+                          value={product.minStock}
+                          label={it.inventory.minimumStock}
+                          name="minStock"
+                          rawValue={
+                            numbers.minStock ?? String(product.minStock)
+                          }
+                          onValueChange={(value) =>
+                            setNumbers((current) => ({
+                              ...current,
+                              minStock: value,
+                            }))
+                          }
                           onSave={(value) =>
-                            updateDraft(product, { stockQuantity: value })
+                            updateDraft(product, { minStock: value })
                           }
                         />
-                      )}
-                      {product.usage === "RETAIL" && (
-                        <button
-                          type="button"
-                          className={inventoryStyles.unlimitedStockToggle}
-                          aria-pressed={product.unlimitedStock}
-                          aria-label={it.inventory.unlimitedStock}
-                          title={it.inventory.unlimitedStock}
-                          onClick={() =>
-                            updateDraft(product, {
-                              unlimitedStock: !product.unlimitedStock,
-                            })
-                          }
-                        >
-                          <span aria-hidden="true">∞</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {!product.unlimitedStock && (
-                    <div className={inventoryStyles.detailField}>
-                      <span>{it.inventory.minimumStock}</span>
-                      <StockEditor
-                        value={product.minStock}
-                        label={it.inventory.minimumStock}
-                        name="minStock"
-                        onSave={(value) =>
-                          updateDraft(product, { minStock: value })
-                        }
-                      />
-                    </div>
-                  )}
-                  <label className={inventoryStyles.detailField}>
-                    {it.inventory.costPrice}
-                    <input
-                      className={inventoryStyles.priceInput}
-                      inputMode="decimal"
-                      name="costPrice"
-                      defaultValue={decimal(product.costPrice)}
-                    />
-                  </label>
-                  {product.usage === "RETAIL" && (
+                      </div>
+                    )}
                     <label className={inventoryStyles.detailField}>
-                      {it.inventory.salePrice}
+                      {it.inventory.costPrice}
                       <input
                         className={inventoryStyles.priceInput}
                         inputMode="decimal"
-                        name="salePrice"
-                        defaultValue={decimal(product.salePrice)}
+                        name="costPrice"
+                        value={numbers.costPrice ?? decimal(product.costPrice)}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setNumbers((current) => ({
+                            ...current,
+                            costPrice: value,
+                          }));
+                        }}
                       />
                     </label>
-                  )}
+                    {product.usage === "RETAIL" && (
+                      <label className={inventoryStyles.detailField}>
+                        {it.inventory.salePrice}
+                        <input
+                          className={inventoryStyles.priceInput}
+                          inputMode="decimal"
+                          name="salePrice"
+                          value={
+                            numbers.salePrice ?? decimal(product.salePrice)
+                          }
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setNumbers((current) => ({
+                              ...current,
+                              salePrice: value,
+                            }));
+                          }}
+                        />
+                      </label>
+                    )}
+                    <div className={inventoryStyles.detailSelect}>
+                      <span>{it.inventory.category}</span>
+                      <SimpleSelect
+                        value={product.category}
+                        onChange={(category) =>
+                          updateDraft(product, { category })
+                        }
+                        options={[
+                          ...new Set([
+                            product.category,
+                            ...presetCategories,
+                            ...categoryOptions.map((item) => item.name),
+                          ]),
+                        ].map((item) => ({ value: item, label: item }))}
+                        placeholder={it.selectOption}
+                        ariaLabel={it.inventory.category}
+                      />
+                    </div>
+                    <div className={inventoryStyles.detailSelect}>
+                      <span>{it.inventory.usage}</span>
+                      <SimpleSelect
+                        value={product.usage}
+                        onChange={(value) => {
+                          const usage = value as ProductView["usage"];
+                          updateDraft(product, {
+                            usage,
+                            ...(usage === "REPAIR"
+                              ? { unlimitedStock: false }
+                              : {}),
+                          });
+                        }}
+                        placeholder={it.selectOption}
+                        ariaLabel={it.inventory.usage}
+                        options={[
+                          { value: "RETAIL", label: it.inventory.retail },
+                          { value: "REPAIR", label: it.inventory.repair },
+                        ]}
+                      />
+                    </div>
+                  </fieldset>
                   <div className={inventoryStyles.detailSelect}>
-                    <span>{it.inventory.category}</span>
-                    <SimpleSelect
-                      value={product.category}
-                      onChange={(category) =>
-                        updateDraft(product, { category })
-                      }
-                      options={[
-                        ...new Set([
-                          product.category,
-                          ...presetCategories,
-                          ...categoryOptions.map((item) => item.name),
-                        ]),
-                      ].map((item) => ({ value: item, label: item }))}
-                      placeholder={it.selectOption}
-                      ariaLabel={it.inventory.category}
-                    />
+                    <span>{it.inventory.compatibleDevices}</span>
+                    {uniqueValues(
+                      product.compatibilities.map((entry) =>
+                        [
+                          entry.brand,
+                          deviceTypeLabel(entry.category),
+                          entry.model || it.inventory.allModels,
+                        ]
+                          .filter(Boolean)
+                          .join(" / "),
+                      ),
+                    ).map((path) => (
+                      <small key={path}>{path}</small>
+                    ))}
+                    {!product.compatibilities.length && (
+                      <small>{it.inventory.unassigned}</small>
+                    )}
+                    {product.usage === "REPAIR" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className={`${inventoryStyles.compatibilityEdit} inventory-compatible-edit`}
+                        disabled={pending}
+                        onClick={() =>
+                          request(() => setCompatibilityEditor(product.id))
+                        }
+                      >
+                        {it.inventory.editCompatibleDevices}
+                        <Pencil size={15} aria-hidden="true" />
+                      </Button>
+                    )}
                   </div>
-                  <div className={inventoryStyles.detailSelect}>
-                    <span>{it.inventory.usage}</span>
-                    <SimpleSelect
-                      value={product.usage}
-                      onChange={(value) => {
-                        const usage = value as ProductView["usage"];
-                        updateDraft(product, {
-                          usage,
-                          ...(usage === "REPAIR"
-                            ? { unlimitedStock: false }
-                            : {}),
-                        });
-                      }}
-                      placeholder={it.selectOption}
-                      ariaLabel={it.inventory.usage}
-                      options={[
-                        { value: "RETAIL", label: it.inventory.retail },
-                        { value: "REPAIR", label: it.inventory.repair },
-                      ]}
-                    />
-                  </div>
-                  <Button type="submit" disabled={pending}>
-                    {it.inventory.saveProduct}
-                  </Button>
                 </fieldset>
-                <div className={inventoryStyles.detailSelect}>
-                  <span>{it.inventory.compatibleDevices}</span>
-                  {uniqueValues(
-                    product.compatibilities.map((entry) =>
-                      [
-                        entry.brand,
-                        deviceTypeLabel(entry.category),
-                        entry.model || it.inventory.allModels,
-                      ]
-                        .filter(Boolean)
-                        .join(" / "),
-                    ),
-                  ).map((path) => (
-                    <small key={path}>{path}</small>
-                  ))}
-                  {!product.compatibilities.length && (
-                    <small>{it.inventory.unassigned}</small>
-                  )}
-                  {product.usage === "REPAIR" && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className={`${inventoryStyles.compatibilityEdit} inventory-compatible-edit`}
-                      disabled={pending}
-                      onClick={() => setCompatibilityEditor(product.id)}
-                    >
-                      {it.inventory.editCompatibleDevices}
-                      <Pencil size={15} aria-hidden="true" />
-                    </Button>
-                  )}
+                <div className={inventoryStyles.detailActions}>
+                  <Button
+                    type="button"
+                    variant="cancel"
+                    disabled={pending}
+                    onClick={() => selectProduct("")}
+                  >
+                    {it.cancel}
+                  </Button>
+                  <Button type="submit" disabled={pending || !dirty}>
+                    {pending ? it.saving : it.inventory.saveProduct}
+                  </Button>
                 </div>
               </form>
             )}
           </div>
         </div>
       </div>
-      {compatibilityEditor &&
-        (() => {
-          const source = products.find(
-            (product) => product.id === compatibilityEditor,
-          );
-          const product = drafts[compatibilityEditor] ?? source;
-          return product ? (
-            <ProductCompatibilityDialog
-              product={product}
-              options={projectCatalog}
-              catalogDeletions={catalogDeletions}
-              onClose={() => setCompatibilityEditor("")}
-              onSave={(compatibilities) => {
-                const next = { ...product, compatibilities };
-                updateDraft(product, next);
-                saveProduct(next);
-                setCompatibilityEditor("");
-              }}
-            />
-          ) : null;
-        })()}
+      {confirmation}
+      {compatibilityEditor && product && (
+        <ProductCompatibilityDialog
+          product={product}
+          options={projectCatalog}
+          catalogDeletions={catalogDeletions}
+          onClose={() => setCompatibilityEditor("")}
+          onSave={async (compatibilities) => {
+            const saved = await saveProduct({ ...product, compatibilities });
+            if (saved) setCompatibilityEditor("");
+            return saved;
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -78,48 +78,64 @@ test("inventory paginates 12/12/1 and keeps full navigation and metrics", async 
   expect(ids).toHaveLength(0);
 });
 
-test("inventory discards unsaved drafts, toggles detail, and slides the shared layout", async ({
+test("inventory confirms unsaved detail changes and cancel discards unblurred inputs", async ({
   page,
 }) => {
   await page.goto("/inventory");
   const detail = page.locator(".inventory-detail");
-  await expect(detail).not.toBeVisible();
-  const content = page.locator("[data-inventory-content]");
-  const closed = await content.evaluate(
-    (element) => getComputedStyle(element).gridTemplateColumns,
-  );
   await rows(page).first().getByRole("button").click();
-  await expect(detail).toBeVisible();
-  await expect(content).toHaveCSS(
-    "transition-property",
-    "grid-template-columns",
-  );
-  await expect
-    .poll(() =>
-      content.evaluate(
-        (element) => getComputedStyle(element).gridTemplateColumns,
-      ),
-    )
-    .not.toBe(closed);
-  await detail.getByLabel("Prodotto", { exact: true }).fill("Unsaved name");
-  await page.locator("h1").click();
-  await expect(detail).not.toBeVisible();
-  await rows(page).first().getByRole("button").click();
+  await expect(
+    detail.getByRole("heading", { name: "Modifica dettagli prodotto" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Salva prodotto", exact: true }),
+  ).toBeDisabled();
+  const stock = detail.getByRole("spinbutton", {
+    name: "Disponibilità",
+    exact: true,
+  });
+  await stock.fill("17");
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("dialog", { name: "Modifiche non salvate" });
+  await expect(confirm).toBeVisible();
+  await confirm
+    .getByRole("button", { name: "Continua a modificare", exact: true })
+    .click();
+  await expect(stock).toHaveValue("17");
+  await rows(page).nth(1).getByRole("button").click();
+  await confirm
+    .getByRole("button", { name: "Scarta le modifiche ed esci", exact: true })
+    .click();
   await expect(detail.getByLabel("Prodotto", { exact: true })).toHaveValue(
-    "Paged part 00000",
+    "Paged part 00001",
   );
-  await rows(page).first().getByRole("button").click();
+  await detail.getByLabel("Costo", { exact: true }).fill("9.87");
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
   await expect(detail).not.toBeVisible();
-  await rows(page).first().getByRole("button").click();
-  await next(page).click();
+  await rows(page).nth(1).getByRole("button").click();
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue("1.23");
+  await detail
+    .getByLabel("Prodotto", { exact: true })
+    .fill("Saved detail name");
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await confirm
+    .getByRole("button", { name: "Salva ed esci", exact: true })
+    .click();
   await expect(detail).not.toBeVisible();
+  expect(
+    (
+      await db.product.findUniqueOrThrow({
+        where: { id: "inventory-page-00001" },
+      })
+    ).name,
+  ).toBe("Saved detail name");
   expect(
     (
       await db.product.findUniqueOrThrow({
         where: { id: "inventory-page-00000" },
       })
-    ).name,
-  ).toBe("Paged part 00000");
+    ).stockQuantity,
+  ).toBe(0);
 });
 
 test("inventory saves on the current page and refreshes statistics without resetting the filters", async ({
@@ -160,7 +176,10 @@ test("inventory saves on the current page and refreshes statistics without reset
   await detail
     .getByRole("button", { name: "Salva prodotto", exact: true })
     .click();
-  await expect(detail).not.toBeVisible();
+  await expect(detail).toBeVisible();
+  await expect(detail.getByLabel("Prodotto", { exact: true })).toHaveValue(
+    "Paged part 00012",
+  );
   await expect(rows(page).first()).toContainText("00011");
 });
 
@@ -409,7 +428,7 @@ test("inventory keeps unsaved fields on a rejected save and refreshes compatibil
   await detail
     .getByRole("button", { name: "Salva prodotto", exact: true })
     .click();
-  await expect(page.locator(".inventory-main [role=alert]")).toBeVisible();
+  await expect(detail.getByRole("alert")).toBeVisible();
   await expect(detail.getByLabel("Prodotto", { exact: true })).toHaveValue(
     "Unsaved changed name",
   );
@@ -421,7 +440,7 @@ test("inventory keeps unsaved fields on a rejected save and refreshes compatibil
     ).name,
   ).toBe("Paged part 00000");
   // Discard the failed draft before changing compatibility.
-  await rows(page).getByRole("button").click();
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
   await rows(page).getByRole("button").click();
   await detail
     .getByRole("button", {
@@ -506,4 +525,84 @@ test("inventory creates a product without resetting the active retail search and
   await expect(
     page.locator(".inventory-metrics > span").first().locator("strong"),
   ).toHaveText("1");
+});
+
+test("inventory protects filters and navigation and keeps a failed save editable", async ({
+  page,
+}) => {
+  await page.goto("/inventory");
+  await rows(page).first().getByRole("button").click();
+  const detail = page.locator(".inventory-detail");
+  await detail.getByLabel("Costo", { exact: true }).fill("invalid");
+  await next(page).click();
+  const confirm = page.getByRole("dialog", { name: "Modifiche non salvate" });
+  await confirm
+    .getByRole("button", { name: "Salva ed esci", exact: true })
+    .click();
+  await expect(confirm).not.toBeVisible();
+  await expect(detail.getByRole("alert")).toBeVisible();
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue(
+    "invalid",
+  );
+  await expect(rows(page).first()).toContainText("00000");
+  await detail.getByLabel("Costo", { exact: true }).fill("2.34");
+  await search(page).fill("Paged part 00002");
+  await confirm
+    .getByRole("button", { name: "Continua a modificare", exact: true })
+    .click();
+  await expect(search(page)).toHaveValue("");
+  await page.locator('.sidebar a[href="/prices"]').click();
+  await expect(confirm).toBeVisible();
+  await confirm
+    .getByRole("button", { name: "Continua a modificare", exact: true })
+    .click();
+  await expect(page).toHaveURL(/inventory$/);
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
+  await rows(page).first().getByRole("button").click();
+  await expect(detail.getByLabel("Costo", { exact: true })).toHaveValue("1.23");
+});
+
+test("inventory compatibility keeps its dialog and changes after a failed network write", async ({
+  page,
+}) => {
+  await page.goto("/inventory");
+  await rows(page).first().getByRole("button").click();
+  const detail = page.locator(".inventory-detail");
+  await detail
+    .getByRole("button", {
+      name: "Modifica dispositivi compatibili",
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Modifica dispositivi compatibili",
+    exact: true,
+  });
+  await dialog.locator(".compatibility-device-row").hover();
+  await dialog
+    .getByRole("button", { name: "Rimuovi Apple iPhone 12", exact: true })
+    .click();
+  await page.route("**/inventory", (route) =>
+    route.request().method() === "POST"
+      ? route.abort("failed")
+      : route.continue(),
+  );
+  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".compatibility-device-row")).toHaveCount(0);
+  expect(
+    await db.productCompatibility.count({
+      where: { productId: "inventory-page-00000" },
+    }),
+  ).toBe(1);
+  await page.unroute("**/inventory");
+  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(
+    await db.productCompatibility.count({
+      where: { productId: "inventory-page-00000" },
+    }),
+  ).toBe(0);
+  await expect(detail).toBeVisible();
 });

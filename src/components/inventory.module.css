@@ -628,3 +628,14 @@
     animation: none;
   }
 }
+
+.detailHeading,
+.detailActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detailActions {
+  justify-content: flex-end;
+}
