@@ -8,6 +8,8 @@ $candidateRunPath = Join-Path $testRoot "candidate-run.json"
 $runtimeDiagnosticsPath = Join-Path $testRoot "acceptance-runtime-diagnostics.log"
 $activeManagerInstallerPath = Join-Path $testRoot "active-manager-reinstall.log"
 $managerRunOutputPath = Join-Path $testRoot "acceptance-manager-run.stdout.log"
+$setupResultId = "00000000-0000-4000-8000-000000000001"
+$setupResultPath = Join-Path $testRoot ("NGTManager-setup-result-" + $setupResultId + ".txt")
 $managerLogPath = Join-Path $testRoot "manager.log"
 $updateLogPath = Join-Path $testRoot "update-1234567890abcdef.log"
 $outputPath = Join-Path $testRoot "sanitized"
@@ -47,16 +49,21 @@ try {
   [System.IO.File]::WriteAllText($runtimeDiagnosticsPath, "runtime startup failure: token=private-value`n")
   [System.IO.File]::WriteAllText($activeManagerInstallerPath, "Error: active installer failure: token=private-value`n")
   [System.IO.File]::WriteAllText($managerRunOutputPath, "manager run failed: token=private-value`n")
+  [System.IO.File]::WriteAllText($setupResultPath, "ERROR`nUnable to open release file node_modules/example.js: The system cannot find the file specified. token=private-value C:\Users\private-user\AppData\Local\NGTManager`n")
   $runtimeAcceptanceOutputPath = Join-Path $testRoot "runtime-acceptance-sanitized"
   & (Join-Path $PSScriptRoot "write-windows-studio-diagnostics.ps1") `
     -Stage installer-acceptance -Tag v2.0.16 -Commit ("a" * 40) -Version 2.0.16 `
-    -SourcePaths @($runStatePath, $candidateRunPath, $runtimeDiagnosticsPath, $activeManagerInstallerPath, $managerRunOutputPath) `
+    -SourcePaths @($runStatePath, $candidateRunPath, $runtimeDiagnosticsPath, $activeManagerInstallerPath, $managerRunOutputPath, $setupResultPath) `
     -OutputDirectory $runtimeAcceptanceOutputPath
-  foreach ($fileName in @("run-state.json", "candidate-run.json", "acceptance-runtime-diagnostics.log", "active-manager-reinstall.log", "acceptance-manager-run.stdout.log")) {
+  foreach ($fileName in @("run-state.json", "candidate-run.json", "acceptance-runtime-diagnostics.log", "active-manager-reinstall.log", "acceptance-manager-run.stdout.log", "setup-result-$setupResultId.txt")) {
     $captured = Get-Content -LiteralPath (Join-Path $runtimeAcceptanceOutputPath $fileName) -Raw
     if ($captured -match "private-value") {
       throw "Installer acceptance diagnostics exposed a protected token in $fileName."
     }
+  }
+  $capturedSetupResult = Get-Content -LiteralPath (Join-Path $runtimeAcceptanceOutputPath ("setup-result-" + $setupResultId + ".txt")) -Raw
+  if ($capturedSetupResult -notmatch "node_modules/example\.js" -or $capturedSetupResult -match "private-user") {
+    throw "Installer acceptance did not preserve the safe package failure detail."
   }
   if ((Get-Content -LiteralPath (Join-Path $runtimeAcceptanceOutputPath "acceptance-runtime-diagnostics.log") -Raw) -notmatch "runtime startup failure") {
     throw "The installer acceptance did not retain the manager diagnostic export."
