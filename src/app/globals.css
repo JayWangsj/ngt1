@@ -925,6 +925,7 @@ small {
 }
 .sidebar-navigation nav {
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -2692,27 +2693,6 @@ html[data-sidebar-collapsed="true"] .sidebar-update-entry:focus-visible::after {
   box-shadow: var(--shadow-2);
   color: var(--ink);
   content: attr(title);
-  white-space: nowrap;
-  font-size: 12px;
-}
-html[data-sidebar-collapsed="true"]
-  .sidebar
-  .nav-item[data-tooltip]:not([data-tooltip=""]):hover::after,
-html[data-sidebar-collapsed="true"]
-  .sidebar
-  .nav-item[data-tooltip]:not([data-tooltip=""]):focus-visible::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  left: calc(100% + 10px);
-  top: 50%;
-  z-index: 30;
-  transform: translateY(-50%);
-  padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  box-shadow: var(--shadow-2);
-  color: var(--ink);
   white-space: nowrap;
   font-size: 12px;
 }

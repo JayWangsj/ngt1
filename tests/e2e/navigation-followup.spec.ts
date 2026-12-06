@@ -100,11 +100,12 @@ test("collapsed application sidebar keeps real tooltips without injecting empty 
     .locator(".sidebar")
     .getByRole("link", { name: "Schede di servizio", exact: true });
   await orders.hover();
+  await expect(orders).toHaveAttribute("title", "Schede di servizio");
   await expect
     .poll(() =>
       orders.evaluate((el) => getComputedStyle(el, "::after").content),
     )
-    .toContain("Schede di servizio");
+    .toBe("none");
 });
 
 test("service views use shared left navigation and keep existing filters and compact layout", async ({
