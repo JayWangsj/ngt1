@@ -563,6 +563,8 @@ export const zh: typeof it = {
   updateSuperseded: "历史更新任务已由经过验证的安装替代。",
   updateVerifyingTask: "正在核实上次更新任务…",
   updateReconnecting: "正在重新连接更新服务…",
+  updateStatusCheckFailed:
+    "本次状态检查失败，保留上次已确认的结果。请重新检查。",
   updateNoRecentProgress: "任务暂时没有新的进度回报，系统会继续自动核实。",
   updateInterrupted: "更新任务已中断。请先核实详情，再决定是否重试。",
   updateManualReview:

@@ -55,6 +55,30 @@ try {
   }
   if (await panel.locator(".update-confirmation-step").count())
     throw new Error("A second update confirmation appeared.");
+  // Keep the original page alive across the runtime restart. An API-only or
+  // direct manager cleanup would miss a web status mutex deadlock.
+  await panel
+    .locator(".system-update-compact-status")
+    .filter({
+      hasText: /更新完成|Aggiornamento completato|Update completed/i,
+    })
+    .waitFor({ state: "visible", timeout: 20 * 60_000 });
+  const completed = await page.evaluate(async () => {
+    const response = await fetch("/api/system-update/status", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Completion status is unavailable.");
+    return response.json();
+  });
+  if (
+    completed.status !== "complete" ||
+    completed.updateId !== result.updateId ||
+    (completed.actualVersion || completed.currentVersion) !== version
+  ) {
+    throw new Error(
+      "The reconnected page did not confirm the same completed update.",
+    );
+  }
   process.stdout.write(JSON.stringify(result));
 } finally {
   await browser.close();

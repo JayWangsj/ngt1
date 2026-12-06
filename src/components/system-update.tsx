@@ -126,6 +126,7 @@ export function SystemUpdate({
     task,
     ensureChecked,
     checkForUpdates,
+    refreshTask,
     startUpdate: launchUpdate,
   } = useUpdateState();
   const [githubAuth, setGitHubAuth] = useState<GitHubAuth | null>(null);
@@ -385,7 +386,9 @@ export function SystemUpdate({
   const summary =
     task.phase === "succeeded" && info?.updateAvailable
       ? checkDescription
-      : taskSummary(taskStatus, task.phase, it) || checkDescription;
+      : task.message === "update_status_no_progress"
+        ? it.updateNoRecentProgress
+        : taskSummary(taskStatus, task.phase, it) || checkDescription;
   const starting = useRef(false);
   async function start() {
     if (starting.current || blocked) return;
@@ -405,6 +408,18 @@ export function SystemUpdate({
       >
         {summary}
       </p>
+      {task.error && <p role="alert">{it.updateStatusCheckFailed}</p>}
+      {(task.phase === "reconnecting" ||
+        task.phase === "verifying" ||
+        task.error) && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void refreshTask()}
+        >
+          {it.checkForUpdates}
+        </Button>
+      )}
       {(busy || completed) && (
         <div
           className={`update-progress-card${completed ? " update-result-card succeeded" : ""}`}

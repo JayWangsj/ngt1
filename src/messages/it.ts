@@ -678,6 +678,8 @@ export const it = {
     "La vecchia attività è stata sostituita da un'installazione verificata.",
   updateVerifyingTask: "Verifica dell'attività di aggiornamento precedente…",
   updateReconnecting: "Riconnessione al servizio di aggiornamento…",
+  updateStatusCheckFailed:
+    "Verifica dello stato non riuscita. Il risultato confermato è conservato. Riprova.",
   updateNoRecentProgress:
     "L'attività non ha segnalato nuovi progressi; la verifica continua automaticamente.",
   updateInterrupted:

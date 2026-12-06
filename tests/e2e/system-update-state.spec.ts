@@ -1091,3 +1091,47 @@ test("captures bounded client failures without private messages or rejection rea
     "CLIENT_REJECTION_UNHANDLED",
   );
 });
+
+test("reconnects to a completed task and preserves completion after a failed recheck", async ({
+  page,
+}) => {
+  let responseMode: "running" | "offline" | "complete" = "running";
+  await mockAvailableCheck(page);
+  await page.route("**/api/system-update/status", async (route) => {
+    if (responseMode === "offline") return route.abort();
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: responseMode,
+        stage: responseMode === "complete" ? "complete" : "installing",
+        updateId: "0bd7d5ac-4cd6-4a7e-9fd4-d11c136caf16",
+        executorAlive: responseMode !== "complete",
+        targetVersion: "2.0.10",
+        currentVersion: responseMode === "complete" ? "2.0.10" : "2.0.9",
+        actualVersion: responseMode === "complete" ? "2.0.10" : undefined,
+        updatedAt: new Date().toISOString(),
+      }),
+    });
+  });
+  await page.goto("/settings/system-update");
+  await switchToItalian(page);
+  await expect(page.locator(".system-update-compact-status")).toContainText(
+    "Installazione",
+  );
+  responseMode = "offline";
+  await expect(page.locator(".system-update-compact-status")).toContainText(
+    "Riconnessione",
+  );
+  responseMode = "complete";
+  await expect(page.locator(".system-update-compact-status")).toContainText(
+    "Aggiornamento completato",
+    { timeout: 20000 },
+  );
+  await page.route("**/api/system-update", (route) => route.abort());
+  await page
+    .getByRole("button", { name: "Controlla aggiornamenti", exact: true })
+    .click();
+  await expect(page.locator(".system-update-compact-status")).toContainText(
+    "Aggiornamento completato",
+  );
+});

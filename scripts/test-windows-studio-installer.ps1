@@ -820,7 +820,7 @@ try {
         Write-NgtAcceptanceProgress -Phase "online-update" -Stage "starting-updater/real-web-entry" -StageStartedAt ([DateTime]::UtcNow)
         $webProbe = Invoke-NgtManagerCommand -ManagerPath (Get-Command node).Source `
           -Arguments @(('"' + (Join-Path $env:GITHUB_WORKSPACE "tests\release\windows-studio-start-update-ui.mjs") + '"'), $ExpectedVersion) `
-          -WorkingDirectory $env:GITHUB_WORKSPACE -TimeoutSeconds 180
+          -WorkingDirectory $env:GITHUB_WORKSPACE -TimeoutSeconds 1500
         [System.IO.File]::WriteAllText($webProbeStdout, $webProbe.Stdout)
         [System.IO.File]::WriteAllText($webProbeStderr, $webProbe.Stderr)
         if ($webProbe.ExitCode -ne 0) { throw "The real browser update-entry acceptance failed (exit $($webProbe.ExitCode))." }
@@ -885,9 +885,9 @@ try {
 
     $acceptanceStageStartedAt = [DateTime]::UtcNow
     Write-NgtAcceptanceProgress -Phase "online-update" -Stage "verifying-business-data" -StageStartedAt $acceptanceStageStartedAt -CompletedStages @($updateStatus.completedStages)
-    $clearUpdateCommand = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("clear-update-lock", $updateId, "complete") -WorkingDirectory $installRoot
-    if ($clearUpdateCommand.ExitCode -ne 0) {
-      throw "NGTManager could not clear the completed online-update lock."
+    $completedWebStatus = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/system-update/status" -Headers @{ Referer = "http://127.0.0.1:3000/" } -TimeoutSec 60
+    if ($completedWebStatus.status -ne "complete" -or $completedWebStatus.updateId -ne $updateId -or $completedWebStatus.currentVersion -ne $ExpectedVersion) {
+      throw "The reconnected web status did not confirm the completed online update."
     }
     if (Test-Path -LiteralPath (Join-Path $installRoot "state\update.lock")) {
       throw "NGTManager left the online update lock after successful completion."
