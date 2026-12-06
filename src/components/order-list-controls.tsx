@@ -442,7 +442,7 @@ export function OrderListBody({
   useLayoutEffect(() => {
     if (location.pathname !== "/orders") return;
     try {
-      const saved = sessionStorage.getItem("order-list-position");
+      const saved = sessionStorage.getItem(`order-list-position:${returnTo}`);
       if (!saved) return;
       const position = JSON.parse(saved);
       if (
@@ -452,7 +452,7 @@ export function OrderListBody({
       )
         return;
       const frame = requestAnimationFrame(() => {
-        sessionStorage.removeItem("order-list-position");
+        sessionStorage.removeItem(`order-list-position:${returnTo}`);
         window.scrollTo({
           left: position.x,
           top: position.y,
@@ -864,7 +864,7 @@ export function OrderListBody({
                   if (location.pathname !== "/orders") return;
                   try {
                     sessionStorage.setItem(
-                      "order-list-position",
+                      `order-list-position:${returnTo}`,
                       JSON.stringify({ returnTo, x: scrollX, y: scrollY }),
                     );
                   } catch {

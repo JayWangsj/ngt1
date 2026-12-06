@@ -11540,3 +11540,39 @@ test("Production Standalone serves pages and assets without E2E interception", a
     assets.every((asset) => asset.status === 200 || asset.status === 304),
   ).toBe(true);
 });
+
+test("dashboard service details return to their source and reopen at the top", async ({
+  page,
+}) => {
+  await fillOrder(page, { manual: true });
+  await save(page);
+  const source = "/?day=2026-10-03";
+  await page.goto(source);
+  const entry = page.locator('a[href^="/orders/"]').first();
+  await expect(entry).toBeVisible();
+  const href = await entry.getAttribute("href");
+  expect(new URL(href!, "http://localhost").searchParams.get("returnTo")).toBe(
+    source,
+  );
+  await entry.click();
+  await expect(page).toHaveURL(/\/orders\/[^?]+\?returnTo=/);
+  await expect(page.locator(".back-link").first()).toContainText("Panoramica");
+  await page.reload();
+  await page.locator(".back-link").last().click();
+  await expect(page).toHaveURL((url) => url.pathname + url.search === source);
+  await page.locator('a[href^="/orders/"]').first().click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+});
+
+test("new service entry preserves filtered source on cancel", async ({
+  page,
+}) => {
+  const source = "/orders?month=&view=ready";
+  await page.goto(source);
+  await page.locator('a[href^="/orders/new?"]').first().click();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("returnTo") === source,
+  );
+  await page.locator(".back-link").first().click();
+  await expect(page).toHaveURL((url) => url.pathname + url.search === source);
+});

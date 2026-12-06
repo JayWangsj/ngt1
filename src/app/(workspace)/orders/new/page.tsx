@@ -1,3 +1,4 @@
+import { orderReturnTarget } from "@/lib/order-return";
 import { db } from "@/lib/db";
 import { requireActor } from "@/lib/session";
 import { NewOrderWizard } from "@/components/new-order-form";
@@ -8,11 +9,12 @@ import { priceRuleViews } from "@/lib/price-rule-view";
 export default async function NewOrder({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string }>;
+  searchParams: Promise<{ type?: string; returnTo?: string }>;
 }) {
   const it = await getMessages();
   const actor = await requireActor();
   const query = await searchParams;
+  const source = orderReturnTarget(query.returnTo);
   const rules = await db.priceRule.findMany({
     where: { enabled: true },
     include: {
@@ -118,7 +120,16 @@ export default async function NewOrder({
   );
   return (
     <>
-      <BackButton href="/orders" label={it.nav.orders} />
+      <BackButton
+        href={source.href}
+        label={
+          source.customer
+            ? it.nav.customers
+            : source.dashboard
+              ? it.nav.dashboard
+              : it.nav.orders
+        }
+      />
       <PageHeader title={it.newOrder} description={it.ordersDescription} />
       <NewServiceOrder
         initialMode={query.type === "quick" ? "QUICK_SERVICE" : "REPAIR"}

@@ -238,13 +238,17 @@ export default async function Orders({
         actionNode={
           <div className="page-header-actions">
             <Button asChild>
-              <Link href="/orders/new">
+              <Link
+                href={`/orders/new?returnTo=${encodeURIComponent(returnTo)}`}
+              >
                 <Plus size={18} />
                 {it.quickService.repairMode}
               </Link>
             </Button>
             <Button asChild>
-              <Link href="/orders/new?type=quick">
+              <Link
+                href={`/orders/new?type=quick&returnTo=${encodeURIComponent(returnTo)}`}
+              >
                 <Plus size={18} />
                 {it.quickService.quickMode}
               </Link>

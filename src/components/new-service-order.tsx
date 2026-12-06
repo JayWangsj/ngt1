@@ -53,11 +53,13 @@ function validPrice(value: string) {
 }
 
 export function NewServiceOrder({
+  returnTo = "/orders",
   repairForm,
   customers,
   services,
   initialMode = "REPAIR",
 }: {
+  returnTo?: string;
   repairForm: ReactNode;
   customers: Customer[];
   services: Service[];
@@ -191,7 +193,11 @@ export function NewServiceOrder({
     setPending(false);
     if (!result.ok || !result.id)
       return setError(result.ok ? it.connectionError : result.error);
-    router.push(`/orders/${result.id}`);
+    router.push(
+      returnTo === "/orders"
+        ? `/orders/${result.id}`
+        : `/orders/${result.id}?returnTo=${encodeURIComponent(returnTo)}#top`,
+    );
   }
 
   return (
@@ -414,7 +420,7 @@ export function NewServiceOrder({
               <Button
                 type="button"
                 variant="cancel"
-                onClick={() => router.push("/orders")}
+                onClick={() => router.push(returnTo)}
               >
                 {it.cancel}
               </Button>

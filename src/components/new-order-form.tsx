@@ -205,6 +205,7 @@ function StepCard({
 }
 
 export function NewOrderWizard({
+  returnTo = "/orders",
   rules,
   faultOptions,
   customers,
@@ -212,6 +213,7 @@ export function NewOrderWizard({
   productCategories,
   owner,
 }: {
+  returnTo?: string;
   rules: RuleView[];
   faultOptions: FaultCatalogItem[];
   customers: CustomerOption[];
@@ -428,7 +430,11 @@ export function NewOrderWizard({
         paymentKind: "DEPOSIT",
       });
       if (!result.ok) return setError(result.error);
-      router.push(`/orders/${result.id}`);
+      router.push(
+        returnTo === "/orders"
+          ? `/orders/${result.id}`
+          : `/orders/${result.id}?returnTo=${encodeURIComponent(returnTo)}#top`,
+      );
     } catch {
       setError(it.connectionError);
     } finally {
@@ -935,7 +941,7 @@ export function NewOrderWizard({
               <Button
                 type="button"
                 variant="cancel"
-                onClick={() => router.push("/orders")}
+                onClick={() => router.push(returnTo)}
               >
                 {it.cancel}
               </Button>
