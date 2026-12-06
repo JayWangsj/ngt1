@@ -109,6 +109,7 @@ export function SelectDropdown({
   customValue = "",
   middleControl,
   creationControls = "always",
+  allowCreateWithMatches = false,
   preserveQueryOnClose = false,
   commitEmptyOnClose = false,
   clearable = false,
@@ -139,6 +140,7 @@ export function SelectDropdown({
   customValue?: string;
   middleControl?: ReactNode;
   creationControls?: "always" | "no-match";
+  allowCreateWithMatches?: boolean;
   preserveQueryOnClose?: boolean;
   commitEmptyOnClose?: boolean;
   clearable?: boolean;
@@ -187,7 +189,10 @@ export function SelectDropdown({
       .some((text) => text!.toLocaleLowerCase().includes(createNeedle)),
   );
   const canCreate =
-    !!createValue && !loading && !createMatches && !customDisabled;
+    !!createValue &&
+    !loading &&
+    (allowCreateWithMatches || !createMatches) &&
+    !customDisabled;
   const showCreationControls =
     creationControls === "always" ||
     (!!trimmedQuery && !loading && visible.length === 0);

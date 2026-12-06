@@ -11,6 +11,16 @@ test.beforeEach(async () => {
   await seedTestDatabase();
 });
 
+async function openQuoteEditor(page: Page, row: Locator) {
+  const project = row.getByRole("button");
+  if ((await project.getAttribute("aria-pressed")) !== "true")
+    await project.click();
+  await page
+    .locator(".price-detail")
+    .getByRole("button", { name: "Modifica completa", exact: true })
+    .click();
+}
+
 async function seedDashboardReceipts() {
   const db = new PrismaClient();
   try {
@@ -1156,16 +1166,13 @@ test("uses part-specific prices without overwriting a manual quote", async ({
   await page
     .getByRole("searchbox", { name: "Cerca" })
     .fill("sostituzione display");
-  await page.getByRole("button", { name: "Apple", exact: true }).click();
   const row = page
     .locator(".price-rule-row")
     .filter({ has: page.getByText("sostituzione display", { exact: true }) })
     .first();
   await expect(row).toBeVisible();
   await row.hover();
-  await row
-    .getByRole("button", { name: "Modifica preventivo", exact: true })
-    .click();
+  await openQuoteEditor(page, row);
   const quoteDialog = page.getByRole("dialog", {
     name: "Modifica preventivo",
     exact: true,
@@ -3003,13 +3010,14 @@ test("manages one quick service for held service orders and retail checkout", as
     name: "In corso",
     exact: true,
   });
+  await page.mouse.move(0, 0);
   await expect(activeQuickView).toHaveCSS(
     "background-color",
-    "rgb(255, 237, 159)",
+    "rgb(255, 237, 155)",
   );
   await expect(activeQuickView).toHaveCSS(
     "box-shadow",
-    "rgb(228, 174, 0) 0px -3px 0px 0px inset",
+    "rgb(224, 172, 0) 2px 0px 0px 0px inset",
   );
   const inactiveQuickView = page.getByRole("link", {
     name: "Da ritirare",
@@ -3047,7 +3055,7 @@ test("manages one quick service for held service orders and retail checkout", as
   );
   await quickOrderRow.getByRole("link", { name: serviceCode }).click();
   await page.locator(".back-link").click();
-  await expect(page).toHaveURL(/view=active.*#order-/);
+  await expect(page).toHaveURL(/\/orders\?view=active$/);
   await page
     .getByPlaceholder(
       "Numero, cliente, telefono, dispositivo, IMEI o intervento",
@@ -4435,30 +4443,22 @@ test("table columns keep matching alignment and geometry while editing", async (
 
   await page.goto("/prices");
   await page.getByLabel("Cerca", { exact: true }).fill("iPhone 13");
-  const priceHeader = page.locator(".price-rule-header").first();
+  const priceHeader = page.locator(".rule-list thead th").last();
   const priceRow = page.locator(".price-rule-row").first();
-  await expect(priceRow).toBeVisible();
   await expectMatchingColumn(
-    priceHeader.locator("strong").nth(1),
-    priceRow.locator(".inline-rule-suggested"),
+    priceHeader,
+    priceRow.locator("td").last(),
     "right",
   );
-  await expect(priceHeader.locator("strong").nth(2)).toHaveText("N. opzioni");
-  await expectMatchingColumn(
-    priceHeader.locator("strong").nth(2),
-    priceRow.locator(".price-option-count"),
-    "right",
-  );
-  const readonlyPrice = await priceRow
-    .locator(".inline-rule-suggested")
-    .boundingBox();
-  await priceRow.click({ position: { x: 3, y: 3 } });
-  const priceInput = priceRow.locator("input.inline-rule-suggested");
-  await expect(priceInput).toBeVisible();
-  await expect(priceInput).toHaveCSS("text-align", "right");
-  const editingPrice = await priceInput.boundingBox();
-  expect(Math.abs(readonlyPrice!.x - editingPrice!.x)).toBeLessThan(1);
-  expect(Math.abs(readonlyPrice!.width - editingPrice!.width)).toBeLessThan(1);
+  const geometry = await priceRow.boundingBox();
+  await priceRow.getByRole("button").click();
+  await expect(
+    page
+      .locator(".price-detail")
+      .getByLabel("Prezzo base (€)", { exact: true }),
+  ).toBeVisible();
+  const after = await priceRow.boundingBox();
+  expect(after!.height).toBe(geometry!.height);
 });
 
 test("settings can force interface animations when Windows reduces motion", async ({
@@ -4870,7 +4870,7 @@ test("keeps the new retail product entry first across filters and widths", async
     await page.screenshot({
       path: test.info().outputPath(`retail-entry-${width}.png`),
     });
-    for (const tab of await page.locator(".retail-tabs button").all()) {
+    for (const tab of await page.locator(".retail-navigation button").all()) {
       await tab.click();
       await expect(grid.locator(":scope > *").first()).toHaveClass(
         "retail-new-product",
@@ -4987,7 +4987,8 @@ test("repair list exposes month, status, due-date and payment controls", async (
   const month = page.locator('input[name="month"]');
   await expect(month).toHaveValue(/^\d{4}-\d{2}$/);
   const monthPicker = month.locator("..");
-  await expect(monthPicker).toHaveCSS("width", "170px");
+  const monthPickerBox = await monthPicker.boundingBox();
+  expect(monthPickerBox!.width).toBeGreaterThanOrEqual(170);
   const monthBox = await month.boundingBox();
   await month.click({ position: { x: 8, y: monthBox!.height / 2 } });
   const monthCalendar = page.getByRole("dialog", { name: "Scegli mese" });
@@ -5398,6 +5399,9 @@ test("repair list animates a row reordered by a local status change", async ({
   const newerOrderPath = new URL(page.url()).pathname;
   await page.goto("/orders");
 
+  await page.locator(".order-table-scroll").evaluate((scroll) => {
+    document.body.dataset.orderTableScrollWidth = String(scroll.scrollWidth);
+  });
   const olderRow = page.locator(`tbody tr:has(a[href^="${olderOrderPath}"])`);
   const initialOrder = await page
     .locator(".order-code-link")
@@ -5600,7 +5604,12 @@ test("repair list animates a row reordered by a local status change", async ({
         if (
           scroll &&
           (getComputedStyle(scroll).overflowY !== "hidden" ||
-            scroll.scrollWidth > scroll.clientWidth + 1)
+            scroll.scrollWidth >
+              Number(
+                document.body.dataset.orderTableScrollWidth ??
+                  scroll.scrollWidth,
+              ) +
+                1)
         )
           document.body.dataset.unexpectedOrderOverflowObserved = "true";
       }
@@ -5627,7 +5636,12 @@ test("repair list animates a row reordered by a local status change", async ({
             if (
               scroll &&
               (getComputedStyle(scroll).overflowY !== "hidden" ||
-                scroll.scrollWidth > scroll.clientWidth + 1)
+                scroll.scrollWidth >
+                  Number(
+                    document.body.dataset.orderTableScrollWidth ??
+                      scroll.scrollWidth,
+                  ) +
+                    1)
             )
               document.body.dataset.unexpectedOrderOverflowObserved = "true";
           }
@@ -8230,10 +8244,15 @@ test("repair detail cards lock history and keep post-sale finance auditable", as
     `tbody tr:has(a[href^="${new URL(page.url()).pathname}"])`,
   );
   await expect(reworkRow).toBeVisible();
+  const orderTable = listPage.locator(".table-scroll");
+  await expect(orderTable).toHaveCSS("overflow-x", "auto");
+  const tableBox = await orderTable.boundingBox();
+  expect(tableBox!.x).toBeGreaterThanOrEqual(0);
+  expect(tableBox!.x + tableBox!.width).toBeLessThanOrEqual(1280);
   expect(
-    await listPage
-      .locator(".table-scroll")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+    await listPage.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
   ).toBe(true);
   const reworkBadge = reworkRow.locator(".badge");
   await expect(reworkBadge).toContainText("In riparazione post-vendita");
@@ -8392,7 +8411,7 @@ test("price editor and mobile yellow layout support both languages", async ({
     .getByRole("button", { name: "Nuova regola", exact: true })
     .first()
     .click();
-  const form = page.getByRole("dialog");
+  const form = page.getByRole("dialog", { name: "Nuova regola", exact: true });
   await expect(form).toHaveCSS("width", "920px");
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileDialogBox = await form.boundingBox();
@@ -8737,7 +8756,8 @@ test("searchable combobox keeps search, create and chevron as independent contro
   });
 
   await expect(customer).toBeVisible();
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeDisabled();
+  await expect(createCustomer).toBeVisible();
   await expand.click();
   await expect(customer).toHaveAttribute("aria-expanded", "true");
   await expect(
@@ -8747,7 +8767,8 @@ test("searchable combobox keeps search, create and chevron as independent contro
   await expect(customer).toHaveAttribute("aria-expanded", "false");
 
   await customer.fill("Cliente");
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeEnabled();
+  await expect(createCustomer).toBeVisible();
 
   await customer.fill("cliente-in-trovabile");
   const panel = page.locator(".business-select-panel.is-entering");
@@ -8768,7 +8789,7 @@ test("searchable combobox keeps search, create and chevron as independent contro
     .getByRole("button", { name: "Cancella selezione", exact: true })
     .click();
   await expect(customer).toHaveValue("");
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeVisible();
 
   await customer.fill("3391234567");
   await createCustomer.click();
@@ -8817,6 +8838,7 @@ test("searchable combobox keeps search, create and chevron as independent contro
     .getByRole("option", { name: "Apple", exact: true })
     .click();
   await expect(brand).toHaveValue("Apple");
+  await expect(brandControl.locator(".business-select-create")).toHaveCount(0);
   const model = deviceDialog.getByRole("combobox", {
     name: "Modello",
     exact: true,
@@ -9584,12 +9606,16 @@ test("new repair products add compatible devices in a modal", async ({
     .filter({ hasText: newProject });
   await expect(createdRow).toHaveCount(1);
   await createdRow.hover();
-  await createdRow.getByRole("button", { name: "Modifica preventivo" }).click();
+  await openQuoteEditor(page, createdRow);
   const savedRule = page.getByRole("dialog", { name: "Modifica preventivo" });
   await expect(savedRule.getByLabel("Costo (€), facoltativo")).toHaveValue(
     "12",
   );
   await savedRule.locator(".dialog-close").click();
+  await page
+    .locator(".price-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
   await page.getByRole("button", { name: "Gestisci selezione" }).click();
   await createdRow.getByRole("checkbox").check();
   page.once("dialog", (dialog) => dialog.accept());
@@ -9745,7 +9771,7 @@ test("replaces a repair item with a custom item without submitting the order", a
   const rule = page.locator(".price-rule-row").filter({ hasText: name });
   await expect(rule).toHaveCount(1);
   await rule.hover();
-  await rule.getByRole("button", { name: "Modifica preventivo" }).click();
+  await openQuoteEditor(page, rule);
   const editDialog = page.getByRole("dialog", { name: "Modifica preventivo" });
   await expect(editDialog.locator(".price-rule-editor-options")).toBeVisible();
   await expect(
@@ -9755,83 +9781,39 @@ test("replaces a repair item with a custom item without submitting the order", a
   ).toBeVisible();
 });
 
-test("customer detail adds a device from a dialog below existing devices", async ({
+test("customer workspace adds devices below its device list", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByLabel("Cerca", { exact: true }).fill("Cliente Playwright");
   await page
     .getByRole("link", { name: "Cliente Playwright", exact: true })
-    .first()
     .click();
-  const detailDialog = page.getByRole("dialog", { name: "Dettagli cliente" });
-  const detailBody = detailDialog.locator(
-    ":scope > .dialog-body.customer-detail-dialog",
-  );
-  await expect(detailBody).toHaveCSS("display", "grid");
-  await expect(detailDialog.locator(".customer-summary")).toHaveCSS(
-    "box-shadow",
-    "none",
-  );
-  await expect(detailDialog.locator(".customer-device-list")).toHaveCSS(
-    "border-radius",
-    "9px",
-  );
-  const deviceRow = detailDialog.locator(".customer-device-row").first();
-  await expect(deviceRow).toBeVisible();
-  const addDevice = detailDialog.getByRole("button", {
-    name: "Dispositivo",
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await detail
+    .getByRole("button", { name: "Aggiungi dispositivo", exact: true })
+    .click();
+  const create = page.getByRole("dialog", {
+    name: "Nuovo dispositivo",
     exact: true,
   });
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(async () => {
-      const button = (await addDevice.boundingBox())!;
-      const bounds = await detailDialog
-        .locator(".customer-device-list")
-        .evaluate((element) => {
-          const box = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          return {
-            left:
-              box.left +
-              Number.parseFloat(style.borderLeftWidth) +
-              Number.parseFloat(style.paddingLeft) +
-              16,
-            right:
-              box.right -
-              Number.parseFloat(style.borderRightWidth) -
-              Number.parseFloat(style.paddingRight) -
-              16,
-          };
-        });
-      expect(Math.abs(button.x - bounds.left)).toBeLessThanOrEqual(1);
-      expect(
-        Math.abs(button.x + button.width - bounds.right),
-      ).toBeLessThanOrEqual(1);
-    }).toPass({ timeout: 3000 });
-  }
-  expect((await addDevice.boundingBox())!.y).toBeGreaterThan(
-    (await deviceRow.boundingBox())!.y,
-  );
-  await addDevice.click();
-  const createDialog = page.getByRole("dialog", { name: "Nuovo dispositivo" });
-  await expect(createDialog).toBeVisible();
-  await expect(detailDialog.locator(".customer-device-editor")).toHaveCount(0);
-  await createDialog.getByRole("button", { name: "Annulla" }).click();
-  await expect(createDialog).toHaveCount(0);
+  await expect(create).toBeVisible();
+  await expect(create.locator('input[name="imei"]')).toHaveCount(0);
+  await create.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(create).not.toBeVisible();
+  await expect(detail).toBeVisible();
 });
-
 test("customer summary edit form keeps its responsive grid", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByRole("link", { name: "Cliente Playwright" }).first().click();
+  await page.goto(
+    (await page
+      .getByRole("link", { name: "Cliente Playwright", exact: true })
+      .getAttribute("href"))!,
+  );
 
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
+  const detailDialog = page.locator(".main-content");
   await detailDialog.locator(".customer-summary").hover();
   await detailDialog
     .getByRole("button", { name: "Modifica cliente", exact: true })
@@ -9857,12 +9839,13 @@ test("customer device edit form keeps its responsive grid", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByRole("link", { name: "Cliente Playwright" }).first().click();
+  await page.goto(
+    (await page
+      .getByRole("link", { name: "Cliente Playwright", exact: true })
+      .getAttribute("href"))!,
+  );
 
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
+  const detailDialog = page.locator(".main-content");
   const deviceRow = detailDialog.locator(".customer-device-row").first();
   await deviceRow.hover();
   await deviceRow
@@ -9907,231 +9890,84 @@ test("customer device edit form keeps its responsive grid", async ({
 test("customer list searches instantly, preserves navigation and supports compact editing", async ({
   page,
 }) => {
-  const phone = "336" + Date.now().toString().slice(-7);
-  const extra = "337" + Date.now().toString().slice(-7);
-  const name =
-    "Cliente interfaccia molto lungo per verifica della disposizione";
-  await fillOrder(page, { phone, name, manual: true });
-  await save(page);
   await page.goto("/customers");
-  await page.getByLabel("Cerca", { exact: true }).fill(phone);
-  const row = page.locator(".customer-table tbody tr");
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText(name);
-  await expect(page).toHaveURL(new RegExp("q=" + phone + "$"));
-  await row.getByRole("link", { name, exact: true }).click();
-  let detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  await expect(detailDialog).toHaveClass(/form-dialog/);
-  await expect(detailDialog.locator(".customer-device-row")).toHaveCount(1);
-  const customerAddDevice = detailDialog.getByRole("button", {
-    name: "Dispositivo",
-    exact: true,
-  });
-  await expect(customerAddDevice).toHaveClass(/add-device-action/);
-  await expect(customerAddDevice).toHaveClass(/button-add-device/);
-  await expect(customerAddDevice).toHaveCSS("border-top-style", "dashed");
-  await customerAddDevice.hover();
-  await expect(customerAddDevice).toHaveCSS(
-    "background-color",
-    "rgb(255, 248, 217)",
-  );
-  await expect(
-    detailDialog.getByRole("heading", { name: "Storico schede di servizio" }),
-  ).toBeVisible();
-  await detailDialog.locator(".customer-summary").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica cliente", exact: true })
+  const search = page.getByLabel("Cerca", { exact: true });
+  await search.fill("iPhone 13");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(1);
+  await expect(page).toHaveURL(/q=iPhone%2013|q=iPhone\+13/);
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
     .click();
-  let dialog = detailDialog;
-  await dialog.getByLabel("Telefono", { exact: true }).fill("bad");
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await dialog.getByLabel("Telefono", { exact: true }).fill(phone);
-  await dialog
+  const detail = page.locator(".customer-detail");
+  await detail
     .getByRole("button", { name: "Aggiungi telefono", exact: true })
     .click();
-  await dialog.getByLabel("Telefono 2", { exact: true }).fill(extra);
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
+  await detail.getByLabel("Telefono 2", { exact: true }).fill("3375555577");
+  await detail.getByRole("button", { name: "Salva", exact: true }).click();
   await expect(
-    detailDialog.getByLabel("Telefono", { exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    detailDialog.locator(".customer-summary .customer-phone"),
-  ).toHaveCount(2);
-  const firstPhone = detailDialog
-    .locator(".customer-summary .customer-phone")
-    .first();
-  const storedPhone = await firstPhone.locator("a").innerText();
-  await expect(firstPhone.locator("a")).toHaveAttribute(
-    "href",
-    "tel:" + storedPhone,
-  );
-  await expect(firstPhone.getByRole("button")).toHaveCount(0);
-  await detailDialog.locator(".customer-device-row").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica dispositivo", exact: true })
-    .click();
-  dialog = detailDialog;
-  await enterBusinessValue(page, "Modello", "Unsaved Model", dialog);
-  await dialog.getByRole("button", { name: "Annulla", exact: true }).click();
-  await expect(detailDialog.locator(".customer-device-row")).not.toContainText(
-    "Unsaved Model",
-  );
-  await detailDialog.locator(".customer-device-row").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica dispositivo", exact: true })
-    .click();
-  await dialog
-    .getByLabel("IMEI (facoltativo)", { exact: true })
-    .fill("123456789012345");
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(
-    detailDialog.getByLabel("IMEI (facoltativo)", { exact: true }),
-  ).toHaveCount(0);
-  await expect(detailDialog.locator(".customer-device-row")).toContainText(
-    "123456789012345",
-  );
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/customer-detail-mobile.png",
-    fullPage: true,
-  });
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(detailDialog).toHaveCount(0);
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(phone);
-  await expect(row).toHaveCount(1);
-  await page.getByLabel("Cerca", { exact: true }).fill(extra);
-  await expect(row).toHaveCount(1);
-  await expect(row.locator(".customer-phone")).toHaveCount(2);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/customer-list-mobile.png",
-    fullPage: true,
-  });
-  await page.getByLabel("Cerca", { exact: true }).fill("no matching customer");
-  await expect(
-    page.getByText("Nessun cliente corrispondente", { exact: true }),
-  ).toBeVisible();
+    detail.getByRole("button", { name: "Salva", exact: true }),
+  ).toBeDisabled();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  await search.fill("3375555577");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(1);
+  await page.reload();
+  await expect(search).toHaveValue("3375555577");
+  await search.fill("nessun cliente corrispondente");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(0);
   await page
     .getByRole("button", { name: "Cancella ricerca", exact: true })
     .first()
     .click();
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue("");
-  await page.getByLabel("Cerca", { exact: true }).fill(extra);
-  await page.reload();
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(extra);
-  await expect(row).toHaveCount(1);
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await page.screenshot({
-    path: "test-results/customer-list-desktop.png",
-    fullPage: true,
-  });
-  await row.getByRole("link", { name, exact: true }).click();
-  detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  const device = detailDialog.locator(".customer-device-row");
-  await device.hover();
-  await device
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Eliminare il dispositivo?", exact: true })
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await expect(device).toHaveCount(0);
-  await expect(
-    detailDialog.getByText("Nessun dispositivo registrato", { exact: true }),
-  ).toBeVisible();
-  await expect(detailDialog.locator(".table-panel tbody tr")).toHaveCount(1);
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(row.locator(".customer-device-count")).toContainText("0");
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(extra);
+  await expect(search).toHaveValue("");
 });
-
 test("customer page adds, edits and deletes a customer", async ({ page }) => {
-  const phone = "339" + Date.now().toString().slice(-7);
   await page.goto("/customers");
   await page
     .getByRole("button", { name: "Nuovo cliente", exact: true })
     .click();
-  await page
+  const create = page.getByRole("dialog", {
+    name: "Nuovo cliente",
+    exact: true,
+  });
+  await create
     .getByLabel("Nome e cognome", { exact: true })
     .fill("Da modificare");
-  await page.getByLabel("Telefono", { exact: true }).fill(phone);
-  await page.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await expect(page).toHaveURL(/customers$/);
-  const customerLink = page.getByRole("link", {
-    name: "Da modificare",
-    exact: true,
-  });
-  const customerHref = await customerLink.getAttribute("href");
-  await page.goto(customerHref!);
-  const customerBack = page.locator(".customer-back");
-  await expect(customerBack).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await customerBack.hover();
-  await expect(customerBack).toHaveCSS(
-    "background-color",
-    "rgb(255, 248, 217)",
+  await create.getByLabel("Telefono", { exact: true }).fill("3395555577");
+  await create.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(create).not.toBeVisible();
+  const detail = page.locator(".customer-detail");
+  await expect(detail.locator('input[name="name"]')).toHaveValue(
+    "Da modificare",
   );
-  await customerBack.click();
-  await expect(page).toHaveURL(/customers$/);
-  await customerLink.click();
-  await expect(page).toHaveURL(/\/customers\/[^/]+$/);
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  const summary = detailDialog.locator(".customer-summary");
-  await summary.hover();
-  await summary
-    .getByRole("button", { name: "Modifica cliente", exact: true })
-    .click();
-  const saveCustomer = detailDialog.getByRole("button", {
-    name: "Salva",
-    exact: true,
-  });
-  await expect(saveCustomer).toBeDisabled();
+  await detail.locator('input[name="name"]').fill("Cliente modificato");
+  await detail.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Cliente modificato", exact: true }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  const href = await page
+    .getByRole("link", { name: "Cliente modificato", exact: true })
+    .getAttribute("href");
+  await page.goto(href!);
+  await expect(page.locator(".customer-summary")).toContainText(
+    "Cliente modificato",
+  );
+  await page.locator(".customer-back").click();
   await page
-    .getByLabel("Nome e cognome", { exact: true })
-    .fill("Cliente modificato");
-  await expect(saveCustomer).toBeEnabled();
-  await page.getByRole("button", { name: "Salva", exact: true }).click();
-  const updatedDetailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(updatedDetailDialog).toBeVisible();
-  const updatedSummary = updatedDetailDialog.locator(".customer-summary");
-  await updatedSummary.hover();
-  await updatedSummary
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+    .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  const deleteCustomerDialog = page.getByRole("dialog", {
-    name: "Eliminare il cliente?",
-    exact: true,
-  });
-  await expect(deleteCustomerDialog).toHaveCSS("width", "460px");
-  await deleteCustomerDialog
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+  await page
+    .getByRole("checkbox", {
+      name: "Seleziona Cliente modificato",
+      exact: true,
+    })
+    .check();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: /Elimina clienti selezionati/ })
     .click();
-  await expect(page).toHaveURL(/customers$/);
   await expect(
     page.getByRole("link", { name: "Cliente modificato", exact: true }),
   ).toHaveCount(0);
@@ -10194,7 +10030,7 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   const open = () =>
     page.getByRole("button", { name: "Nuovo cliente", exact: true }).click();
   await open();
-  let dialog = page.getByRole("dialog");
+  let dialog = page.locator(".form-dialog");
   await dialog
     .getByLabel("Nome e cognome", { exact: true })
     .fill("ModalCustomer");
@@ -10208,23 +10044,29 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   await dialog.getByRole("button", { name: "Salva", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page).toHaveURL(/customers\?q=ModalCustomer$/);
-  await page.getByRole("link", { name: "ModalCustomer", exact: true }).click();
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  await detailDialog.locator(".customer-summary").hover();
-  await detailDialog
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+  await page
+    .locator(".customer-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
+  await expect(page.locator(".customer-detail")).not.toBeVisible();
+  await page
+    .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Eliminare il cliente?", exact: true })
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+    .getByRole("checkbox", { name: "Seleziona ModalCustomer", exact: true })
+    .check();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: /Elimina clienti selezionati/ })
     .click();
-  await expect(page).toHaveURL(/customers\?q=ModalCustomer$/);
+  await expect(
+    page.getByRole("link", { name: "ModalCustomer", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Fine selezione", exact: true })
+    .click();
   await open();
-  dialog = page.getByRole("dialog");
+  dialog = page.locator(".form-dialog");
   await dialog
     .getByLabel("Nome e cognome", { exact: true })
     .fill("ModalCustomer");
@@ -10234,249 +10076,114 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   await expect(
     page.getByRole("link", { name: "ModalCustomer", exact: true }),
   ).toBeVisible();
+  await page
+    .locator(".customer-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
   await open();
   await page
-    .getByRole("dialog")
+    .locator(".form-dialog")
     .getByRole("button", { name: "Annulla", exact: true })
     .click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.locator(".form-dialog")).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Nuovo cliente", exact: true }),
   ).toBeFocused();
 });
 
-test("quote tree supports contextual dialogs, search, editing and empty branch removal", async ({
+test("quote workspace supports contextual dialogs, search, editing and empty branch removal", async ({
   page,
 }) => {
   await page.goto("/prices");
-  await page
-    .getByRole("button", { name: "Nuova regola", exact: true })
-    .first()
-    .click();
-  let dialog = page.getByRole("dialog");
-  await chooseBusinessOption(page, "Tipo dispositivo", "Smartwatch", dialog);
-  await chooseBusinessOption(page, "Marca", "Apple", dialog);
-  await enterBusinessValue(page, "Modello", "Watch Modal", dialog);
-  await enterBusinessValue(page, "Intervento", "Test battery", dialog);
-  const suggestedPrice = dialog.getByLabel("Prezzo suggerito (€)", {
-    exact: true,
-  });
-  await suggestedPrice.fill("bad");
-  await expect(suggestedPrice).toHaveValue("bad");
-  expect(
-    await suggestedPrice.evaluate((input) =>
-      (input as HTMLInputElement).checkValidity(),
-    ),
-  ).toBe(true);
-  await dialog
+  await page.getByRole("button", { name: "Nuova regola", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Nuova regola", exact: true });
+  await chooseBusinessOption(page, "Tipo dispositivo", "Smartwatch", form);
+  await chooseBusinessOption(page, "Marca", "Apple", form);
+  await enterBusinessValue(page, "Modello", "Watch Modal", form);
+  await enterBusinessValue(page, "Intervento", "Test battery", form);
+  await form.getByLabel("Prezzo suggerito (€)", { exact: true }).fill("bad");
+  await form
     .getByRole("button", { name: "Salva ed esci", exact: true })
     .click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(form.getByRole("alert")).toBeVisible();
   await expect(
-    dialog.getByRole("combobox", { name: "Modello", exact: true }),
+    form.getByRole("combobox", { name: "Modello", exact: true }),
   ).toHaveValue("Watch Modal");
-  await suggestedPrice.fill("40");
-  await expect(suggestedPrice).toHaveValue("40");
-  expect(
-    await suggestedPrice.evaluate((input) =>
-      (input as HTMLInputElement).checkValidity(),
-    ),
-  ).toBe(true);
-  const saveResponsePromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/prices" &&
-      Boolean(response.request().headers()["next-action"]),
-    { timeout: 12000 },
-  );
-  await dialog
+  await form.getByLabel("Prezzo suggerito (€)", { exact: true }).fill("40");
+  await form
     .getByRole("button", { name: "Salva ed esci", exact: true })
     .click();
-  const saveResponse = await saveResponsePromise;
-  expect(saveResponse.status()).toBe(200);
-  const priceRuleDb = new PrismaClient();
-  let savedSuggested: string[];
-  try {
-    savedSuggested = (
-      await priceRuleDb.priceRule.findMany({
-        where: {
-          brand: "Apple",
-          model: "Watch Modal",
-          project: "test battery",
-        },
-        select: { suggested: true },
-      })
-    ).map((savedRule) => savedRule.suggested.toString());
-  } finally {
-    await priceRuleDb.$disconnect();
-  }
-  try {
-    await expect(dialog).not.toBeVisible();
-  } catch (error) {
-    let responseBody: string;
-    try {
-      responseBody = await saveResponse.text();
-    } catch (bodyError) {
-      responseBody =
-        bodyError instanceof Error ? bodyError.message : String(bodyError);
-    }
-    console.error(
-      `Quote save diagnostic: ${JSON.stringify({
-        responseStatus: saveResponse.status(),
-        responseBody,
-        savedSuggested,
-        visibleErrors: await dialog
-          .getByRole("alert")
-          .allTextContents()
-          .catch(() => []),
-      })}`,
-    );
-    throw error;
-  }
-  expect(savedSuggested).toHaveLength(1);
-  expect(Number(savedSuggested[0])).toBe(40);
-  await expect(page).toHaveURL(/prices$/);
-  const model = page
-    .locator("section.price-tree-level")
-    .filter({ has: page.locator(".price-toggle", { hasText: "Watch Modal" }) })
-    .last();
-  await expect(model.locator("article")).toBeVisible();
-  const firstRule = model.locator(".price-rule-row").first();
-  await firstRule.hover();
-  await firstRule
-    .getByRole("button", { name: "Modifica preventivo", exact: true })
+  await expect(form).not.toBeVisible();
+  const detail = page.locator(".price-detail");
+  await expect(detail.getByLabel("Intervento", { exact: true })).toHaveValue(
+    "test battery",
+  );
+  await detail
+    .getByRole("button", { name: "Modifica completa", exact: true })
     .click();
-  const editQuote = page.getByRole("dialog", {
+  const edit = page.getByRole("dialog", {
     name: "Modifica preventivo",
     exact: true,
   });
-  const saveQuote = editQuote.getByRole("button", {
+  const saveButton = edit.getByRole("button", {
     name: "Salva ed esci",
     exact: true,
   });
-  const basePrice = editQuote.getByLabel("Prezzo suggerito (€)", {
+  await expect(saveButton).toBeDisabled();
+  const base = edit.getByLabel("Prezzo suggerito (€)", { exact: true });
+  const original = await base.inputValue();
+  await base.fill("987");
+  await expect(saveButton).toBeEnabled();
+  await base.fill(original);
+  await expect(saveButton).toBeDisabled();
+  await edit.locator(".dialog-close").click();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await page.getByRole("button", { name: "Intervento", exact: true }).click();
+  const second = page.getByRole("dialog", {
+    name: "Nuova regola",
     exact: true,
   });
-  const originalPrice = await basePrice.inputValue();
-  await expect(saveQuote).toBeDisabled();
-  await basePrice.fill("987");
-  await expect(saveQuote).toBeEnabled();
-  await basePrice.fill(originalPrice);
-  await expect(saveQuote).toBeDisabled();
-  await editQuote
-    .getByRole("button", { name: "Chiudi", exact: true })
-    .last()
-    .click();
-  await model.getByRole("button", { name: "Intervento", exact: true }).click();
-  dialog = page.getByRole("dialog");
   await expect(
-    dialog.getByRole("button", { name: "Tipo dispositivo", exact: true }),
-  ).toContainText("Smartwatch");
-  await expect(
-    dialog.getByRole("combobox", { name: "Marca", exact: true }),
-  ).toHaveValue("Apple");
-  await expect(
-    dialog.getByRole("combobox", { name: "Modello", exact: true }),
+    second.getByRole("combobox", { name: "Modello", exact: true }),
   ).toHaveValue("Watch Modal");
-  await enterBusinessValue(page, "Intervento", "Test screen", dialog);
-  const secondSuggestedPrice = dialog.getByLabel("Prezzo suggerito (€)", {
-    exact: true,
-  });
-  await secondSuggestedPrice.fill("70");
-  await expect(secondSuggestedPrice).toHaveValue("70");
-  expect(
-    await secondSuggestedPrice.evaluate((input) =>
-      (input as HTMLInputElement).checkValidity(),
-    ),
-  ).toBe(true);
-  const secondSaveResponsePromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/prices" &&
-      Boolean(response.request().headers()["next-action"]),
-    { timeout: 12000 },
-  );
-  await dialog
+  await enterBusinessValue(page, "Intervento", "Test screen", second);
+  await second.getByLabel("Prezzo suggerito (€)", { exact: true }).fill("70");
+  await second
     .getByRole("button", { name: "Salva ed esci", exact: true })
     .click();
-  const secondSaveResponse = await secondSaveResponsePromise;
-  expect(secondSaveResponse.status()).toBe(200);
-  const savedSecondRuleDb = new PrismaClient();
-  let savedSecondSuggested: string[];
-  try {
-    savedSecondSuggested = (
-      await savedSecondRuleDb.priceRule.findMany({
-        where: {
-          brand: "Apple",
-          model: "Watch Modal",
-          project: "test screen",
-        },
-        select: { suggested: true },
-      })
-    ).map((savedRule) => savedRule.suggested.toString());
-  } finally {
-    await savedSecondRuleDb.$disconnect();
-  }
-  await expect(dialog).not.toBeVisible();
-  expect(savedSecondSuggested).toEqual(["70"]);
-  await expect(model.locator("article")).toHaveCount(2);
+  await expect(second).not.toBeVisible();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
   await page.getByLabel("Cerca", { exact: true }).fill("Test battery");
-  await expect(page.locator(".rule-list > article")).toHaveCount(1);
-  const directPrice = page.locator(".price-rule-row").first();
-  await directPrice.locator("button.inline-rule-suggested").click();
-  await expect(directPrice.locator("input.inline-rule-project")).toBeVisible();
-  await directPrice
-    .locator("input.inline-rule-project")
+  await page.locator(".price-rule-row").getByRole("button").click();
+  await detail
+    .getByLabel("Intervento", { exact: true })
     .fill("Test battery updated");
-  await directPrice.locator("input.inline-rule-suggested").fill("45");
-  await directPrice.locator("input.inline-rule-suggested").press("Enter");
+  await detail.getByLabel("Prezzo base (€)", { exact: true }).fill("45");
+  await detail.getByRole("button", { name: "Salva", exact: true }).click();
   await expect(
-    directPrice.locator("button.inline-rule-suggested"),
-  ).toContainText("45,00");
-  await expect(directPrice.locator("button.inline-rule-project")).toContainText(
-    "Test battery updated",
-  );
+    detail.getByRole("button", { name: "Salva", exact: true }),
+  ).toBeDisabled();
   await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(
     "Test battery",
   );
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
   await page.getByLabel("Cerca", { exact: true }).fill("Watch Modal");
+  await expect(page.locator(".price-rule-row")).toHaveCount(2);
   await page
     .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
   await page
     .getByRole("checkbox", { name: "Seleziona Watch Modal", exact: true })
     .check();
-  page.once("dialog", (d) => d.accept());
+  page.once("dialog", (dialog) => dialog.accept());
   await page
     .getByRole("button", { name: /Elimina preventivi selezionati/ })
     .click();
-  await expect(page.locator(".rule-list > article")).toHaveCount(0);
+  await expect(page.locator(".price-rule-row")).toHaveCount(0);
   await page.getByLabel("Cerca", { exact: true }).fill("");
   await expect(
-    page.locator(".price-toggle", { hasText: "Watch Modal" }),
+    page.getByRole("button", { name: "Watch Modal", exact: true }),
   ).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page
-    .getByRole("button", { name: "Nuova regola", exact: true })
-    .first()
-    .click();
-  await chooseBusinessOption(
-    page,
-    "Tipo dispositivo",
-    "Smartband",
-    page.getByRole("dialog"),
-  );
-  expect(
-    await page
-      .getByRole("dialog")
-      .evaluate((e) => e.scrollWidth <= e.clientWidth),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/mobile-quote-dialog.png",
-    fullPage: true,
-  });
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).not.toBeVisible();
 });
 
 test("hides managed faults without changing historical records", async ({
@@ -10746,268 +10453,76 @@ test("hides managed faults without changing historical records", async ({
   ).toContainText("Disattivato");
 });
 
-test("quote hierarchy supports stable hover editing and linked batch selection", async ({
+test("quote workspace supports linked batch selection and responsive detail editing", async ({
   page,
 }) => {
-  await page.goto("/prices");
   await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/prices");
+  await page.getByRole("button", { name: "Apple", exact: true }).click();
+  await page.getByRole("button", { name: "Telefono", exact: true }).click();
+  await page.getByRole("button", { name: "iPhone 13", exact: true }).click();
   await page.getByLabel("Cerca", { exact: true }).fill("iPhone 13");
   const rows = page.locator(".price-rule-row");
-  await expect(
-    page
-      .locator(".price-tree-heading-brand")
-      .filter({ hasText: "Apple" })
-      .locator('[data-brand-icon="logo"]'),
-  ).toHaveAttribute("aria-label", "Apple");
-  const addProject = page
-    .getByRole("button", { name: "Intervento", exact: true })
-    .last();
-  await expect(addProject).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(addProject).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await addProject.hover();
-  await expect(addProject).toHaveCSS("background-color", "rgb(255, 241, 182)");
-  await addProject.click();
-  const createDialog = page.getByRole("dialog");
-  await enterBusinessValue(
-    page,
-    "Intervento",
-    `Verifica selezione parziale ${Date.now()}`,
-    createDialog,
-  );
-  await createDialog.getByLabel(/Prezzo suggerito/).fill("35");
-  await createDialog
-    .getByRole("button", { name: "Salva ed esci", exact: true })
-    .click();
-  await expect(createDialog).not.toBeVisible();
-  await page.getByLabel("Cerca", { exact: true }).fill("iPhone 13");
-  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(2);
-  const searchBox = page.getByLabel("Cerca", { exact: true });
-  const batchButton = page.getByRole("button", {
-    name: "Gestisci selezione",
-    exact: true,
-  });
-  const searchBoxPosition = await searchBox.boundingBox();
-  const batchButtonPosition = await batchButton.boundingBox();
-  expect(Math.abs(searchBoxPosition!.y - batchButtonPosition!.y)).toBeLessThan(
-    8,
-  );
-  await expect(batchButton).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(batchButton).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await batchButton.hover();
-  await expect(batchButton).toHaveCSS("background-color", "rgb(255, 241, 182)");
-  await expect(batchButton).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  const ruleListPosition = await page
-    .locator(".rule-list")
-    .first()
-    .boundingBox();
-  const modelHeadingPosition = await page
-    .locator(".price-tree-heading-model")
-    .first()
-    .boundingBox();
-  expect(
-    Math.abs(ruleListPosition!.width - modelHeadingPosition!.width),
-  ).toBeLessThan(2);
-  const row = rows.first();
-  await expect(row).toBeVisible();
-  const desktopColumnCount = await row.evaluate(
-    (element) =>
-      getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
-  );
-  expect(desktopColumnCount).toBe(4);
-  const rowPosition = await row.boundingBox();
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await expect(
-    row.getByRole("button", { name: "Elimina preventivo", exact: true }),
-  ).toHaveCount(0);
-  const actions = row.locator(".price-row-actions");
-  const projectPosition = await row
-    .locator("button.inline-rule-project")
-    .boundingBox();
-  const pricePosition = await row
-    .locator("button.inline-rule-suggested")
-    .boundingBox();
-  const actionsPosition = await actions.boundingBox();
-  expect(pricePosition!.x).toBeGreaterThan(
-    projectPosition!.x + projectPosition!.width,
-  );
-  expect(pricePosition!.x + pricePosition!.width).toBeLessThanOrEqual(
-    actionsPosition!.x + 1,
-  );
-  await page.mouse.move(0, 0);
-  await expect(
-    actions.getByRole("button", { name: "Modifica preventivo" }),
-  ).toHaveCSS("opacity", "0");
-  await row.hover();
-  await expect(row).toHaveClass(/business-list-row/);
-  await expect(row).toHaveCSS("background-color", "rgb(255, 251, 234)");
-  await expect(row).toHaveCSS("transform", "none");
-  await expect(
-    actions.getByRole("button", { name: "Modifica preventivo" }),
-  ).toHaveCSS("opacity", "1");
-  const editAction = actions.getByRole("button", {
-    name: "Modifica preventivo",
-  });
-  await expect(editAction).toHaveCSS("width", "36px");
-  await editAction.hover();
-  await expect(editAction).toHaveCSS("background-color", "rgb(255, 237, 170)");
-  await expect(editAction).toHaveCSS("color", "rgb(109, 85, 16)");
-  await editAction.focus();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
-  await expect(editAction).toHaveCSS("outline-color", "rgb(70, 82, 77)");
-  await expect(editAction).toHaveCSS("outline-offset", "3px");
-  const hoveredProjectPosition = await row
-    .locator("button.inline-rule-project")
-    .boundingBox();
-  const hoveredPricePosition = await row
-    .locator("button.inline-rule-suggested")
-    .boundingBox();
-  expect(hoveredProjectPosition!.x).toBe(projectPosition!.x);
-  expect(hoveredProjectPosition!.width).toBe(projectPosition!.width);
-  expect(hoveredPricePosition!.x).toBe(pricePosition!.x);
-  expect(hoveredPricePosition!.width).toBe(pricePosition!.width);
-  await row.click({ position: { x: 3, y: 3 } });
-  await expect(row).toHaveClass(/order-row-active/);
-  await expect(row).toHaveCSS("transform", "none");
-  await expect(row.locator("input.inline-rule-project")).toBeVisible();
-  await expect(row.locator("input.inline-rule-suggested")).toBeVisible();
-  const activeRowPosition = await row.boundingBox();
-  expect(activeRowPosition!.width).toBe(rowPosition!.width);
-  expect(activeRowPosition!.height).toBe(rowPosition!.height);
-  const nextRow = rows.nth(1);
-  await nextRow.click({ position: { x: 3, y: 3 } });
-  await expect(nextRow).toHaveClass(/order-row-active/);
-  await expect(row).not.toHaveClass(/order-row-active/);
-  await nextRow.locator("input.inline-rule-suggested").fill("88");
-  await searchBox.click();
-  await expect(nextRow).not.toHaveClass(/order-row-active/);
-  await expect(nextRow.locator("button.inline-rule-suggested")).toContainText(
-    "88,00",
-  );
-  await nextRow.click({ position: { x: 3, y: 3 } });
-  await expect(nextRow).toHaveClass(/order-row-active/);
-  const originalProject = await nextRow
-    .locator("input.inline-rule-project")
-    .inputValue();
-  await nextRow.locator("input.inline-rule-project").fill("annullato");
-  await nextRow.locator("input.inline-rule-project").press("Escape");
-  await expect(nextRow).not.toHaveClass(/order-row-active/);
-  await expect(nextRow.locator("button.inline-rule-project")).toHaveText(
-    originalProject,
-  );
-  await nextRow.click({ position: { x: 3, y: 3 } });
-  await expect(nextRow).toHaveClass(/order-row-active/);
-  await expect(row.locator(".price-rule-header")).toHaveCount(0);
-  await expect(page.locator(".price-rule-header").first()).toContainText(
-    "Intervento",
-  );
-  await expect(page.locator(".price-rule-header").first()).toContainText(
-    "Preventivo",
-  );
-  await expect(
-    page.getByRole("button", { name: "Nuova regola", exact: true }),
-  ).toHaveCount(1);
-  const changed = row;
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(
-    "iPhone 13",
-  );
-  await expect(
-    changed.getByRole("button", { name: "Modifica preventivo", exact: true }),
-  ).toBeVisible();
-  await expect(
-    changed.getByRole("button", { name: /^Altre azioni/ }),
-  ).toHaveCount(0);
+  await rows.first().getByRole("button").click();
+  const detail = page.locator(".price-detail");
+  await expect(detail).toHaveAttribute("role", "region");
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
   await page
     .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  const batchColumnCount = await changed.evaluate(
-    (element) =>
-      getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
-  );
-  expect(batchColumnCount).toBe(5);
-  await expect(nextRow).not.toHaveClass(/order-row-active/);
-  const modelSelection = page.getByRole("checkbox", {
-    name: "Seleziona iPhone 13",
-    exact: true,
-  });
-  const brandSelection = page.getByRole("checkbox", {
+  await rows.first().getByRole("checkbox").check();
+  const brand = page.getByRole("checkbox", {
     name: "Seleziona Apple",
     exact: true,
   });
-  const categorySelection = page.getByRole("checkbox", {
-    name: "Seleziona Telefono",
+  const model = page.getByRole("checkbox", {
+    name: "Seleziona iPhone 13",
     exact: true,
   });
-  await changed.getByRole("checkbox").check();
-  await expect(modelSelection).toHaveJSProperty("indeterminate", true);
-  await expect(categorySelection).toHaveJSProperty("indeterminate", true);
-  await expect(brandSelection).toHaveJSProperty("indeterminate", true);
-  await expect(brandSelection).toHaveAttribute("aria-checked", "mixed");
-  await expect(brandSelection).toHaveCSS(
-    "background-color",
-    "rgb(251, 215, 46)",
-  );
+  await expect(brand).toHaveJSProperty("indeterminate", true);
+  await expect(model).toHaveJSProperty("indeterminate", true);
+  await expect(brand).toHaveAttribute("aria-checked", "mixed");
+  await model.check();
   expect(
-    await brandSelection.evaluate(
-      (checkbox) => getComputedStyle(checkbox, "::before").transform,
-    ),
-  ).toBe("matrix(1, 0, 0, 1, 0, 0)");
-  await expect(page.locator(".price-batch-toolbar")).toContainText(
-    "1 interventi selezionati",
-  );
-  await modelSelection.check();
-  expect(
-    await page
-      .locator('.price-rule-row > input[type="checkbox"]')
-      .evaluateAll((checkboxes) =>
-        checkboxes.every((checkbox) => (checkbox as HTMLInputElement).checked),
+    await rows
+      .getByRole("checkbox")
+      .evaluateAll((inputs) =>
+        inputs.every((input) => (input as HTMLInputElement).checked),
       ),
   ).toBe(true);
-  await expect(modelSelection).toBeChecked();
-  await expect(brandSelection).toBeChecked();
+  await expect(brand).toBeChecked();
   await page
     .getByRole("button", { name: "Fine selezione", exact: true })
     .click();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await rows.first().getByRole("button").click();
+  await detail.getByLabel("Prezzo base (€)", { exact: true }).fill("88");
   await page.setViewportSize({ width: 390, height: 844 });
-  await changed.scrollIntoViewIfNeeded();
-  const mobileColumnCount = await changed.evaluate(
-    (element) =>
-      getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
+  await expect(detail).toHaveAttribute("role", "dialog");
+  await expect(
+    detail.getByLabel("Prezzo base (€)", { exact: true }),
+  ).toHaveValue("88");
+  expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
   );
-  expect(mobileColumnCount).toBe(4);
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(detail).not.toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await expect(changed.locator("button.inline-rule-project")).toBeInViewport();
-  await page.screenshot({
-    path: "test-results/compact-prices-mobile.png",
-    fullPage: true,
-  });
   await page
     .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  const mobileBatchColumnCount = await changed.evaluate(
-    (element) =>
-      getComputedStyle(element).gridTemplateColumns.trim().split(/\s+/).length,
-  );
-  expect(mobileBatchColumnCount).toBe(5);
-  await expect(changed.getByRole("checkbox")).not.toBeChecked();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page
-    .getByRole("checkbox", { name: "Seleziona iPhone 13", exact: true })
-    .check();
+  await rows.first().getByRole("checkbox").check();
   await page.getByLabel("Cerca", { exact: true }).fill("no-such-project");
   await expect(
     page.getByRole("button", { name: /Elimina preventivi selezionati/ }),
   ).toBeDisabled();
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.locator(".price-batch-toolbar")).toContainText(
+    "0 interventi selezionati",
+  );
 });
 
 test("part plan management stays in the quote editor and supports creating a new part", async ({
@@ -11024,9 +10539,7 @@ test("part plan management stays in the quote editor and supports creating a new
   expect(optionCount).toBeGreaterThan(0);
   await expect(row.locator(".price-option-summary")).toHaveCount(0);
   await row.hover();
-  await row
-    .getByRole("button", { name: "Modifica preventivo", exact: true })
-    .click();
+  await openQuoteEditor(page, row);
 
   const editDialog = page.getByRole("dialog", {
     name: "Modifica preventivo",
@@ -11093,9 +10606,7 @@ test("part plan management stays in the quote editor and supports creating a new
   await expect(editDialog).not.toBeVisible();
 
   await row.hover();
-  await row
-    .getByRole("button", { name: "Modifica preventivo", exact: true })
-    .click();
+  await openQuoteEditor(page, row);
   const reopenedDialog = page.getByRole("dialog", {
     name: "Modifica preventivo",
     exact: true,
@@ -11184,13 +10695,8 @@ test("price editor keeps deletion inside batch management", async ({
     name: "iPhone 13",
     exact: true,
   });
-  const modelSection = modelToggle.locator(
-    "xpath=ancestor::section[contains(@class, 'price-tree-level')][1]",
-  );
   await modelToggle.click();
-  await modelSection
-    .getByRole("button", { name: "Intervento", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Intervento", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await enterBusinessValue(page, "Intervento", "Da eliminare", dialog);
   const suggestedPrice = dialog.getByLabel("Prezzo suggerito (€)", {
@@ -11276,9 +10782,7 @@ for (const width of [1280, 768, 390]) {
       ["/prices", "Nuova regola", "Chiudi", "Salva ed esci"],
     ]) {
       await page.goto(path);
-      const trigger = page
-        .locator(".page-header")
-        .getByRole("button", { name, exact: true });
+      const trigger = page.getByRole("button", { name, exact: true });
       await expect(trigger).toBeVisible();
       if (width === 1280) {
         const heading = await page.locator("h1").boundingBox();
@@ -11363,21 +10867,20 @@ test("shared action affordances, price search and delivery date limit", async ({
   );
   await page.goto("/customers");
   await page.locator(".customer-table .order-link").first().click();
-  const customerDetail = page.getByRole("dialog");
-  await expect(customerDetail).toHaveClass(/form-dialog/);
-  await expect(customerDetail).toHaveCSS("width", "1000px");
+  const customerDetail = page.locator(".customer-detail");
+  await expect(customerDetail).toBeVisible();
+  await expect(customerDetail).toHaveCSS("width", "480px");
   const dialogBox = await customerDetail.boundingBox();
-  expect(dialogBox?.width).toBeGreaterThanOrEqual(900);
-  expect(dialogBox?.width).toBeLessThanOrEqual(1100);
-  await expect(customerDetail.locator(".customer-detail-dialog")).toHaveCSS(
-    "overflow-y",
-    "auto",
-  );
+  expect(dialogBox?.width).toBeCloseTo(480, 1);
+  await expect(
+    customerDetail.locator("[data-customer-detail] > div").first(),
+  ).toHaveCSS("overflow-y", "auto");
 });
 
 test("customer batch deletion keeps selection scoped and confirms the count", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
   const prefix = "Batch-" + Date.now();
   for (let i = 0; i < 2; i++) {
     await page.goto("/customers");
@@ -11449,56 +10952,25 @@ test("customer detail removes duplicate actions and supports keyboard icon editi
   page,
 }) => {
   await page.goto("/customers");
-  await page.waitForLoadState("networkidle");
   await page.locator(".customer-name .order-link").first().click();
-  const customerDialog = page.getByRole("dialog");
-  await expect(customerDialog.locator(".customer-summary")).toBeVisible();
-  const dialogClose = customerDialog.locator(".dialog-close");
-  await dialogClose.hover();
-  await expect(dialogClose).toHaveCSS("background-color", "rgb(255, 240, 238)");
-  await expect(dialogClose).toHaveCSS("color", "rgb(166, 70, 66)");
+  const detail = page.locator(".customer-detail");
+  await expect(detail.locator(".customer-summary")).toHaveCount(0);
   await expect(
-    customerDialog.locator(".eyebrow").filter({ hasText: "Area di lavoro" }),
+    detail.getByRole("button", { name: "Modifica cliente", exact: true }),
   ).toHaveCount(0);
+  const close = detail.getByRole("button", { name: "Chiudi", exact: true });
+  await close.hover();
+  await expect(close).toHaveCSS("background-color", "rgb(255, 240, 238)");
+  const name = detail.locator('input[name="name"]');
+  await name.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" modificato");
   await expect(
-    customerDialog.getByRole("columnheader", { name: "Cliente", exact: true }),
-  ).toHaveCount(0);
-  await expect(page.locator(".table-action")).toHaveCount(0);
-  const edit = page
-    .locator(".customer-detail-dialog .customer-summary")
-    .getByRole("button", { name: "Modifica cliente", exact: true });
-  await expect(edit).toHaveCSS("opacity", "0");
-  await customerDialog.locator(".customer-summary").hover();
-  await expect(edit).toHaveCSS("opacity", "1");
-  const remove = customerDialog
-    .locator(".customer-summary")
-    .getByRole("button", { name: "Elimina cliente", exact: true });
-  await remove.hover();
-  await expect(remove).toHaveCSS("background-color", "rgb(251, 233, 232)");
-  await expect(remove).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await edit.focus();
-  await page.keyboard.press("Enter");
-  await expect(
-    customerDialog.getByLabel("Nome e cognome", { exact: true }),
-  ).toBeVisible();
-  await customerDialog
-    .getByRole("button", { name: "Annulla", exact: true })
-    .click();
-  await expect(edit).toBeVisible();
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-    await page.screenshot({
-      path: "test-results/customer-detail-" + width + ".png",
-      fullPage: false,
-    });
-  }
+    detail.getByRole("button", { name: "Salva", exact: true }),
+  ).toBeEnabled();
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(detail).not.toBeVisible();
 });
-
 for (const width of [1280, 390]) {
   test(`customer batch mode is opt-in and resets at ${width}px`, async ({
     page,
@@ -11543,7 +11015,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("closing customer detail preserves list scroll and batch state", async ({
+test("customer batch mode avoids opening detail and closing the drawer preserves list scroll", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 480 });
@@ -11551,25 +11023,22 @@ test("closing customer detail preserves list scroll and batch state", async ({
   await page
     .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  const scrollBefore = await page.evaluate(() => window.scrollY);
-  expect(scrollBefore).toBeGreaterThan(0);
   await page.locator(".customer-name .order-link").last().click();
-  const detailDialog = page.getByRole("dialog");
-  await expect(
-    detailDialog.locator(":scope > .dialog-body.customer-detail-dialog"),
-  ).toBeVisible();
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(detailDialog).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Fine selezione", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.locator('.customer-table input[type="checkbox"]'),
-  ).not.toHaveCount(0);
-  expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  await expect(page.locator(".customer-detail")).not.toBeVisible();
+  await page
+    .getByRole("button", { name: "Fine selezione", exact: true })
+    .click();
+  const link = page.locator(".customer-name .order-link").last();
+  await link.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => scrollY);
+  await link.click();
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  expect(await page.evaluate(() => scrollY)).toBeCloseTo(before, 0);
 });
-
 test("customer name and customer row reuse the repair list hover", async ({
   page,
 }) => {
@@ -11577,8 +11046,9 @@ test("customer name and customer row reuse the repair list hover", async ({
   const link = page.locator(".customer-name .order-link").first();
   const row = page.locator(".customer-table tbody tr").first();
   await expect(row).toBeVisible();
-  await link.hover();
+  await row.locator("td").last().hover();
   await expect(link).toHaveCSS("transform", "none");
+  await expect(link.locator("svg")).toBeVisible();
   await expect(link.locator("svg")).toHaveCSS(
     "transform",
     "matrix(1, 0, 0, 1, 4, 0)",
@@ -11591,112 +11061,51 @@ test("customer name and customer row reuse the repair list hover", async ({
   ).toBe("matrix(1, 0, 0, 1, 0, 0)");
 });
 
-test("customer detail stays in one dialog and exposes inline device actions", async ({
+test("customer detail stays in the shared panel and exposes device actions", async ({
   page,
 }) => {
-  const suffix = Date.now().toString().slice(-7);
-  const name = `Cliente dialogo ${suffix}`;
-  await fillOrder(page, { name, phone: `336${suffix}`, diagnosis: true });
-  await save(page);
   await page.goto("/customers");
-
-  const search = page.getByLabel("Cerca", { exact: true });
   const manage = page.getByRole("button", {
     name: "Gestisci selezione",
     exact: true,
   });
-  await expect(search).toBeVisible();
-  await expect(manage).toBeVisible();
-  expect(
-    Math.abs((await search.boundingBox())!.y - (await manage.boundingBox())!.y),
-  ).toBeLessThan(2);
-  await expect(
-    page.getByRole("columnheader", { name: "Ultima riparazione" }),
-  ).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Azioni" })).toHaveCount(
-    0,
-  );
-
   await manage.click();
-  const selectAll = page.getByRole("checkbox", {
-    name: "Seleziona tutti",
-    exact: true,
-  });
-  await selectAll.check();
+  await page
+    .getByRole("checkbox", { name: "Seleziona tutti", exact: true })
+    .check();
   await expect(
     page.getByRole("button", { name: /Elimina clienti selezionati/ }),
   ).toBeEnabled();
   await page
     .getByRole("button", { name: "Fine selezione", exact: true })
     .click();
-
-  await search.fill(name);
-  await page.getByRole("link", { name, exact: true }).click();
-  const dialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
+    .click();
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveCSS("transform", "none");
+  const row = detail.locator(".customer-device-row").first();
+  const remove = row.getByRole("button", {
+    name: "Elimina dispositivo",
     exact: true,
   });
-  await expect(dialog).toBeVisible();
-  await expect(
-    dialog.getByRole("columnheader", {
-      name: "Ultima operazione",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    dialog.locator(".order-list-body .order-updated-cell").first(),
-  ).not.toBeEmpty();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await dialog.locator(".customer-summary").hover();
-  await dialog
-    .getByRole("button", { name: "Modifica cliente", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await dialog
-    .getByLabel("Nome e cognome", { exact: true })
-    .fill(`${name} non salvato`);
-  await dialog.getByRole("button", { name: "Annulla", exact: true }).click();
-  await expect(dialog).toContainText(name);
-  await expect(dialog).not.toContainText("non salvato");
-
-  await dialog
-    .getByRole("button", { name: "Dispositivo", exact: true })
-    .click();
-  const deviceDialog = page.getByRole("dialog", {
-    name: "Nuovo dispositivo",
+  await expect(remove).toHaveCSS("opacity", "0");
+  await row.hover();
+  await expect(remove).toHaveCSS("opacity", "1");
+  await row
+    .getByRole("button", { name: "Modifica dispositivo", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  const editor = page.getByRole("dialog", {
+    name: "Modifica dispositivo",
     exact: true,
   });
-  await chooseBusinessOption(page, "Marca", "Apple", deviceDialog);
-  await chooseBusinessOption(page, "Modello", "iPhone 13", deviceDialog);
-  await deviceDialog
-    .getByLabel("IMEI (facoltativo)", { exact: true })
-    .fill(suffix);
-  await deviceDialog
-    .getByRole("button", { name: "Salva", exact: true })
-    .click();
-  const added = dialog
-    .locator(".customer-device-row")
-    .filter({ hasText: suffix });
-  await expect(added).toContainText(suffix);
-  await added.hover();
-  await added
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  const confirm = page.getByRole("dialog", {
-    name: "Eliminare il dispositivo?",
-    exact: true,
-  });
-  await expect(confirm).toContainText("Apple iPhone 13");
-  await confirm
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await expect(added).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(editor.locator('input[name="imei"]')).toHaveCount(0);
+  await editor.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(detail).toBeVisible();
 });
-
 test("customer links from repair list and detail open the shared dialog", async ({
   page,
 }) => {

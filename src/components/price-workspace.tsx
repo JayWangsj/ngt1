@@ -1,0 +1,753 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Plus } from "lucide-react";
+import { deleteRulesAction, updatePriceRuleFieldsAction } from "@/app/actions";
+import { categories, type Category } from "@/lib/catalog";
+import { cents, money } from "@/lib/domain";
+import { groupPriceRules, pricePath } from "@/lib/options";
+import { focusWithoutScrolling } from "@/lib/comfortable-scroll";
+import { FormDialog, PriceRuleOptions, RuleForm, type RuleView } from "./forms";
+import { useDetailDraftGuard } from "./detail-draft-guard";
+import { useLanguage, useMessages } from "./language";
+import { BatchControls } from "./ui/batch-controls";
+import { Button } from "./ui/button";
+import { DialogCloseButton } from "./ui/dialog-close-button";
+import styles from "./price-workspace.module.css";
+import controls from "./price-list-controls.module.css";
+import { DeviceNavigationRow, navigationPanelId } from "./device-navigation";
+import { WorkspaceDetails } from "./workspace-details";
+import navigationStyles from "./device-navigation.module.css";
+
+type RepairProduct = {
+  id: string;
+  name: string;
+  category: string;
+  stockQuantity: number;
+  costPrice: string;
+};
+type Detail = { rule: RuleView; project: string; suggested: string };
+export function PriceList({
+  rules,
+  repairProducts,
+}: {
+  rules: RuleView[];
+  repairProducts: RepairProduct[];
+}) {
+  const it = useMessages();
+  const { locale } = useLanguage();
+  const router = useRouter();
+  const [path, setPath] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const detailOpen = Boolean(selectedId && detail);
+  const [modal, setModal] = useState<
+    { kind: "create"; initial: Partial<RuleView> } | { kind: "edit" } | null
+  >(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [optionBusy, setOptionBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [target, setTarget] = useState<{
+    id: string;
+    previous: RuleView[];
+    navigate: boolean;
+  } | null>(null);
+  const [trigger, setTrigger] = useState<HTMLElement | null>(null);
+  const saving = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
+  const reveal = useRef("");
+  const groups = groupPriceRules(rules);
+  const searching = Boolean(query.trim());
+  const matches = groupPriceRules(rules, query).flatMap((brand) =>
+    brand.categories.flatMap((category) =>
+      category.models.flatMap((model) => model.rules),
+    ),
+  );
+  const visible = searching
+    ? matches
+    : matches.filter(
+        (rule) =>
+          (!path.length ||
+            rule.brand.trim().toLowerCase() === path[0].trim().toLowerCase()) &&
+          (path.length < 2 || rule.category === path[1]) &&
+          (path.length < 3 ||
+            rule.model.trim().toLowerCase() === path[2].trim().toLowerCase()),
+      );
+  const visibleIds = visible.map((rule) => rule.id);
+  const selectedIds = selected.filter((id) => visibleIds.includes(id));
+  const busy = pending || optionBusy;
+  const dirty = Boolean(
+    detailOpen &&
+    detail &&
+    (detail.project !== detail.rule.project ||
+      detail.suggested !== detail.rule.suggested),
+  );
+  const serverRule = detail && rules.find((rule) => rule.id === detail.rule.id);
+  const activeRule = detail
+    ? {
+        ...(serverRule || detail.rule),
+        project: detail.rule.project,
+        suggested: detail.rule.suggested,
+      }
+    : null;
+  const categoryLabel = (category: string) =>
+    categories[category as Category]?.[locale === "zh" ? 1 : 0] ?? category;
+  const scopeLabel = searching
+    ? it.inventory.searchResults
+    : path
+        .map((value, index) =>
+          index === 1 ? categoryLabel(value) : value || it.generic,
+        )
+        .join(" / ") || it.priceWorkspace.all;
+
+  function select(rule: RuleView) {
+    setSelectedId(rule.id);
+    setTarget(null);
+    setTrigger(document.activeElement as HTMLElement | null);
+    setDetail({ rule, project: rule.project, suggested: rule.suggested });
+    setError("");
+    setSaved(false);
+  }
+  function close(restoreFocus = false) {
+    setSelectedId("");
+    setTarget(null);
+    setError("");
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            project: current.rule.project,
+            suggested: current.rule.suggested,
+          }
+        : null,
+    );
+    if (restoreFocus)
+      focusWithoutScrolling(
+        trigger?.isConnected && !trigger.closest("[inert]")
+          ? trigger
+          : document.querySelector<HTMLElement>(".price-list-heading"),
+      );
+  }
+  function toggleProject(rule: RuleView, button: HTMLButtonElement | null) {
+    if (busy || batchMode) return;
+    request(() => {
+      if (selectedId === rule.id) close(true);
+      else {
+        button?.focus({ preventScroll: true });
+        select(rule);
+      }
+    });
+  }
+  async function save(): Promise<boolean> {
+    if (!detail || saving.current) return false;
+    saving.current = true;
+    setPending(true);
+    setError("");
+    try {
+      const project = detail.project.trim();
+      const suggested = detail.suggested.trim();
+      const result = await updatePriceRuleFieldsAction(detail.rule.id, {
+        project,
+        suggested,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return false;
+      }
+      const rule = { ...detail.rule, project, suggested };
+      setDetail({ rule, project, suggested });
+      setSaved(true);
+      router.refresh();
+      return true;
+    } catch {
+      setError(it.connectionError);
+      return false;
+    } finally {
+      saving.current = false;
+      setPending(false);
+    }
+  }
+  const { request, confirmation } = useDetailDraftGuard({
+    dirty,
+    busy,
+    save,
+    discard: () => {
+      setDetail((current) =>
+        current
+          ? {
+              ...current,
+              project: current.rule.project,
+              suggested: current.rule.suggested,
+            }
+          : null,
+      );
+    },
+  });
+  const targetRule =
+    target && target.previous !== rules
+      ? rules.find((rule) => rule.id === target.id)
+      : null;
+  if (targetRule) {
+    if (target?.navigate) {
+      setQuery("");
+      setSelected([]);
+      setPath([targetRule.brand, targetRule.category, targetRule.model]);
+      setExpanded([
+        pricePath(targetRule.brand),
+        pricePath(targetRule.brand, targetRule.category),
+      ]);
+    }
+    setSelectedId(targetRule.id);
+    setDetail({
+      rule: targetRule,
+      project: targetRule.project,
+      suggested: targetRule.suggested,
+    });
+    setTarget(null);
+    setSaved(true);
+  }
+  useEffect(() => {
+    if (!detailOpen || reveal.current !== selectedId) {
+      reveal.current = "";
+      return;
+    }
+    if (!reveal.current) return;
+    const element = list.current?.querySelector(
+      '[data-price-rule="' + reveal.current + '"]',
+    );
+    if (element) {
+      element.scrollIntoView({ block: "nearest" });
+      reveal.current = "";
+    }
+  }, [rules, detailOpen, selectedId]);
+  function navigate(next: string[], expandKey?: string) {
+    request(() => {
+      if (expandKey)
+        setExpanded((current) =>
+          current.includes(expandKey) ? current : [...current, expandKey],
+        );
+      setPath(next);
+      setQuery("");
+      setSelected([]);
+      close();
+    });
+  }
+  function toggle(key: string) {
+    setExpanded((current) =>
+      current.includes(key)
+        ? current.filter((value) => value !== key)
+        : [...current, key],
+    );
+  }
+  function updateSelection(ids: string[], checked: boolean) {
+    setSelected((current) =>
+      checked
+        ? [...new Set([...current, ...ids])]
+        : current.filter((id) => !ids.includes(id)),
+    );
+  }
+  function navigation(
+    key: string,
+    label: string,
+    next: string[],
+    ids: string[],
+    expandable = false,
+    brand?: string,
+  ) {
+    const affected = ids.filter((id) => visibleIds.includes(id));
+    return (
+      <DeviceNavigationRow
+        label={label}
+        active={!searching && pricePath(...path) === key}
+        brand={brand}
+        expanded={expandable ? expanded.includes(key) : undefined}
+        groupId={expandable ? navigationPanelId(key) : undefined}
+        onToggle={expandable ? () => toggle(key) : undefined}
+        onSelect={() => navigate(next, expandable ? key : undefined)}
+        selection={
+          batchMode ? (
+            <GroupCheckbox
+              label={it.selectOption + " " + label}
+              ids={affected}
+              selected={selected}
+              disabled={pending || !affected.length}
+              onChange={updateSelection}
+            />
+          ) : undefined
+        }
+      />
+    );
+  }
+  async function remove() {
+    if (!selectedIds.length || !window.confirm(it.deleteConfirm)) return;
+    setPending(true);
+    setError("");
+    try {
+      const result = await deleteRulesAction(selectedIds);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setSelected([]);
+      setPath([]);
+      setSelectedId("");
+      setDetail(null);
+      router.refresh();
+    } catch {
+      setError(it.connectionError);
+    } finally {
+      setPending(false);
+    }
+  }
+  function create(initial: Partial<RuleView>) {
+    request(() => {
+      setSaved(false);
+      setModal({ kind: "create", initial });
+    });
+  }
+  return (
+    <section className={styles.main} inert={optionBusy}>
+      <header className="page-header">
+        <div>
+          <div className="eyebrow">{it.workspace}</div>
+          <h1>{it.nav.prices}</h1>
+          <p>{it.priceDescription}</p>
+        </div>
+        <Button
+          aria-label={it.newRule}
+          disabled={pending}
+          onClick={() => create({})}
+        >
+          <Plus size={18} />
+          {it.newRuleAction}
+        </Button>
+      </header>
+      <div className={`filters price-filters ${styles.filters}`}>
+        <input
+          type="search"
+          aria-label={it.search}
+          placeholder={it.priceSearch}
+          value={query}
+          disabled={pending}
+          onChange={(event) => {
+            const value = event.target.value;
+            request(() => {
+              setQuery(value);
+              setSelected([]);
+              close();
+            });
+          }}
+        />
+        <div
+          className={`${controls.batchToolbar} ${batchMode ? controls.active : ""} price-batch-toolbar catalog-toolbar`}
+        >
+          <BatchControls
+            active={batchMode}
+            pending={pending}
+            selectedCount={selectedIds.length}
+            hasItems={visible.length > 0}
+            manageLabel={it.batchManage}
+            selectedLabel={it.selectedPriceItems.replace(
+              "{count}",
+              String(selectedIds.length),
+            )}
+            selectAllLabel={it.selectAll}
+            showSelectAll
+            deleteLabel={it.deleteSelected}
+            finishLabel={it.finishBatch}
+            onStart={() =>
+              request(() => {
+                close();
+                setBatchMode(true);
+                setSelected([]);
+              })
+            }
+            onSelectAll={() => setSelected(visibleIds)}
+            onDelete={remove}
+            onFinish={() => {
+              setBatchMode(false);
+              setSelected([]);
+            }}
+          />
+        </div>
+      </div>
+      {saved && (
+        <p role="status" className="message success">
+          {it.saved}
+        </p>
+      )}
+      {error && !detail && (
+        <p role="alert" className="message error">
+          {error}
+        </p>
+      )}
+      <div className={styles.workspace} data-workspace-layout>
+        <nav
+          className={navigationStyles.navigation}
+          aria-label={it.priceWorkspace.navigation}
+        >
+          {navigation(pricePath(), it.priceWorkspace.all, [], visibleIds)}
+          {groups.map((brand) => (
+            <div key={brand.key}>
+              {navigation(
+                brand.key,
+                brand.brand || it.generic,
+                [brand.brand],
+                brand.categories.flatMap((category) =>
+                  category.models.flatMap((model) =>
+                    model.rules.map((rule) => rule.id),
+                  ),
+                ),
+                true,
+                brand.brand,
+              )}
+              <div
+                id={navigationPanelId(brand.key)}
+                hidden={!expanded.includes(brand.key)}
+                className={navigationStyles.level}
+              >
+                {brand.categories.map((category) => (
+                  <div key={category.key}>
+                    {navigation(
+                      category.key,
+                      categoryLabel(category.category),
+                      [brand.brand, category.category],
+                      category.models.flatMap((model) =>
+                        model.rules.map((rule) => rule.id),
+                      ),
+                      true,
+                    )}
+                    <div
+                      id={navigationPanelId(category.key)}
+                      hidden={!expanded.includes(category.key)}
+                      className={navigationStyles.level}
+                    >
+                      {category.models.map((model) => (
+                        <div key={model.key}>
+                          {navigation(
+                            model.key,
+                            model.model || it.generic,
+                            [brand.brand, category.category, model.model],
+                            model.rules.map((rule) => rule.id),
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
+        <WorkspaceDetails
+          open={detailOpen}
+          width={420}
+          titleId="price-detail-title"
+          busy={busy}
+          className="price-detail"
+          onRequestClose={() => request(() => close(true))}
+          list={
+            <div className={styles.list} ref={list}>
+              <p className={styles.breadcrumb}>{scopeLabel}</p>
+              <div className={styles.listHeading}>
+                <h2 className="price-list-heading" tabIndex={-1}>
+                  {it.priceWorkspace.projects}
+                </h2>
+                <span>{visible.length}</span>
+              </div>
+              {visible.length ? (
+                <table className={`${styles.table} rule-list`}>
+                  <thead>
+                    <tr>
+                      {batchMode && (
+                        <th className={styles.selection}>
+                          <GroupCheckbox
+                            label={it.selectAll}
+                            ids={visibleIds}
+                            selected={selected}
+                            disabled={pending}
+                            onChange={updateSelection}
+                          />
+                        </th>
+                      )}
+                      <th>{it.project}</th>
+                      <th className={styles.price}>
+                        {it.priceWorkspace.basePrice}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((rule) => (
+                      <tr
+                        key={rule.id}
+                        data-price-rule={rule.id}
+                        className={`price-rule-row business-list-row${selectedId === rule.id ? " order-row-active" : ""}`}
+                        onClick={(event) =>
+                          toggleProject(
+                            rule,
+                            event.currentTarget.querySelector("button"),
+                          )
+                        }
+                      >
+                        {batchMode && (
+                          <td className={styles.selection}>
+                            <input
+                              type="checkbox"
+                              aria-label={`${it.selectOption} ${rule.project} ${rule.brand} ${rule.model}`}
+                              checked={selected.includes(rule.id)}
+                              disabled={pending}
+                              onChange={(event) =>
+                                updateSelection([rule.id], event.target.checked)
+                              }
+                            />
+                          </td>
+                        )}
+                        <td>
+                          <button
+                            type="button"
+                            className={styles.projectButton}
+                            disabled={pending || batchMode}
+                            aria-pressed={selectedId === rule.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleProject(rule, event.currentTarget);
+                            }}
+                          >
+                            <strong>{rule.project}</strong>
+                            {(searching || path.length < 3) && (
+                              <small>
+                                {[
+                                  rule.brand,
+                                  categoryLabel(rule.category),
+                                  rule.model || rule.series || it.generic,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" / ")}
+                              </small>
+                            )}
+                            <small>
+                              <span className="price-option-count">
+                                {rule.options?.length ?? 0}
+                              </span>{" "}
+                              {it.partOptionCount}
+                            </small>
+                          </button>
+                        </td>
+                        <td className={styles.price}>
+                          {money(cents(rule.suggested))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="empty">{it.noPriceResults}</p>
+              )}
+              {!batchMode && path.length === 3 && !searching && (
+                <Button
+                  variant="ghost"
+                  className={`${controls.addProject} price-add-project`}
+                  disabled={pending}
+                  onClick={() =>
+                    create({
+                      brand: path[0],
+                      category: path[1],
+                      model: path[2],
+                    })
+                  }
+                >
+                  <Plus size={16} />
+                  {it.addProject}
+                </Button>
+              )}
+            </div>
+          }
+        >
+          {detail && activeRule && (
+            <section className={styles.detail} inert={optionBusy}>
+              <header className={styles.detailHeading}>
+                <div>
+                  <h2 id="price-detail-title">{it.priceWorkspace.detail}</h2>
+                  <small>
+                    {[
+                      activeRule.brand,
+                      categoryLabel(activeRule.category),
+                      activeRule.model || activeRule.series || it.generic,
+                    ].join(" / ")}
+                  </small>
+                </div>
+                <DialogCloseButton
+                  label={it.close}
+                  disabled={pending}
+                  onClick={() => request(() => close(true))}
+                />
+              </header>
+              {!visibleIds.includes(activeRule.id) && (
+                <p role="status">{it.detailOutsideResults}</p>
+              )}
+              {error && (
+                <p role="alert" className="message error">
+                  {error}
+                </p>
+              )}
+              <form
+                id="price-base-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy && dirty) void save();
+                }}
+              >
+                <fieldset disabled={pending} className={styles.fields}>
+                  <label>
+                    {it.project}
+                    <input
+                      aria-label={it.project}
+                      value={detail.project}
+                      maxLength={120}
+                      required
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSaved(false);
+                        setDetail((current) =>
+                          current ? { ...current, project: value } : null,
+                        );
+                      }}
+                    />
+                  </label>
+                  <label>
+                    {it.priceWorkspace.basePrice} (€)
+                    <input
+                      aria-label={`${it.priceWorkspace.basePrice} (€)`}
+                      inputMode="decimal"
+                      required
+                      value={detail.suggested}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSaved(false);
+                        setDetail((current) =>
+                          current ? { ...current, suggested: value } : null,
+                        );
+                      }}
+                    />
+                  </label>
+                </fieldset>
+              </form>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => request(() => setModal({ kind: "edit" }))}
+              >
+                {it.priceWorkspace.fullEdit}
+              </Button>
+              <div inert={pending} className={styles.options}>
+                <PriceRuleOptions
+                  key={activeRule.id}
+                  rule={activeRule}
+                  products={repairProducts}
+                  compatibility={{
+                    category: activeRule.category,
+                    brand: activeRule.brand,
+                    model: activeRule.model,
+                    project: activeRule.project,
+                  }}
+                  requestAction={request}
+                  onBusyChange={setOptionBusy}
+                  onSaved={() => setSaved(true)}
+                />
+              </div>
+              <div className={styles.detailActions}>
+                <Button
+                  type="button"
+                  variant="cancel"
+                  disabled={pending}
+                  onClick={() => close(true)}
+                >
+                  {it.cancel}
+                </Button>
+                <Button
+                  type="submit"
+                  form="price-base-form"
+                  disabled={pending || !dirty}
+                >
+                  {pending ? it.saving : it.save}
+                </Button>
+              </div>
+            </section>
+          )}
+        </WorkspaceDetails>
+      </div>
+      {modal && (
+        <FormDialog
+          title={modal.kind === "edit" ? it.editQuote : it.newRule}
+          size="wide"
+          onClose={() => setModal(null)}
+        >
+          <RuleForm
+            rule={modal.kind === "edit" ? (activeRule ?? undefined) : undefined}
+            initial={modal.kind === "create" ? modal.initial : undefined}
+            rules={rules}
+            repairProducts={repairProducts}
+            onSuccess={(device, id) => {
+              const navigate =
+                modal.kind === "create" ||
+                !activeRule ||
+                device.brand !== activeRule.brand ||
+                device.category !== activeRule.category ||
+                device.model !== activeRule.model;
+              if (navigate && (id || activeRule?.id))
+                reveal.current = id || activeRule!.id;
+              if (id || activeRule?.id)
+                setTarget({
+                  id: id || activeRule!.id,
+                  previous: rules,
+                  navigate,
+                });
+              setSaved(true);
+            }}
+            onOptionSaved={() => setSaved(true)}
+          />
+        </FormDialog>
+      )}
+      {confirmation}
+    </section>
+  );
+}
+
+function GroupCheckbox({
+  label,
+  ids,
+  selected,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  ids: string[];
+  selected: string[];
+  disabled: boolean;
+  onChange: (ids: string[], checked: boolean) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const count = ids.filter((id) => selected.includes(id)).length;
+  const mixed = count > 0 && count < ids.length;
+  useEffect(() => {
+    if (input.current) input.current.indeterminate = mixed;
+  }, [mixed]);
+  return (
+    <input
+      ref={input}
+      type="checkbox"
+      aria-label={label}
+      aria-checked={mixed ? "mixed" : count > 0}
+      checked={ids.length > 0 && count === ids.length}
+      disabled={disabled || !ids.length}
+      onChange={(event) => onChange(ids, event.target.checked)}
+    />
+  );
+}

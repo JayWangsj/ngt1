@@ -22,14 +22,30 @@ import { Button } from "./ui/button";
 import backButtonStyles from "./ui/back-button.module.css";
 import { OrderListBody } from "./order-list-controls";
 import { getBusinessDay } from "@/lib/business-date";
-export function BackButton({ href, label }: { href: string; label: string }) {
+export function BackButton({
+  href,
+  label,
+  native = false,
+  scroll,
+}: {
+  href: string;
+  label: string;
+  native?: boolean;
+  scroll?: boolean;
+}) {
   return (
     <Button
       asChild
       variant="outline"
       className={`back-link ${backButtonStyles.backLink}`}
     >
-      <Link href={href}>← {label}</Link>
+      {native ? (
+        <a href={href}>← {label}</a>
+      ) : (
+        <Link href={href} scroll={scroll}>
+          ← {label}
+        </Link>
+      )}
     </Button>
   );
 }

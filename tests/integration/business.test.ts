@@ -5630,3 +5630,40 @@ it("batch customer deletion is atomic and retains orders, payments and per-custo
     await db.auditLog.count({ where: { action: "CUSTOMER_DELETED" } }),
   ).toBe(2);
 });
+
+it("preserves omitted device IMEI and still supports explicit replacement and clearing", async () => {
+  const customer = await saveCustomer(owner, null, {
+    name: "IMEI client",
+    phone: "3331234567",
+    additionalPhones: [],
+  });
+  const device = await createDevice(owner, customer.id, {
+    category: "PHONE",
+    brand: "Apple",
+    model: "iPhone 13",
+    imei: "123456789012345",
+  });
+  const fields = { category: "PHONE", brand: "Apple", model: "iPhone 14" };
+  await saveDevice(owner, device.id, fields);
+  expect(
+    (await db.device.findUniqueOrThrow({ where: { id: device.id } })).imei,
+  ).toBe("123456789012345");
+  const audit = await db.auditLog.findFirstOrThrow({
+    where: { entityId: device.id, action: "DEVICE_UPDATED" },
+    orderBy: { createdAt: "desc" },
+  });
+  expect(audit.context).toMatchObject({ after: { imei: "123456789012345" } });
+  await saveDevice(owner, device.id, { ...fields, imei: "987654321012345" });
+  expect(
+    (await db.device.findUniqueOrThrow({ where: { id: device.id } })).imei,
+  ).toBe("987654321012345");
+  await saveDevice(owner, device.id, { ...fields, imei: "" });
+  expect(
+    (await db.device.findUniqueOrThrow({ where: { id: device.id } })).imei,
+  ).toBe("");
+  await db.device.update({ where: { id: device.id }, data: { imei: null } });
+  await saveDevice(owner, device.id, fields);
+  expect(
+    (await db.device.findUniqueOrThrow({ where: { id: device.id } })).imei,
+  ).toBeNull();
+});

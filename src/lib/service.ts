@@ -4421,10 +4421,17 @@ export async function saveDevice(actorInput: Actor, id: string, raw: unknown) {
     const before = await tx.device.findFirstOrThrow({
       where: { id, deletedAt: null, customer: { deletedAt: null } },
     });
-    await tx.device.update({ where: { id }, data });
+    const update = {
+      ...data,
+      imei:
+        typeof raw === "object" && raw !== null && Object.hasOwn(raw, "imei")
+          ? data.imei
+          : before.imei,
+    };
+    await tx.device.update({ where: { id }, data: update });
     await audit(tx, actor, id, "DEVICE_UPDATED", {
       before: { brand: before.brand, model: before.model },
-      after: data,
+      after: update,
     });
   });
 }

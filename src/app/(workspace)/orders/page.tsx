@@ -13,6 +13,8 @@ import {
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import navigationStyles from "@/components/device-navigation.module.css";
+import styles from "@/components/order-workspace.module.css";
 
 const pageSize = 25;
 const closedStatuses = ["COMPLETED", "CANCELLED", "REFUNDED"] as const;
@@ -250,69 +252,74 @@ export default async function Orders({
           </div>
         }
       />
-      <nav className="order-quick-views" aria-label={it.orderQuickViewsLabel}>
-        {quickViews.map(({ key, label }) => (
-          <Link
-            key={key || "month"}
-            href={quickViewHref(key)}
-            className={
-              !view && !key
-                ? "is-active"
-                : view === key && key
-                  ? "is-active"
-                  : ""
-            }
-            aria-current={
-              !view && !key ? "page" : view === key && key ? "page" : undefined
-            }
-          >
-            {label}
-          </Link>
-        ))}
-        {view && <span>{it.orderViews.allTime}</span>}
-      </nav>
-      <OrderFilters
-        key={[month, status, attention, type, view].join("|")}
-        initial={{
-          q,
-          month,
-          status,
-          attention,
-          type,
-          view,
-        }}
-        currentMonth={romeDay().slice(0, 7)}
-        exactOrderSearch={exactOrderSearch}
-      />
-      <section className="panel table-panel">
-        <OrderTable
-          orders={orders}
-          returnTo={returnTo}
-          emptyText={it.searchNoResults}
-        />
-      </section>
-      {pageCount > 1 && (
-        <nav className="order-pagination" aria-label={it.orderPagination}>
-          <span>
-            {it.pageOf
-              .replace("{current}", String(page))
-              .replace("{total}", String(pageCount))
-              .replace("{count}", String(totalCount))}
-          </span>
-          <div>
-            {page > 1 && (
-              <Button asChild variant="outline">
-                <Link href={pageHref(page - 1)}>{it.previousPage}</Link>
-              </Button>
-            )}
-            {page < pageCount && (
-              <Button asChild variant="outline">
-                <Link href={pageHref(page + 1)}>{it.nextPage}</Link>
-              </Button>
-            )}
-          </div>
+      <div className={styles.workspace}>
+        <nav
+          className={`${navigationStyles.navigation} ${styles.navigation}`}
+          aria-label={it.orderQuickViewsLabel}
+        >
+          {quickViews.map(({ key, label }) => (
+            <Link
+              key={key || "month"}
+              href={quickViewHref(key)}
+              className={`nav-item ${navigationStyles.button}${view === key ? ` ${navigationStyles.active} active` : ""}`}
+              aria-current={
+                !view && !key
+                  ? "page"
+                  : view === key && key
+                    ? "page"
+                    : undefined
+              }
+            >
+              {label}
+            </Link>
+          ))}
         </nav>
-      )}
+        <div className={styles.main}>
+          {view && <p className={styles.scope}>{it.orderViews.allTime}</p>}
+          <OrderFilters
+            key={[month, status, attention, type, view].join("|")}
+            initial={{
+              q,
+              month,
+              status,
+              attention,
+              type,
+              view,
+            }}
+            currentMonth={romeDay().slice(0, 7)}
+            exactOrderSearch={exactOrderSearch}
+          />
+          <section className="panel table-panel">
+            <OrderTable
+              orders={orders}
+              returnTo={returnTo}
+              emptyText={it.searchNoResults}
+            />
+          </section>
+          {pageCount > 1 && (
+            <nav className="order-pagination" aria-label={it.orderPagination}>
+              <span>
+                {it.pageOf
+                  .replace("{current}", String(page))
+                  .replace("{total}", String(pageCount))
+                  .replace("{count}", String(totalCount))}
+              </span>
+              <div>
+                {page > 1 && (
+                  <Button asChild variant="outline">
+                    <Link href={pageHref(page - 1)}>{it.previousPage}</Link>
+                  </Button>
+                )}
+                {page < pageCount && (
+                  <Button asChild variant="outline">
+                    <Link href={pageHref(page + 1)}>{it.nextPage}</Link>
+                  </Button>
+                )}
+              </div>
+            </nav>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

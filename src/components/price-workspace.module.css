@@ -1,0 +1,208 @@
+.main {
+  min-width: 0;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.filters > input {
+  flex: 1;
+  min-width: 180px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.list {
+  min-width: 0;
+}
+.breadcrumb {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.listHeading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.listHeading h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.listHeading > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.table {
+  width: 100%;
+  table-layout: fixed;
+}
+.table th,
+.table td {
+  padding: 9px 10px;
+}
+.price {
+  width: 112px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.selection {
+  width: 34px;
+}
+.selection input {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+}
+.projectButton {
+  display: grid;
+  gap: 4px;
+  padding: 4px 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.projectButton small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.projectButton:disabled {
+  opacity: 1;
+}
+.detail {
+  display: grid;
+  gap: 16px;
+  position: static;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.detailHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detailHeading h2 {
+  margin: 0 0 5px;
+  font-size: 16px;
+}
+.detailHeading small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fields {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fields label {
+  display: grid;
+  gap: 6px;
+}
+.fields input {
+  width: 100%;
+  min-width: 0;
+}
+.detailActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding: 10px 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.options {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.options :global(.price-rule-editor-heading) {
+  align-items: flex-start;
+}
+.options :global(.price-option-data) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+@media (max-width: 1200px) {
+  .workspace {
+    grid-template-columns: 150px minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filters > input {
+    width: 100%;
+  }
+  .filters > div {
+    width: 100%;
+  }
+  .price {
+    width: 100px;
+  }
+}
+
+.projectButton:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.options :global(.price-option-card) {
+  container-type: inline-size;
+}
+.options :global(.price-rule-editor-section) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.options :global(.price-option-card-title) {
+  min-width: 0;
+}
+.options :global(.price-option-card-title strong) {
+  overflow-wrap: anywhere;
+}
+.options :global(.price-option-data > span) {
+  grid-column: span 2;
+}
+.options :global(.price-option-data > span:nth-child(-n + 2)) {
+  grid-column: span 3;
+}
+.options :global(.price-option-card),
+.options :global(.price-option-add) {
+  scroll-margin-bottom: 76px;
+}
+@container (max-width: 320px) {
+  .options :global(.price-option-data) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .options :global(.price-option-data > span),
+  .options :global(.price-option-data > span:nth-child(-n + 2)) {
+    grid-column: span 1;
+  }
+}
