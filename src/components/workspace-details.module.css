@@ -1,0 +1,76 @@
+.content {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0px;
+  align-items: start;
+  transition: grid-template-columns var(--motion-slow) var(--ease-ui);
+}
+.content[data-open="true"] {
+  grid-template-columns: minmax(0, 1fr) calc(var(--detail-width) + 18px);
+}
+.slot {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0s linear var(--motion-slow);
+}
+.content[data-open="true"] > .slot {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.dialog {
+  position: static;
+  inset: auto;
+  width: var(--detail-width);
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0 0 0 18px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  opacity: 0;
+  transform: translateX(24px);
+  transition:
+    transform var(--motion-slow) var(--ease-ui),
+    opacity var(--motion-slow) var(--ease-ui);
+}
+.dialog[open] {
+  display: block;
+}
+.content[data-open="true"] > .slot > .dialog {
+  opacity: 1;
+  transform: none;
+}
+.content[data-narrow="true"],
+.content[data-narrow="true"][data-open="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.content[data-narrow="true"] > .slot > .dialog {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  width: min(var(--drawer-width), calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  height: fit-content;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 76px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+:global(body):has(.dialog:modal) {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(html:not([data-motion="always"])) .content,
+  :global(html:not([data-motion="always"])) .slot,
+  :global(html:not([data-motion="always"])) .dialog {
+    transition: none;
+  }
+}

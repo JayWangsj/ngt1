@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { romeDay } from "@/lib/domain";
-import { getLocale, getMessages } from "@/lib/i18n-server";
+import { getLocale } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
 import { getLatestInventoryMovement } from "@/lib/inventory-history";
 import {
@@ -8,11 +8,9 @@ import {
   getInventoryProductMetadata,
   inventoryProductParameters,
 } from "@/lib/inventory-products";
-import { PageHeader } from "@/components/common";
 import {
   InventoryHistoryCard,
   InventoryWorkspace,
-  NewProductDialogButton,
 } from "@/components/inventory";
 
 export default async function InventoryPage({
@@ -21,7 +19,6 @@ export default async function InventoryPage({
   searchParams: Promise<{ status?: string }>;
 }) {
   await requireActor();
-  const it = await getMessages();
   const locale = await getLocale();
   const requestedStatus = (await searchParams).status;
   const initialStatus =
@@ -59,16 +56,6 @@ export default async function InventoryPage({
   ]);
   return (
     <div className="workspace-list-page inventory-page">
-      <PageHeader
-        title={it.inventory.title}
-        description={it.inventory.description}
-        actionNode={
-          <NewProductDialogButton
-            categories={categories}
-            projectCatalog={projectCatalog}
-          />
-        }
-      />
       <InventoryWorkspace
         history={
           <InventoryHistoryCard

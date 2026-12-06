@@ -43,6 +43,8 @@ import backButtonStyles from "./ui/back-button.module.css";
 import { QuantityStepper } from "./ui/quantity-stepper";
 import retailSalesHistoryStyles from "./retail-sales-history.module.css";
 import retailSuccessStyles from "./retail-success-dialog.module.css";
+import navigationStyles from "./device-navigation.module.css";
+import styles from "./retail-navigation.module.css";
 
 type RetailProduct = {
   id: string;
@@ -306,130 +308,143 @@ export function RetailWorkbench({
           {it.retail.sales}
         </Button>
       </header>
-      <div className="retail-layout">
-        <section className="retail-products">
-          <div className="panel retail-toolbar">
-            <input
-              aria-label={it.retail.search}
-              placeholder={it.retail.search}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <div className="retail-tabs">
+      <div className={`retail-layout ${styles.layout}`}>
+        <section className={`retail-products ${styles.catalog}`}>
+          <nav
+            className={`retail-navigation ${navigationStyles.navigation} ${styles.navigation}`}
+            aria-label={it.retail.categories}
+          >
+            <button
+              type="button"
+              className={`nav-item ${navigationStyles.button}${!category && !favorites ? ` ${navigationStyles.active} active` : ""}`}
+              aria-pressed={!category && !favorites}
+              onClick={() => {
+                setCategory("");
+                setFavorites(false);
+              }}
+            >
+              <span>{it.retail.all}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${navigationStyles.button}${favorites ? ` ${navigationStyles.active} active` : ""}`}
+              aria-pressed={favorites}
+              onClick={() => {
+                setFavorites(true);
+                setCategory("");
+              }}
+            >
+              <Star size={15} aria-hidden="true" />
+              <span>{it.retail.favorites}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${navigationStyles.button}${category === quickServiceFilter ? ` ${navigationStyles.active} active` : ""}`}
+              aria-pressed={category === quickServiceFilter}
+              onClick={() => {
+                setCategory(quickServiceFilter);
+                setFavorites(false);
+              }}
+            >
+              <Wrench size={15} aria-hidden="true" />
+              <span>{it.quickService.title}</span>
+            </button>
+            {categories.map((item) => (
               <button
-                className={!category && !favorites ? "active" : ""}
+                type="button"
+                className={`nav-item ${navigationStyles.button}${category === item ? ` ${navigationStyles.active} active` : ""}`}
+                aria-pressed={category === item}
+                key={item}
                 onClick={() => {
-                  setCategory("");
+                  setCategory(item);
                   setFavorites(false);
                 }}
               >
-                {it.retail.all}
+                <span>{item}</span>
               </button>
-              <button
-                className={favorites ? "active" : ""}
-                onClick={() => {
-                  setFavorites(true);
-                  setCategory("");
-                }}
-              >
-                <Star size={15} />
-                {it.retail.favorites}
-              </button>
-              <button
-                className={category === quickServiceFilter ? "active" : ""}
-                onClick={() => {
-                  setCategory(quickServiceFilter);
-                  setFavorites(false);
-                }}
-              >
-                <Wrench size={15} aria-hidden="true" />
-                {it.quickService.title}
-              </button>
-              {categories.map((item) => (
+            ))}
+          </nav>
+          <div className={styles.products}>
+            <div className="panel retail-toolbar">
+              <input
+                aria-label={it.retail.search}
+                placeholder={it.retail.search}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+            <div className="retail-product-grid">
+              <div className="retail-new-product">
+                <NewProductDialogButton
+                  categories={productCategories}
+                  mode="retail"
+                />
+              </div>
+              {filtered.map((product) => {
+                const unavailable =
+                  !product.unlimitedStock && product.stockQuantity <= 0;
+                const { Icon, kind } = productCategoryIcon(
+                  product.category,
+                  product.name,
+                );
+                return (
+                  <button
+                    className="retail-product-card"
+                    key={product.id}
+                    disabled={unavailable}
+                    onClick={() =>
+                      setQuantity(product, (cart[product.id] ?? 0) + 1)
+                    }
+                  >
+                    {product.favorite && (
+                      <Star
+                        className="retail-favorite"
+                        size={16}
+                        fill="currentColor"
+                      />
+                    )}
+                    <span
+                      className="retail-product-icon"
+                      data-category-icon={kind}
+                    >
+                      <Icon size={24} aria-hidden="true" />
+                    </span>
+                    <strong>{product.name}</strong>
+                    <small>{product.category}</small>
+                    <b>{money(product.salePrice)}</b>
+                    <span className={unavailable ? "danger-text" : "muted"}>
+                      {unavailable
+                        ? it.retail.outOfStock
+                        : product.unlimitedStock
+                          ? it.inventory.unlimitedStock
+                          : `${it.inventory.currentStock} ${product.stockQuantity}`}
+                    </span>
+                  </button>
+                );
+              })}
+              {filteredServices.map((service) => (
                 <button
-                  className={category === item ? "active" : ""}
-                  key={item}
-                  onClick={() => {
-                    setCategory(item);
-                    setFavorites(false);
-                  }}
+                  className="retail-product-card retail-service-card"
+                  key={service.id}
+                  onClick={() =>
+                    setServiceCart((current) => ({
+                      ...current,
+                      [service.id]: decimal(service.defaultPrice),
+                    }))
+                  }
                 >
-                  {item}
+                  <span
+                    className="retail-product-icon"
+                    data-category-icon="service"
+                  >
+                    <Wrench size={24} aria-hidden="true" />
+                  </span>
+                  <strong>{service.name}</strong>
+                  <small>{service.notes || it.quickService.title}</small>
+                  <b>{money(service.defaultPrice)}</b>
                 </button>
               ))}
             </div>
-          </div>
-          <div className="retail-product-grid">
-            <div className="retail-new-product">
-              <NewProductDialogButton
-                categories={productCategories}
-                mode="retail"
-              />
-            </div>
-            {filtered.map((product) => {
-              const unavailable =
-                !product.unlimitedStock && product.stockQuantity <= 0;
-              const { Icon, kind } = productCategoryIcon(
-                product.category,
-                product.name,
-              );
-              return (
-                <button
-                  className="retail-product-card"
-                  key={product.id}
-                  disabled={unavailable}
-                  onClick={() =>
-                    setQuantity(product, (cart[product.id] ?? 0) + 1)
-                  }
-                >
-                  {product.favorite && (
-                    <Star
-                      className="retail-favorite"
-                      size={16}
-                      fill="currentColor"
-                    />
-                  )}
-                  <span
-                    className="retail-product-icon"
-                    data-category-icon={kind}
-                  >
-                    <Icon size={24} aria-hidden="true" />
-                  </span>
-                  <strong>{product.name}</strong>
-                  <small>{product.category}</small>
-                  <b>{money(product.salePrice)}</b>
-                  <span className={unavailable ? "danger-text" : "muted"}>
-                    {unavailable
-                      ? it.retail.outOfStock
-                      : product.unlimitedStock
-                        ? it.inventory.unlimitedStock
-                        : `${it.inventory.currentStock} ${product.stockQuantity}`}
-                  </span>
-                </button>
-              );
-            })}
-            {filteredServices.map((service) => (
-              <button
-                className="retail-product-card retail-service-card"
-                key={service.id}
-                onClick={() =>
-                  setServiceCart((current) => ({
-                    ...current,
-                    [service.id]: decimal(service.defaultPrice),
-                  }))
-                }
-              >
-                <span
-                  className="retail-product-icon"
-                  data-category-icon="service"
-                >
-                  <Wrench size={24} aria-hidden="true" />
-                </span>
-                <strong>{service.name}</strong>
-                <small>{service.notes || it.quickService.title}</small>
-                <b>{money(service.defaultPrice)}</b>
-              </button>
-            ))}
           </div>
         </section>
         <aside className="panel retail-cart">

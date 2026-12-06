@@ -170,7 +170,11 @@ test("history reloads page one and the preview after a saved stock change", asyn
   await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
     .fill("History E2E product");
-  await page.locator(".inventory-table tbody tr").getByRole("button").click();
+  const productRow = page
+    .locator(".inventory-table tbody tr")
+    .filter({ hasText: "History E2E product" });
+  await expect(productRow).toHaveCount(1);
+  await productRow.getByRole("button").click();
   const detail = page.locator(".inventory-detail");
   await detail
     .getByRole("spinbutton", { name: "Disponibilità", exact: true })

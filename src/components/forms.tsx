@@ -27,16 +27,9 @@ import quickServicePickerListStyles from "./quick-service-picker-list.module.css
 import quickServicePickerContentStyles from "./quick-service-picker-content.module.css";
 import quickServiceActionStyles from "./quick-service-actions.module.css";
 import { EditableSelect } from "./editable-select";
-import priceListControlsStyles from "./price-list-controls.module.css";
-import priceRuleListStyles from "./price-rule-list.module.css";
 import priceRuleEditorStyles from "./price-rule-editor.module.css";
 import priceOptionCardStyles from "./price-option-card.module.css";
-import {
-  deviceProjects,
-  uniqueOptions,
-  groupPriceRules,
-  pricePath,
-} from "@/lib/options";
+import { deviceProjects, uniqueOptions } from "@/lib/options";
 import {
   matchesProductCompatibility,
   normalizeRepairProject,
@@ -55,36 +48,12 @@ import {
   ChevronRight,
   Package,
   Pencil,
-  Smartphone,
   Wrench,
 } from "lucide-react";
-import type { SimpleIcon } from "simple-icons";
-import {
-  siAcer,
-  siApple,
-  siAsus,
-  siDell,
-  siFitbit,
-  siGarmin,
-  siGoogle,
-  siHonor,
-  siHp,
-  siHuawei,
-  siLenovo,
-  siMotorola,
-  siMsi,
-  siNokia,
-  siOneplus,
-  siOppo,
-  siSamsung,
-  siSony,
-  siVivo,
-  siXiaomi,
-} from "simple-icons";
 import { Button } from "./ui/button";
 import dialogStyles from "./ui/dialog.module.css";
+import { DialogCloseButton } from "./ui/dialog-close-button";
 import selectionSummaryStyles from "./selection-summary.module.css";
-import { BatchControls } from "./ui/batch-controls";
 import { QuantityStepper } from "./ui/quantity-stepper";
 import {
   CompatibilityAddEditor,
@@ -129,14 +98,12 @@ import {
   updateOrderAction,
   quoteAction,
   ruleAction,
-  updatePriceRuleFieldsAction,
   customerAction,
   createDeviceAction,
   hideFaultAction,
   deleteCustomerAction,
   deviceAction,
   deleteDeviceAction,
-  deleteRulesAction,
   priceRuleOptionAction,
   priceRuleOptionStateAction,
   warrantyAction,
@@ -208,125 +175,6 @@ export type PriceRuleOptionView = {
   };
 };
 
-function InlineRuleFields({
-  rule,
-  active,
-  disabled,
-  projectLabel,
-  quoteLabel,
-  onClose,
-  onError,
-  onSaved,
-}: {
-  rule: RuleView;
-  active: boolean;
-  disabled: boolean;
-  projectLabel: string;
-  quoteLabel: string;
-  onClose: () => void;
-  onError: (message: string) => void;
-  onSaved: () => void;
-}) {
-  const router = useRouter();
-  const [project, setProject] = useState(rule.project);
-  const [suggested, setSuggested] = useState(rule.suggested);
-  const [pending, setPending] = useState(false);
-  const saving = useRef(false);
-  const save = useCallback(async () => {
-    if (saving.current) return;
-    const nextProject = project.trim();
-    const nextSuggested = suggested.trim();
-    if (nextProject === rule.project && nextSuggested === rule.suggested) {
-      onClose();
-      return;
-    }
-    saving.current = true;
-    setPending(true);
-    onError("");
-    const result = await updatePriceRuleFieldsAction(rule.id, {
-      project: nextProject,
-      suggested: nextSuggested,
-    });
-    setPending(false);
-    saving.current = false;
-    if (!result.ok) return onError(result.error);
-    onClose();
-    onSaved();
-    router.refresh();
-  }, [onClose, onError, onSaved, project, router, rule, suggested]);
-  useEffect(() => {
-    if (!active) return;
-    function saveOutside(event: PointerEvent) {
-      const target = event.target;
-      if (
-        target instanceof Element &&
-        !target.closest(`[data-price-rule="${rule.id}"]`)
-      ) {
-        void save();
-      }
-    }
-    document.addEventListener("pointerdown", saveOutside);
-    return () => document.removeEventListener("pointerdown", saveOutside);
-  }, [active, rule.id, save]);
-  function cancel() {
-    setProject(rule.project);
-    setSuggested(rule.suggested);
-    onClose();
-  }
-  if (active)
-    return (
-      <>
-        <input
-          className="inline-rule-input inline-rule-project"
-          aria-label={projectLabel}
-          value={project}
-          maxLength={120}
-          disabled={disabled || pending}
-          onChange={(event) => setProject(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void save();
-            }
-            if (event.key === "Escape") cancel();
-          }}
-        />
-        <input
-          className="inline-rule-input inline-rule-suggested"
-          aria-label={quoteLabel}
-          value={suggested}
-          inputMode="decimal"
-          disabled={disabled || pending}
-          onChange={(event) => setSuggested(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void save();
-            }
-            if (event.key === "Escape") cancel();
-          }}
-        />
-      </>
-    );
-  return (
-    <>
-      <button
-        type="button"
-        className="inline-rule-value inline-rule-project"
-        disabled={disabled}
-      >
-        {rule.project}
-      </button>
-      <button
-        type="button"
-        className="inline-rule-value inline-rule-suggested"
-        disabled={disabled}
-      >
-        {money(cents(rule.suggested))}
-      </button>
-    </>
-  );
-}
 export type ItemView = {
   project: string;
   final: string;
@@ -3583,7 +3431,9 @@ function ActionForm({
   closeOnSuccess = false,
   refreshOnSuccess = true,
   saveRef,
+  onPendingChange,
 }: {
+  onPendingChange?: (pending: boolean) => void;
   action: (data: FormData) => Promise<ActionResult>;
   children: ReactNode;
   submit: string;
@@ -3603,6 +3453,9 @@ function ActionForm({
   const closeDialog = onCancel ?? dialogClose;
   const registerSave = useContext(FormSaveContext);
   const [pending, setPending] = useState(false);
+  useEffect(() => {
+    onPendingChange?.(pending);
+  }, [pending, onPendingChange]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -5216,7 +5069,6 @@ export function RuleForm({
 }) {
   const it = useMessages();
   const { locale } = useLanguage();
-  const router = useRouter();
   const [category, setCategory] = useState<Category>(
     ((rule?.category ?? initial?.category) as Category) ?? "PHONE",
   );
@@ -5224,12 +5076,6 @@ export function RuleForm({
   const [model, setModel] = useState(rule?.model ?? initial?.model ?? "");
   const [project, setProject] = useState(rule?.project ?? "");
   const [createdRuleId, setCreatedRuleId] = useState("");
-  const [editingOption, setEditingOption] = useState<{
-    option?: PriceRuleOptionView;
-  } | null>(null);
-  const [optionPending, setOptionPending] = useState(false);
-  const [optionError, setOptionError] = useState("");
-  const optionSection = useRef<HTMLElement>(null);
   const saveBaseQuote = useRef<(() => Promise<boolean>) | null>(null);
   const ruleId = rule?.id ?? createdRuleId;
   const currentRule =
@@ -5265,10 +5111,6 @@ export function RuleForm({
           options: [],
         }
       : null);
-  useEffect(() => {
-    if (focusOptions)
-      optionSection.current?.scrollIntoView({ block: "nearest" });
-  }, [focusOptions]);
   return (
     <ActionForm
       submit={it.saveAndLeave}
@@ -5399,193 +5241,272 @@ export function RuleForm({
           <input name="notes" defaultValue={rule?.notes} maxLength={2000} />
         </Field>
       </section>
-      <section
-        className="price-rule-editor-section price-rule-editor-options"
-        ref={optionSection}
-      >
-        <header className="price-rule-editor-heading">
-          <div>
-            <h3>{it.partPriceOptions}</h3>
-            <p>{it.partOptionsHelp}</p>
-          </div>
-          {optionRule && (
-            <span className="price-rule-editor-count">
-              {optionRule.options?.length ?? 0}
-            </span>
-          )}
-        </header>
-        {optionRule?.options?.length ? (
-          <div className="price-option-list">
-            {optionRule.options.map((option) => (
-              <article
-                className={`${priceOptionCardStyles.card} price-option-card${option.enabled ? "" : ` is-disabled ${priceOptionCardStyles.disabled}`}`}
-                key={option.id}
-              >
-                <div className="price-option-card-heading">
-                  <div className="price-option-card-title">
-                    <div className="price-option-card-title-row">
-                      <button
-                        type="button"
-                        className={`price-option-default-action${option.enabled ? " is-enabled" : ""}${option.isDefault ? " is-default" : ""}`}
-                        aria-label={
-                          option.isDefault
-                            ? it.partOptionDefault
-                            : it.setPartOptionDefault
-                        }
-                        aria-pressed={option.isDefault}
-                        aria-hidden={!option.enabled}
-                        data-tooltip={
-                          option.isDefault
-                            ? it.partOptionDefault
-                            : it.setPartOptionDefault
-                        }
-                        disabled={!option.enabled || optionPending}
-                        onClick={async () => {
-                          if (option.isDefault) return;
-                          setOptionPending(true);
-                          setOptionError("");
-                          try {
-                            const result = await priceRuleOptionStateAction(
-                              optionRule.id,
-                              option.id,
-                              { action: "default" },
-                            );
-                            if (!result.ok) setOptionError(result.error);
-                            else {
-                              onOptionSaved?.();
-                              router.refresh();
-                            }
-                          } catch {
-                            setOptionError(
-                              "Connessione non disponibile. Riprova.",
-                            );
-                          } finally {
-                            setOptionPending(false);
-                          }
-                        }}
-                      >
-                        <Star
-                          className="revealable-icon"
-                          size={14}
-                          fill={option.isDefault ? "currentColor" : "none"}
-                          aria-hidden="true"
-                        />
-                      </button>
-                      <strong>{option.name}</strong>
-                    </div>
-                    <small>{option.product.name}</small>
-                  </div>
-                  <RecordIcon
-                    kind="edit"
-                    label={it.editPartOption}
-                    disabled={optionPending}
-                    onClick={() => setEditingOption({ option })}
-                  />
-                </div>
-                <div className="price-option-data">
-                  <span>
-                    <small>{it.suggested}</small>
-                    <strong>{money(cents(option.suggested))}</strong>
-                  </span>
-                  <span>
-                    <small>{it.cost}</small>
-                    <strong>
-                      {option.cost ? money(cents(option.cost)) : "—"}
-                    </strong>
-                  </span>
-                  <span>
-                    <small>{it.quantity}</small>
-                    <strong>{option.quantity}</strong>
-                  </span>
-                  <span>
-                    <small>{it.warrantyDays}</small>
-                    <strong>{option.warrantyDays}</strong>
-                  </span>
-                  <span>
-                    <small>{it.availableStock}</small>
-                    <strong>
-                      {option.product.available} / {option.product.stock}
-                    </strong>
-                  </span>
-                </div>
-                <div className="price-option-card-controls">
-                  <ToggleSwitch
-                    className="price-option-enabled-switch"
-                    role="switch"
-                    checked={option.enabled}
-                    enabledLabel={it.enabledState}
-                    disabledLabel={it.disabledState}
-                    ariaLabel={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
-                    title={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
-                    disabled={optionPending}
-                    onToggle={async (enabled) => {
-                      setOptionPending(true);
-                      setOptionError("");
-                      try {
-                        const result = await priceRuleOptionStateAction(
-                          optionRule.id,
-                          option.id,
-                          { action: "enabled", enabled },
-                        );
-                        if (!result.ok) {
-                          setOptionError(result.error);
-                          return false;
-                        }
-                        onOptionSaved?.();
-                        router.refresh();
-                        return true;
-                      } catch {
-                        setOptionError("Connessione non disponibile. Riprova.");
-                        return false;
-                      } finally {
-                        setOptionPending(false);
-                      }
-                    }}
-                  />
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : optionRule ? (
-          <p className="empty">{it.noPartOptions}</p>
-        ) : null}
-        <Message error={optionError} />
-        {project.trim() && (
-          <button
-            type="button"
-            className={`quick-service-picker-add price-option-add ${quickServiceActionStyles.pickerAdd}`}
-            disabled={optionPending}
-            onClick={async () => {
-              if (selectedProjectRule && !ruleId) {
-                setEditingOption({});
-                return;
-              }
-              if (await saveBaseQuote.current?.()) setEditingOption({});
-            }}
-          >
-            <Plus size={16} /> {it.addPartOption}
-          </button>
+      <PriceRuleOptions
+        rule={optionRule}
+        products={repairProducts}
+        compatibility={{ category, brand, model, project }}
+        focusOptions={focusOptions}
+        showAdd={Boolean(project.trim())}
+        beforeAdd={() =>
+          selectedProjectRule && !ruleId
+            ? Promise.resolve(true)
+            : (saveBaseQuote.current?.() ?? Promise.resolve(false))
+        }
+        onSaved={onOptionSaved}
+      />
+    </ActionForm>
+  );
+}
+
+export function PriceRuleOptions({
+  rule,
+  products,
+  compatibility,
+  focusOptions = false,
+  showAdd = true,
+  beforeAdd = () => Promise.resolve(true),
+  requestAction = (action: () => void) => action(),
+  onSaved,
+  onBusyChange,
+}: {
+  rule: RuleView | null;
+  products: {
+    id: string;
+    name: string;
+    category: string;
+    stockQuantity: number;
+    costPrice?: string;
+  }[];
+  compatibility: ProductCompatibilityDraft;
+  focusOptions?: boolean;
+  showAdd?: boolean;
+  beforeAdd?: () => Promise<boolean>;
+  requestAction?: (action: () => void) => void | Promise<boolean>;
+  onSaved?: () => void;
+  onBusyChange?: (busy: boolean) => void;
+}) {
+  const it = useMessages();
+  const router = useRouter();
+  const section = useRef<HTMLElement>(null);
+  const [editing, setEditing] = useState<{
+    option?: PriceRuleOptionView;
+  } | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (focusOptions) section.current?.scrollIntoView({ block: "nearest" });
+  }, [focusOptions]);
+  useEffect(() => {
+    onBusyChange?.(pending);
+  }, [pending, onBusyChange]);
+  async function change(
+    option: PriceRuleOptionView,
+    action: { action: "default" } | { action: "enabled"; enabled: boolean },
+  ) {
+    if (!rule || pending) return false;
+    setPending(true);
+    setError("");
+    try {
+      const result = await priceRuleOptionStateAction(
+        rule.id,
+        option.id,
+        action,
+      );
+      if (!result.ok) {
+        setError(result.error);
+        return false;
+      } else {
+        if (action.action !== "enabled") onSaved?.();
+        router.refresh();
+        return true;
+      }
+    } catch {
+      setError(it.connectionError);
+      return false;
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section
+      className="price-rule-editor-section price-rule-editor-options"
+      ref={section}
+      aria-busy={pending}
+      inert={pending}
+      onKeyDown={(event) => {
+        if (
+          !editing ||
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented
+        )
+          return;
+        const target =
+          event.target instanceof Element
+            ? event.target.closest("dialog")
+            : null;
+        if (
+          !target?.querySelector(".price-option-form-grid") ||
+          target.querySelector(
+            "[role='listbox'], .status-dropdown-menu, .date-picker-popover",
+          )
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!target.querySelector('[aria-busy="true"]')) setEditing(null);
+      }}
+    >
+      <header className="price-rule-editor-heading">
+        <div>
+          <h3>{it.partPriceOptions}</h3>
+          <p>{it.partOptionsHelp}</p>
+        </div>
+        {rule && (
+          <span className="price-rule-editor-count">
+            {rule.options?.length ?? 0}
+          </span>
         )}
-      </section>
-      {editingOption && optionRule && (
+      </header>
+      {rule?.options?.length ? (
+        <div className="price-option-list">
+          {rule.options.map((option) => (
+            <article
+              key={option.id}
+              className={`${priceOptionCardStyles.card} price-option-card${option.enabled ? "" : ` is-disabled ${priceOptionCardStyles.disabled}`}`}
+            >
+              <div className="price-option-card-heading">
+                <div className="price-option-card-title">
+                  <div className="price-option-card-title-row">
+                    <button
+                      type="button"
+                      className={`price-option-default-action${option.enabled ? " is-enabled" : ""}${option.isDefault ? " is-default" : ""}`}
+                      aria-label={
+                        option.isDefault
+                          ? it.partOptionDefault
+                          : it.setPartOptionDefault
+                      }
+                      aria-pressed={option.isDefault}
+                      aria-hidden={!option.enabled}
+                      data-tooltip={
+                        option.isDefault
+                          ? it.partOptionDefault
+                          : it.setPartOptionDefault
+                      }
+                      disabled={!option.enabled}
+                      onClick={() => {
+                        if (!option.isDefault)
+                          requestAction(() => {
+                            void change(option, { action: "default" });
+                          });
+                      }}
+                    >
+                      <Star
+                        className="revealable-icon"
+                        size={14}
+                        fill={option.isDefault ? "currentColor" : "none"}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <strong>{option.name}</strong>
+                  </div>
+                  <small>{option.product.name}</small>
+                </div>
+                <RecordIcon
+                  kind="edit"
+                  label={it.editPartOption}
+                  onClick={() => requestAction(() => setEditing({ option }))}
+                />
+              </div>
+              <div className="price-option-data">
+                <span>
+                  <small>{it.priceWorkspace.optionPrice}</small>
+                  <strong>{money(cents(option.suggested))}</strong>
+                </span>
+                <span>
+                  <small>{it.cost}</small>
+                  <strong>
+                    {option.cost ? money(cents(option.cost)) : "—"}
+                  </strong>
+                </span>
+                <span>
+                  <small>{it.quantity}</small>
+                  <strong>{option.quantity}</strong>
+                </span>
+                <span>
+                  <small>{it.warrantyDays}</small>
+                  <strong>{option.warrantyDays}</strong>
+                </span>
+                <span>
+                  <small>{it.availableStock}</small>
+                  <strong>
+                    {option.product.available} / {option.product.stock}
+                  </strong>
+                </span>
+              </div>
+              <div className="price-option-card-controls">
+                <ToggleSwitch
+                  className="price-option-enabled-switch"
+                  role="switch"
+                  checked={option.enabled}
+                  enabledLabel={it.enabledState}
+                  disabledLabel={it.disabledState}
+                  ariaLabel={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
+                  title={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
+                  onToggle={(enabled) =>
+                    new Promise<boolean>((resolve) => {
+                      const accepted = requestAction(async () => {
+                        resolve(
+                          await change(option, { action: "enabled", enabled }),
+                        );
+                      });
+                      if (accepted)
+                        void accepted.then((proceed) => {
+                          if (!proceed) resolve(false);
+                        });
+                    })
+                  }
+                />
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : rule ? (
+        <p className="empty">{it.noPartOptions}</p>
+      ) : null}
+      <Message error={error} />
+      {showAdd && (
+        <button
+          type="button"
+          className={`quick-service-picker-add price-option-add ${quickServiceActionStyles.pickerAdd}`}
+          onClick={() =>
+            requestAction(async () => {
+              if (await beforeAdd()) setEditing({});
+            })
+          }
+        >
+          <Plus size={16} /> {it.addPartOption}
+        </button>
+      )}
+      {editing && rule && (
         <FormDialog
-          title={editingOption.option ? it.editPartOption : it.newPartOption}
-          onClose={() => setEditingOption(null)}
+          title={editing.option ? it.editPartOption : it.newPartOption}
+          onClose={() => setEditing(null)}
         >
           <PriceRuleOptionForm
-            rule={optionRule}
-            option={editingOption.option}
-            products={repairProducts}
-            compatibility={{ category, brand, model, project }}
+            rule={rule}
+            option={editing.option}
+            products={products}
+            compatibility={compatibility}
             onSuccess={() => {
-              setEditingOption(null);
-              onOptionSaved?.();
+              setEditing(null);
+              onSaved?.();
               router.refresh();
             }}
           />
         </FormDialog>
       )}
-    </ActionForm>
+    </section>
   );
 }
 
@@ -5594,7 +5515,7 @@ export function CustomerForm({
   onSuccess,
   onCancel,
 }: {
-  onSuccess?: () => void;
+  onSuccess?: (result: ActionResult) => void;
   onCancel?: () => void;
   customer?: {
     id: string;
@@ -5705,16 +5626,20 @@ export function DeviceForm({
   customerId,
   onSuccess,
   onCancel,
+  hideImei = false,
+  onPendingChange,
 }: {
   onSuccess?: () => void;
   onCancel?: () => void;
   customerId?: string;
+  hideImei?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   device?: {
     id: string;
     category: string;
     brand: string;
     model: string;
-    imei: string | null;
+    imei?: string | null;
   };
 }) {
   const it = useMessages();
@@ -5726,6 +5651,7 @@ export function DeviceForm({
   const [model, setModel] = useState(device?.model ?? "");
   return (
     <ActionForm
+      onPendingChange={onPendingChange}
       submit={it.save}
       disableUnchangedSave={Boolean(device)}
       changeKey={JSON.stringify([category, brand, model])}
@@ -5778,109 +5704,14 @@ export function DeviceForm({
         readOnly={!brand}
         required
       />
-      <Field label={it.imei}>
-        <input name="imei" defaultValue={device?.imei ?? ""} maxLength={30} />
-      </Field>
+      {!hideImei && (
+        <Field label={it.imei}>
+          <input name="imei" defaultValue={device?.imei ?? ""} maxLength={30} />
+        </Field>
+      )}
     </ActionForm>
   );
 }
-const priceBrandIcons: Record<string, SimpleIcon> = {
-  acer: siAcer,
-  apple: siApple,
-  asus: siAsus,
-  dell: siDell,
-  fitbit: siFitbit,
-  garmin: siGarmin,
-  google: siGoogle,
-  honor: siHonor,
-  hp: siHp,
-  huawei: siHuawei,
-  lenovo: siLenovo,
-  motorola: siMotorola,
-  msi: siMsi,
-  nokia: siNokia,
-  oneplus: siOneplus,
-  oppo: siOppo,
-  samsung: siSamsung,
-  sony: siSony,
-  vivo: siVivo,
-  xiaomi: siXiaomi,
-};
-
-function PriceBrandMark({ brand }: { brand: string }) {
-  const brandKey = brand.trim().toLocaleLowerCase("it");
-  if (brandKey === "microsoft") {
-    return (
-      <svg
-        className="price-brand-logo"
-        data-brand-icon="logo"
-        viewBox="0 0 24 24"
-        role="img"
-        aria-label="Microsoft"
-      >
-        <path fill="#f35325" d="M1 1h10v10H1z" />
-        <path fill="#81bc06" d="M13 1h10v10H13z" />
-        <path fill="#05a6f0" d="M1 13h10v10H1z" />
-        <path fill="#ffba08" d="M13 13h10v10H13z" />
-      </svg>
-    );
-  }
-  if (brandKey === "nintendo") {
-    return (
-      <svg
-        className="price-brand-logo price-brand-logo-wide"
-        data-brand-icon="logo"
-        viewBox="0 0 32 24"
-        role="img"
-        aria-label="Nintendo"
-      >
-        <rect x="1" y="4" width="30" height="16" rx="8" fill="#e60012" />
-        <text
-          x="16"
-          y="14"
-          fill="#fff"
-          fontSize="5.5"
-          fontWeight="700"
-          textAnchor="middle"
-        >
-          Nintendo
-        </text>
-      </svg>
-    );
-  }
-  if (brandKey === "realme") {
-    return (
-      <span
-        className="price-brand-wordmark price-brand-realme"
-        data-brand-icon="logo"
-        aria-label="realme"
-      >
-        realme
-      </span>
-    );
-  }
-  const icon = priceBrandIcons[brandKey];
-  if (!icon) {
-    return (
-      <span className="price-brand-fallback" data-brand-icon="fallback">
-        {brand.trim().charAt(0).toLocaleUpperCase("it") || "·"}
-      </span>
-    );
-  }
-  return (
-    <svg
-      className="price-brand-logo"
-      data-brand-icon="logo"
-      viewBox="0 0 24 24"
-      role="img"
-      aria-label={icon.title}
-      style={{ color: `#${icon.hex === "FFFFFF" ? "111111" : icon.hex}` }}
-    >
-      <path fill="currentColor" d={icon.path} />
-    </svg>
-  );
-}
-
 function PriceRuleOptionForm({
   rule,
   option,
@@ -6166,431 +5997,6 @@ function PriceRuleOptionForm({
   );
 }
 
-export function PriceList({
-  rules,
-  repairProducts,
-}: {
-  rules: RuleView[];
-  repairProducts: {
-    id: string;
-    name: string;
-    category: string;
-    stockQuantity: number;
-    costPrice: string;
-  }[];
-}) {
-  const it = useMessages();
-  const { locale } = useLanguage();
-  const router = useRouter();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const [batchMode, setBatchMode] = useState(false);
-  const [activeRuleId, setActiveRuleId] = useState("");
-  const [creating, setCreating] = useState<Partial<RuleView> | null>(null);
-  const [editing, setEditing] = useState<RuleView | null>(null);
-  const [focusOptions, setFocusOptions] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const reveal = useRef("");
-  const groups = groupPriceRules(rules, query);
-  const visibleIds = groups.flatMap((b) =>
-    b.categories.flatMap((c) =>
-      c.models.flatMap((m) => m.rules.map((r) => r.id)),
-    ),
-  );
-  const selectedIds = selected.filter((id) => visibleIds.includes(id));
-  useEffect(() => {
-    if (!reveal.current) return;
-    const target = document.getElementById(reveal.current);
-    if (target) {
-      target.scrollIntoView({ block: "nearest" });
-      reveal.current = "";
-    }
-  }, [rules, creating]);
-  function toggle(key: string) {
-    setExpanded((current) =>
-      current.includes(key)
-        ? current.filter((k) => k !== key)
-        : [...current, key],
-    );
-  }
-  function updateSelection(ids: string[], checked: boolean) {
-    setSelected((current) =>
-      checked
-        ? [...new Set([...current, ...ids])]
-        : current.filter((id) => !ids.includes(id)),
-    );
-  }
-  const heading = (
-    key: string,
-    label: string,
-    ids: string[],
-    level: "brand" | "category" | "model",
-    initial?: Partial<RuleView>,
-  ) => (
-    <div
-      className={`catalog-toolbar price-tree-heading price-tree-heading-${level}`}
-    >
-      {batchMode && (
-        <PriceTreeCheckbox
-          label={`${it.selectOption} ${label}`}
-          ids={ids}
-          selected={selected}
-          disabled={pending}
-          onChange={updateSelection}
-        />
-      )}
-      <button
-        type="button"
-        className="price-toggle"
-        aria-expanded={Boolean(query.trim()) || expanded.includes(key)}
-        aria-controls={"group-" + key}
-        onClick={() => toggle(key)}
-      >
-        <ChevronRight
-          className="price-tree-chevron"
-          size={17}
-          aria-hidden="true"
-        />
-        <span className="price-tree-level-icon" aria-hidden="true">
-          {level === "brand" ? (
-            <PriceBrandMark brand={label} />
-          ) : level === "category" ? (
-            <Smartphone size={18} />
-          ) : (
-            <Package size={18} />
-          )}
-        </span>
-        <span className="price-tree-label">{label}</span>
-      </button>
-      {initial && (
-        <Button
-          variant="ghost"
-          className={`${priceListControlsStyles.addProject} price-add-project`}
-          onClick={() => {
-            setSaved(false);
-            setEditing(null);
-            setFocusOptions(false);
-            setCreating(initial);
-          }}
-        >
-          <Plus size={16} />
-          {it.addProject}
-        </Button>
-      )}
-    </div>
-  );
-
-  async function remove(ids: string[]) {
-    if (!window.confirm(it.deleteConfirm)) return;
-    setPending(true);
-    setError("");
-    try {
-      const result = await deleteRulesAction(ids);
-      if (!result.ok) setError(result.error);
-      else {
-        setSelected([]);
-        router.refresh();
-      }
-    } catch {
-      setError("Connessione non disponibile. Riprova.");
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <>
-      <header className="page-header">
-        <div>
-          <div className="eyebrow">{it.workspace}</div>
-          <h1>{it.nav.prices}</h1>
-          <p>{it.priceDescription}</p>
-        </div>
-        <Button
-          aria-label={it.newRule}
-          onClick={() => {
-            setSaved(false);
-            setEditing(null);
-            setFocusOptions(false);
-            setCreating({});
-          }}
-        >
-          <Plus size={18} />
-          {it.newRuleAction}
-        </Button>
-      </header>
-      <div
-        className={`filters price-filters ${priceListControlsStyles.listControls} price-list-controls`}
-      >
-        <label className="grow">
-          <span className="sr-only">{it.search}</span>
-          <input
-            type="search"
-            placeholder={it.priceSearch}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelected([]);
-            }}
-          />
-        </label>
-        <div
-          className={`${priceListControlsStyles.batchToolbar} ${batchMode ? priceListControlsStyles.active : ""} catalog-toolbar price-batch-toolbar${batchMode ? " is-active" : ""}`}
-        >
-          <BatchControls
-            active={batchMode}
-            pending={pending}
-            selectedCount={selectedIds.length}
-            hasItems={visibleIds.length > 0}
-            manageLabel={it.batchManage}
-            selectedLabel={it.selectedPriceItems.replace(
-              "{count}",
-              String(selectedIds.length),
-            )}
-            selectAllLabel={it.selectAll}
-            showSelectAll={false}
-            deleteLabel={it.deleteSelected}
-            finishLabel={it.finishBatch}
-            onStart={() => {
-              setBatchMode(true);
-              setSelected([]);
-              setActiveRuleId("");
-            }}
-            onSelectAll={() => setSelected(visibleIds)}
-            onDelete={() => remove(selectedIds)}
-            onFinish={() => {
-              setBatchMode(false);
-              setSelected([]);
-            }}
-          />
-        </div>
-      </div>
-      {(creating || editing) && (
-        <FormDialog
-          title={editing ? it.editQuote : it.newRule}
-          size="wide"
-          onClose={() => {
-            setCreating(null);
-            setEditing(null);
-            setFocusOptions(false);
-          }}
-        >
-          <RuleForm
-            rule={editing ?? undefined}
-            initial={creating ?? undefined}
-            rules={rules}
-            repairProducts={repairProducts}
-            focusOptions={focusOptions}
-            onSuccess={(device) => {
-              setSaved(true);
-              if (creating) {
-                setQuery("");
-                setSelected([]);
-                const paths = [
-                  pricePath(device.brand),
-                  pricePath(device.brand, device.category),
-                  pricePath(device.brand, device.category, device.model),
-                ];
-                setExpanded((current) => [...new Set([...current, ...paths])]);
-                reveal.current = "group-" + paths[2];
-              }
-            }}
-            onOptionSaved={() => setSaved(true)}
-          />
-        </FormDialog>
-      )}
-      <Message success={saved} />
-      <Message error={error} />
-      <div className="price-groups">
-        {groups.length === 0 && <p className="empty">{it.noPriceResults}</p>}
-        {groups.map((brand) => (
-          <section className="price-group" key={brand.key}>
-            {heading(
-              brand.key,
-              brand.brand || it.generic,
-              brand.categories.flatMap((category) =>
-                category.models.flatMap((model) =>
-                  model.rules.map((rule) => rule.id),
-                ),
-              ),
-              "brand",
-            )}
-            <div
-              id={"group-" + brand.key}
-              hidden={!query.trim() && !expanded.includes(brand.key)}
-            >
-              {brand.categories.map((category) => (
-                <section className="price-tree-level" key={category.key}>
-                  {heading(
-                    category.key,
-                    categories[category.category as Category]?.[
-                      locale === "zh" ? 1 : 0
-                    ] ?? category.category,
-                    category.models.flatMap((model) =>
-                      model.rules.map((rule) => rule.id),
-                    ),
-                    "category",
-                  )}
-                  <div
-                    id={"group-" + category.key}
-                    hidden={!query.trim() && !expanded.includes(category.key)}
-                  >
-                    {category.models.map((group) => (
-                      <section className="price-tree-level" key={group.key}>
-                        {heading(
-                          group.key,
-                          group.model || it.generic,
-                          group.rules.map((rule) => rule.id),
-                          "model",
-                          {
-                            brand: brand.brand,
-                            category: category.category,
-                            model: group.model,
-                          },
-                        )}
-                        <div
-                          id={"group-" + group.key}
-                          hidden={
-                            !query.trim() && !expanded.includes(group.key)
-                          }
-                        >
-                          <div
-                            className={`${priceRuleListStyles.ruleList} rule-list`}
-                          >
-                            <div
-                              className={`${priceRuleListStyles.header} price-rule-header${batchMode ? " is-batch" : ""}`}
-                            >
-                              {batchMode && <span aria-hidden="true" />}
-                              <strong>{it.project}</strong>
-                              <strong className="price-rule-heading-quote">
-                                {it.quote}
-                              </strong>
-                              <strong className="price-option-count-heading">
-                                {it.partOptionCount}
-                              </strong>
-                              <span aria-hidden="true" />
-                            </div>
-                            {group.rules.map((rule) => (
-                              <article
-                                key={rule.id}
-                                className={`${priceRuleListStyles.row} price-rule-row business-list-row${batchMode ? " is-batch" : ""}${!batchMode && activeRuleId === rule.id ? " order-row-active" : ""}`}
-                                data-price-rule={rule.id}
-                                onClick={() => {
-                                  if (!batchMode) setActiveRuleId(rule.id);
-                                }}
-                              >
-                                {batchMode && (
-                                  <input
-                                    type="checkbox"
-                                    aria-label={
-                                      it.selectOption +
-                                      " " +
-                                      rule.project +
-                                      " " +
-                                      rule.brand +
-                                      " " +
-                                      rule.model
-                                    }
-                                    checked={selected.includes(rule.id)}
-                                    onChange={(event) =>
-                                      updateSelection(
-                                        [rule.id],
-                                        event.target.checked,
-                                      )
-                                    }
-                                  />
-                                )}
-                                <InlineRuleFields
-                                  key={`${rule.id}:${rule.project}:${rule.suggested}`}
-                                  rule={rule}
-                                  active={
-                                    !batchMode && activeRuleId === rule.id
-                                  }
-                                  disabled={pending}
-                                  projectLabel={it.project}
-                                  quoteLabel={it.quote}
-                                  onClose={() =>
-                                    setActiveRuleId((current) =>
-                                      current === rule.id ? "" : current,
-                                    )
-                                  }
-                                  onError={setError}
-                                  onSaved={() => setSaved(true)}
-                                />
-                                <span
-                                  className="price-option-count"
-                                  aria-label={`${rule.options?.length ?? 0} ${it.partOptionCount}`}
-                                >
-                                  {rule.options?.length ?? 0}
-                                </span>
-                                <span className="price-row-actions record-actions">
-                                  {!batchMode && activeRuleId !== rule.id && (
-                                    <RecordIcon
-                                      kind="edit"
-                                      label={it.editQuote}
-                                      disabled={pending}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        setCreating(null);
-                                        setEditing(rule);
-                                        setFocusOptions(false);
-                                      }}
-                                    />
-                                  )}
-                                </span>
-                              </article>
-                            ))}
-                          </div>
-                        </div>
-                      </section>
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
-    </>
-  );
-}
-
-function PriceTreeCheckbox({
-  label,
-  ids,
-  selected,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  ids: string[];
-  selected: string[];
-  disabled: boolean;
-  onChange: (ids: string[], checked: boolean) => void;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const selectedCount = ids.filter((id) => selected.includes(id)).length;
-  const checked = ids.length > 0 && selectedCount === ids.length;
-  const indeterminate = selectedCount > 0 && !checked;
-  useEffect(() => {
-    if (input.current) input.current.indeterminate = indeterminate;
-  }, [indeterminate]);
-  return (
-    <input
-      ref={input}
-      className="price-tree-checkbox"
-      type="checkbox"
-      aria-label={label}
-      aria-checked={indeterminate ? "mixed" : checked}
-      checked={checked}
-      disabled={disabled || ids.length === 0}
-      onChange={(event) => onChange(ids, event.target.checked)}
-    />
-  );
-}
-
 const subscribeToBrowser = () => () => {};
 
 export function FormDialog({
@@ -6665,17 +6071,12 @@ export function FormDialog({
           <h2 id={titleId}>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <button
-          type="button"
-          className={`${dialogStyles.dialogClose} dialog-close icon-button`}
-          aria-label={it.close}
-          title={it.close}
+        <DialogCloseButton
+          label={it.close}
           onClick={() => {
             if (!busy()) onClose();
           }}
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
+        />
       </div>
       <FormSaveContext.Provider value={null}>
         <FormCloseContext.Provider value={onClose}>
@@ -6737,7 +6138,13 @@ export function DialogFooter({
   );
 }
 
-export function NewCustomerDialog() {
+export function NewCustomerDialog({
+  beforeOpen,
+  onCreated,
+}: {
+  beforeOpen?: () => Promise<boolean>;
+  onCreated?: (id: string) => void;
+} = {}) {
   const it = useMessages();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -6745,21 +6152,23 @@ export function NewCustomerDialog() {
     <div>
       <Button
         aria-label={it.addCustomer}
-        onClick={() => {
+        onClick={async () => {
+          if (beforeOpen && !(await beforeOpen())) return;
           setSaved(false);
           setOpen(true);
         }}
       >
         <Plus size={18} />
-        {it.addCustomerAction}
+        {it.addCustomer}
       </Button>
       <Message success={saved} />
       {open && (
         <FormDialog title={it.addCustomer} onClose={() => setOpen(false)}>
           <CustomerForm
-            onSuccess={() => {
+            onSuccess={(result) => {
               setOpen(false);
-              setSaved(true);
+              if (result.ok && result.id && onCreated) onCreated(result.id);
+              else setSaved(true);
             }}
           />
         </FormDialog>

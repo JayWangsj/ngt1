@@ -761,7 +761,9 @@ test("workspace list pages fit desktop, tablet, and mobile viewports", async ({
   await expect(
     page.locator(".customer-last-repair .mobile-label").first(),
   ).toHaveCSS("margin-right", "4px");
-  await page.locator(".page-header .button-primary").click();
+  await page
+    .getByRole("button", { name: "Nuovo cliente", exact: true })
+    .click();
 
   const dialog = page.locator(".form-dialog");
   await expect(dialog).toBeVisible();

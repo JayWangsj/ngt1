@@ -489,7 +489,7 @@ export function Sidebar() {
                   ? "nav-item active"
                   : "nav-item"
               }
-              data-tooltip={label}
+              title={collapsed ? label : undefined}
               aria-label={label}
             >
               <Icon size={19} />

@@ -439,6 +439,31 @@ export function OrderListBody({
   const highlightTimer = useRef<number | null>(null);
   const motionSettings = useRef(defaultOrderMotionSettings);
   const followViewport = useRef(true);
+  useLayoutEffect(() => {
+    if (location.pathname !== "/orders") return;
+    try {
+      const saved = sessionStorage.getItem("order-list-position");
+      if (!saved) return;
+      const position = JSON.parse(saved);
+      if (
+        position.returnTo !== returnTo ||
+        !Number.isFinite(position.x) ||
+        !Number.isFinite(position.y)
+      )
+        return;
+      const frame = requestAnimationFrame(() => {
+        sessionStorage.removeItem("order-list-position");
+        window.scrollTo({
+          left: position.x,
+          top: position.y,
+          behavior: "instant",
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    } catch {
+      /* Storage may be unavailable in private sessions. */
+    }
+  }, [returnTo]);
   useEffect(() => {
     function outside(event: PointerEvent) {
       const protectedTarget = (event.target as Element).closest?.(
@@ -834,7 +859,18 @@ export function OrderListBody({
             <td>
               <Link
                 className="order-link order-code-link"
-                href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}#top`}
+                onNavigate={() => {
+                  if (location.pathname !== "/orders") return;
+                  try {
+                    sessionStorage.setItem(
+                      "order-list-position",
+                      JSON.stringify({ returnTo, x: scrollX, y: scrollY }),
+                    );
+                  } catch {
+                    /* Storage may be unavailable in private sessions. */
+                  }
+                }}
                 onClick={(event) => event.stopPropagation()}
               >
                 <span>{row.code}</span>

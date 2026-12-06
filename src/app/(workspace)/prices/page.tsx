@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { requireActor } from "@/lib/session";
-import { PriceList } from "@/components/forms";
+import { PriceList } from "@/components/price-workspace";
 import { getMessages } from "@/lib/i18n-server";
 import { priceRuleViews } from "@/lib/price-rule-view";
 export default async function Prices() {
