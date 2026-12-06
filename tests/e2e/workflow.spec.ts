@@ -8736,7 +8736,8 @@ test("searchable combobox keeps search, create and chevron as independent contro
   });
 
   await expect(customer).toBeVisible();
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeDisabled();
+  await expect(createCustomer).toBeVisible();
   await expand.click();
   await expect(customer).toHaveAttribute("aria-expanded", "true");
   await expect(
@@ -8746,7 +8747,8 @@ test("searchable combobox keeps search, create and chevron as independent contro
   await expect(customer).toHaveAttribute("aria-expanded", "false");
 
   await customer.fill("Cliente");
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeEnabled();
+  await expect(createCustomer).toBeVisible();
 
   await customer.fill("cliente-in-trovabile");
   const panel = page.locator(".business-select-panel.is-entering");
@@ -8767,7 +8769,7 @@ test("searchable combobox keeps search, create and chevron as independent contro
     .getByRole("button", { name: "Cancella selezione", exact: true })
     .click();
   await expect(customer).toHaveValue("");
-  await expect(createCustomer).toHaveCount(0);
+  await expect(createCustomer).toBeVisible();
 
   await customer.fill("3391234567");
   await createCustomer.click();
@@ -8816,6 +8818,7 @@ test("searchable combobox keeps search, create and chevron as independent contro
     .getByRole("option", { name: "Apple", exact: true })
     .click();
   await expect(brand).toHaveValue("Apple");
+  await expect(brandControl.locator(".business-select-create")).toHaveCount(0);
   const model = deviceDialog.getByRole("combobox", {
     name: "Modello",
     exact: true,

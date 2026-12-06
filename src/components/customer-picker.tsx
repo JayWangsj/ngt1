@@ -137,7 +137,8 @@ export function CustomerPicker({
             autoFocusQuery={choosing ? customer?.name : undefined}
             customLabel={it.addCustomer}
             onCustom={openCreate}
-            creationControls="no-match"
+            creationControls="always"
+            allowCreateWithMatches
             clearable
             groups={[
               {
