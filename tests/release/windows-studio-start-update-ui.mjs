@@ -72,6 +72,7 @@ try {
           updateId: status.updateId,
           targetVersion: status.targetVersion,
           actualVersion: status.actualVersion,
+          executorAlive: status.executorAlive,
           message: status.message,
           manualReview: status.manualReview,
         });
@@ -110,6 +111,7 @@ try {
         updateId: status?.updateId,
         targetVersion: status?.targetVersion,
         actualVersion: status?.actualVersion,
+        executorAlive: status?.executorAlive,
         message: status?.message,
         manualReview: status?.manualReview,
       };

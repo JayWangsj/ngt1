@@ -481,7 +481,7 @@ function inspectUpdaterProcess(
     execFile(
       managerPath,
       ["update-process", options.updateId!, "--result-file", resultPath],
-      { timeout: 3_000, windowsHide: true },
+      { timeout: 8_000, windowsHide: true },
       (error) => {
         void (async () => {
           let alive: boolean | undefined;
