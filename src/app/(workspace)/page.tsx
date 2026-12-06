@@ -25,7 +25,6 @@ import {
 import { getLocale, getMessages } from "@/lib/i18n-server";
 import { Badge, PageHeader } from "@/components/common";
 import { requireActor } from "@/lib/session";
-import { DashboardLayout } from "@/components/dashboard-layout";
 import { DashboardMotion } from "@/components/dashboard-motion";
 import {
   getBusinessDay,
@@ -204,6 +203,14 @@ export default async function Dashboard({
       icon: PackageCheck,
       color: "blue",
     },
+    {
+      label: it.overdue,
+      value: overdueCount,
+      count: overdueCount,
+      type: "integer",
+      icon: Clock3,
+      color: "orange",
+    },
   ];
   const fingerprint = JSON.stringify({
     today,
@@ -231,299 +238,109 @@ export default async function Dashboard({
 
   return (
     <DashboardMotion fingerprint={fingerprint} locale={locale}>
-      <DashboardLayout
-        header={
-          <PageHeader
-            title={it.dashboard.title}
-            description={it.dashboardDescription}
-            actionNode={
-              canViewReceipts ? (
-                <form className="date-strip dashboard-date-filter">
-                  <DatePicker name="day" defaultValue={today} />
-                </form>
-              ) : undefined
-            }
-          />
-        }
-        metrics={
-          <>
-            {canViewReceipts && receiptSummary && (
-              <>
-                <section
-                  className="metric dashboard-receipts dashboard-day-total"
-                  aria-labelledby="dashboard-receipts-title"
-                >
-                  <span id="dashboard-receipts-title">{it.receivedOnDay}</span>
+      <PageHeader title={it.today} description={it.dashboardDescription} />
+      <div
+        className={`metrics dashboard-kpis${
+          canViewReceipts && receiptSummary ? " has-receipts" : ""
+        }`}
+      >
+        {canViewReceipts && receiptSummary && (
+          <section
+            aria-labelledby="dashboard-receipts-title"
+            className="metric dashboard-receipts"
+          >
+            <div className="dashboard-receipts-heading">
+              <h2 id="dashboard-receipts-title">
+                {it.dashboard.receiptsTitle}
+              </h2>
+            </div>
+            <div className="dashboard-receipt-summary">
+              <div className="dashboard-day-receipts">
+                <div className="dashboard-day-total">
+                  <span>{it.receivedOnDay}</span>
                   <strong
                     data-count={receiptSummary.selectedDay}
                     data-count-type="money"
                   >
                     {money(receiptSummary.selectedDay)}
                   </strong>
-                  <small className="dashboard-period">
-                    {formatDate(today, {
-                      month: "2-digit",
-                      day: "2-digit",
-                      year: "numeric",
-                    })}
-                  </small>
-                </section>
-                <section className="metric dashboard-month-total">
+                </div>
+                <form className="date-strip dashboard-date-filter">
+                  <DatePicker name="day" defaultValue={today} />
+                </form>
+              </div>
+              <div className="dashboard-month-receipts">
+                <div className="dashboard-month-total">
                   <span>{it.dashboard.monthToDate}</span>
+                  <small>{monthRangeLabel}</small>
                   <strong
                     data-count={receiptSummary.monthToDate}
                     data-count-type="money"
                   >
                     {money(receiptSummary.monthToDate)}
                   </strong>
-                  <div className="dashboard-month-meta">
-                    <small title={monthRangeLabel}>{monthRangeLabel}</small>
-                    <MonthlyReceiptsDialog
-                      open={receiptDialogOpen}
-                      defaultMonth={defaultReceiptMonth}
-                      month={receiptMonth}
-                      maxMonth={businessToday.slice(0, 7)}
-                      rangeLabel={receiptDialogRangeLabel}
-                      summary={receiptDialogSummary}
-                    />
-                  </div>
-                </section>
-              </>
-            )}
-            {metrics.map(({ label, value, count, type, icon: Icon, color }) => (
-              <div className="metric" key={label}>
-                <div className="metric-top">
-                  <span>{label}</span>
-                  <span className={`metric-icon ${color}`}>
-                    <Icon size={21} />
-                  </span>
                 </div>
-                <strong data-count={count} data-count-type={type}>
-                  {value}
-                </strong>
+                <MonthlyReceiptsDialog
+                  open={receiptDialogOpen}
+                  defaultMonth={defaultReceiptMonth}
+                  month={receiptMonth}
+                  maxMonth={businessToday.slice(0, 7)}
+                  rangeLabel={receiptDialogRangeLabel}
+                  summary={receiptDialogSummary}
+                />
               </div>
-            ))}
-          </>
-        }
-        charts={
-          canViewReceipts && todayRevenue
-            ? [
-                <section
-                  key="trend"
-                  className="panel padded revenue-chart-card"
-                >
-                  <div className="section-heading">
-                    <h2>{it.dashboard.revenue7}</h2>
-                    <div className="chart-legend">
-                      <span>
-                        <i className="repair" />
-                        {it.dashboard.repairRevenue}
-                      </span>
-                      <span>
-                        <i className="retail" />
-                        {it.dashboard.retailRevenue}
-                      </span>
-                      <span>
-                        <i className="quick-service" />
-                        {it.dashboard.quickServiceRevenue}
-                      </span>
-                    </div>
-                  </div>
-                  <small className="dashboard-period">
-                    {formatDate(weekStart, {
-                      month: "2-digit",
-                      day: "2-digit",
-                    })}{" "}
-                    –{" "}
-                    {formatDate(today, {
-                      month: "2-digit",
-                      day: "2-digit",
-                      year: "numeric",
-                    })}
-                  </small>
-                  {hasRevenueSeries ? (
-                    <div className="revenue-bars">
-                      {series.map((day) => {
-                        const dateLabel = formatDate(day.day, {
-                          month: "2-digit",
-                          day: "2-digit",
-                        });
-                        return (
-                          <div
-                            aria-label={`${dateLabel}: ${it.dashboard.totalRevenue} ${money(day.total)}`}
-                            className="revenue-day"
-                            key={day.day}
-                            tabIndex={0}
-                          >
-                            <div className="revenue-bar-track">
-                              <div
-                                className="revenue-bar repair"
-                                data-bar={`${(day.repair / chartMax) * 100}%`}
-                                style={{
-                                  height: `${(day.repair / chartMax) * 100}%`,
-                                }}
-                              />
-                              <div
-                                className="revenue-bar retail"
-                                data-bar={`${(day.retail / chartMax) * 100}%`}
-                                style={{
-                                  height: `${(day.retail / chartMax) * 100}%`,
-                                }}
-                              />
-                              <div
-                                className="revenue-bar quick-service"
-                                data-bar={`${(day.quickService / chartMax) * 100}%`}
-                                style={{
-                                  height: `${(day.quickService / chartMax) * 100}%`,
-                                }}
-                              />
-                            </div>
-                            <small>{dateLabel}</small>
-                            <div className="revenue-tooltip" role="tooltip">
-                              <strong>{dateLabel}</strong>
-                              <span>
-                                {it.dashboard.repairRevenue}
-                                <b>{money(day.repair)}</b>
-                              </span>
-                              <span>
-                                {it.dashboard.quickServiceRevenue}
-                                <b>{money(day.quickService)}</b>
-                              </span>
-                              <span>
-                                {it.dashboard.retailRevenue}
-                                <b>{money(day.retail)}</b>
-                              </span>
-                              <span className="total">
-                                {it.dashboard.totalRevenue}
-                                <b>{money(day.total)}</b>
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="dashboard-empty dashboard-chart-empty">
-                      <ChartNoAxesColumnIncreasing size={22} />
-                      <span>{it.dashboard.noRevenue}</span>
-                    </div>
-                  )}
-                </section>,
-                <section
-                  key="sources"
-                  className="panel padded revenue-source-card"
-                >
-                  <h2>
-                    {today === businessToday
-                      ? it.dashboard.receiptComposition
-                      : it.dashboard.selectedDayComposition}
-                  </h2>
-                  <small className="dashboard-period">
-                    {formatDate(today, {
-                      month: "2-digit",
-                      day: "2-digit",
-                      year: "numeric",
-                    })}
-                  </small>
-                  {todayRevenue.total ? (
-                    <div className="revenue-source-content">
-                      <div className="revenue-donut">
-                        <svg aria-hidden="true" viewBox="0 0 42 42">
-                          <circle
-                            className="donut-track"
-                            cx="21"
-                            cy="21"
-                            r="15.9"
-                          />
-                          <circle
-                            className="donut-segment repair"
-                            cx="21"
-                            cy="21"
-                            data-donut-segment={repairShare}
-                            pathLength="100"
-                            r="15.9"
-                            style={{
-                              strokeDasharray: `${repairShare} ${100 - repairShare}`,
-                            }}
-                          />
-                          <circle
-                            className="donut-segment retail"
-                            cx="21"
-                            cy="21"
-                            data-donut-segment={retailShare}
-                            data-donut-offset={-repairShare}
-                            pathLength="100"
-                            r="15.9"
-                            style={{
-                              strokeDasharray: `${retailShare} ${100 - retailShare}`,
-                              strokeDashoffset: -repairShare,
-                            }}
-                          />
-                          <circle
-                            className="donut-segment quick-service"
-                            cx="21"
-                            cy="21"
-                            data-donut-segment={quickServiceShare}
-                            data-donut-offset={-(repairShare + retailShare)}
-                            pathLength="100"
-                            r="15.9"
-                            style={{
-                              strokeDasharray: `${quickServiceShare} ${100 - quickServiceShare}`,
-                              strokeDashoffset: -(repairShare + retailShare),
-                            }}
-                          />
-                        </svg>
-                        <span>
-                          <strong
-                            data-count={todayRevenue.total}
-                            data-count-type="money"
-                          >
-                            {money(todayRevenue.total)}
-                          </strong>
-                          <small>{it.receipts}</small>
-                        </span>
-                      </div>
-                      <div className="revenue-source-legend">
-                        {[
-                          [
-                            "repair",
-                            it.dashboard.repairRevenue,
-                            todayRevenue.repair,
-                            repairShare,
-                          ],
-                          [
-                            "retail",
-                            it.dashboard.retailRevenue,
-                            todayRevenue.retail,
-                            retailShare,
-                          ],
-                          [
-                            "quick-service",
-                            it.dashboard.quickServiceRevenue,
-                            todayRevenue.quickService,
-                            quickServiceShare,
-                          ],
-                        ].map(([source, label, amount, share]) => (
-                          <p key={String(source)}>
-                            <i className={String(source)} />
-                            <span>{label}</span>
-                            <strong>{money(Number(amount))}</strong>
-                            <small>{share}%</small>
-                          </p>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="dashboard-empty dashboard-compact-empty">
-                      <Inbox size={20} />
-                      <span>{it.dashboard.noReceipts}</span>
-                    </div>
-                  )}
-                </section>,
-              ]
-            : null
-        }
-        ordersHeading={
+            </div>
+          </section>
+        )}
+        {metrics.map(({ label, value, count, type, icon: Icon, color }) => (
+          <div className="metric" key={label}>
+            <div className="metric-top">
+              <span>{label}</span>
+              <span className={`metric-icon ${color}`}>
+                <Icon size={21} />
+              </span>
+            </div>
+            <strong data-count={count} data-count-type={type}>
+              {value}
+            </strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="dashboard-lists">
+        <section
+          className={`panel padded attention-card${attentionCount ? " is-active" : ""}`}
+        >
+          <div className="section-heading">
+            <h2>{it.priorities}</h2>
+          </div>
+          {attentionCount ? (
+            <>
+              <Link href="/orders?attention=overdue">
+                <Clock3 size={18} />
+                <span>{it.overdue}</span>
+                <strong>{overdueCount}</strong>
+              </Link>
+              <Link href="/inventory?status=LOW_STOCK">
+                <AlertTriangle size={18} />
+                <span>{it.dashboard.lowStock}</span>
+                <strong>{lowStockCount}</strong>
+              </Link>
+              <Link href="/inventory?status=OUT_OF_STOCK">
+                <ShoppingBag size={18} />
+                <span>{it.dashboard.outOfStock}</span>
+                <strong>{outOfStockCount}</strong>
+              </Link>
+            </>
+          ) : (
+            <p className="dashboard-empty">
+              <Inbox size={18} />
+              {it.dashboard.noAttention}
+            </p>
+          )}
+        </section>
+
+        <section className="panel padded dashboard-list-card">
           <div className="section-heading">
             <h2>{it.recent}</h2>
             <Link className="dashboard-action-link" href="/orders">
@@ -531,61 +348,218 @@ export default async function Dashboard({
               <ChevronRight size={15} aria-hidden="true" />
             </Link>
           </div>
-        }
-        orders={recentOrders.map((order) => (
-          <Link
-            className="dashboard-list-row"
-            href={`/orders/${order.id}`}
-            key={order.id}
-          >
-            <span>
-              <strong>{orderCode(order.code)}</strong>
-              <small>
-                {order.device.brand} {order.device.model}
-              </small>
-            </span>
-            <Badge status={order.status} />
-          </Link>
-        ))}
-        emptyOrders={
-          <p className="dashboard-empty">
-            <Inbox size={18} />
-            {it.empty}
-          </p>
-        }
-        attention={
-          <>
-            <div className="section-heading">
-              <h2>{it.priorities}</h2>
+          {recentOrders.map((order) => (
+            <Link
+              className="dashboard-list-row"
+              href={`/orders/${order.id}`}
+              key={order.id}
+            >
+              <span>
+                <strong>{orderCode(order.code)}</strong>
+                <small>
+                  {order.device.brand} {order.device.model}
+                </small>
+              </span>
+              <Badge status={order.status} />
+            </Link>
+          ))}
+          {!recentOrders.length && (
+            <p className="dashboard-empty">
+              <Inbox size={18} />
+              {it.empty}
+            </p>
+          )}
+        </section>
+      </div>
+      {canViewReceipts && todayRevenue && (
+        <section className="panel padded dashboard-charts">
+          <div className="section-heading">
+            <h2>{it.dashboard.revenue7}</h2>
+            <div className="chart-legend">
+              <span>
+                <i className="repair" />
+                {it.dashboard.repairRevenue}
+              </span>
+              <span>
+                <i className="retail" />
+                {it.dashboard.retailRevenue}
+              </span>
+              <span>
+                <i className="quick-service" />
+                {it.dashboard.quickServiceRevenue}
+              </span>
             </div>
-            {attentionCount ? (
-              <>
-                <Link href="/orders?attention=overdue">
-                  <Clock3 size={18} />
-                  <span>{it.overdue}</span>
-                  <strong>{overdueCount}</strong>
-                </Link>
-                <Link href="/inventory?status=LOW_STOCK">
-                  <AlertTriangle size={18} />
-                  <span>{it.dashboard.lowStock}</span>
-                  <strong>{lowStockCount}</strong>
-                </Link>
-                <Link href="/inventory?status=OUT_OF_STOCK">
-                  <ShoppingBag size={18} />
-                  <span>{it.dashboard.outOfStock}</span>
-                  <strong>{outOfStockCount}</strong>
-                </Link>
-              </>
-            ) : (
-              <p className="dashboard-empty">
-                <Inbox size={18} />
-                {it.dashboard.noAttention}
-              </p>
-            )}
-          </>
-        }
-        hasAttention={attentionCount > 0}
-      />
+          </div>
+          <div className="dashboard-chart-grid">
+            <section className="revenue-chart-card">
+              {hasRevenueSeries ? (
+                <div className="revenue-bars">
+                  {series.map((day) => {
+                    const dateLabel = formatDate(day.day, {
+                      month: "2-digit",
+                      day: "2-digit",
+                    });
+                    return (
+                      <div
+                        aria-label={`${dateLabel}: ${it.dashboard.totalRevenue} ${money(day.total)}`}
+                        className="revenue-day"
+                        key={day.day}
+                        tabIndex={0}
+                      >
+                        <div className="revenue-bar-track">
+                          <div
+                            className="revenue-bar repair"
+                            data-bar={`${(day.repair / chartMax) * 100}%`}
+                            style={{
+                              height: `${(day.repair / chartMax) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="revenue-bar retail"
+                            data-bar={`${(day.retail / chartMax) * 100}%`}
+                            style={{
+                              height: `${(day.retail / chartMax) * 100}%`,
+                            }}
+                          />
+                          <div
+                            className="revenue-bar quick-service"
+                            data-bar={`${(day.quickService / chartMax) * 100}%`}
+                            style={{
+                              height: `${(day.quickService / chartMax) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <small>{dateLabel}</small>
+                        <div className="revenue-tooltip" role="tooltip">
+                          <strong>{dateLabel}</strong>
+                          <span>
+                            {it.dashboard.repairRevenue}
+                            <b>{money(day.repair)}</b>
+                          </span>
+                          <span>
+                            {it.dashboard.quickServiceRevenue}
+                            <b>{money(day.quickService)}</b>
+                          </span>
+                          <span>
+                            {it.dashboard.retailRevenue}
+                            <b>{money(day.retail)}</b>
+                          </span>
+                          <span className="total">
+                            {it.dashboard.totalRevenue}
+                            <b>{money(day.total)}</b>
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="dashboard-empty dashboard-chart-empty">
+                  <ChartNoAxesColumnIncreasing size={22} />
+                  <span>{it.dashboard.noRevenue}</span>
+                </div>
+              )}
+            </section>
+            <section className="revenue-source-card">
+              <h2>{it.dashboard.receiptComposition}</h2>
+              {todayRevenue.total ? (
+                <div className="revenue-source-content">
+                  <div className="revenue-donut">
+                    <svg aria-hidden="true" viewBox="0 0 42 42">
+                      <circle
+                        className="donut-track"
+                        cx="21"
+                        cy="21"
+                        r="15.9"
+                      />
+                      <circle
+                        className="donut-segment repair"
+                        cx="21"
+                        cy="21"
+                        data-donut-segment={repairShare}
+                        pathLength="100"
+                        r="15.9"
+                        style={{
+                          strokeDasharray: `${repairShare} ${100 - repairShare}`,
+                        }}
+                      />
+                      <circle
+                        className="donut-segment retail"
+                        cx="21"
+                        cy="21"
+                        data-donut-segment={retailShare}
+                        data-donut-offset={-repairShare}
+                        pathLength="100"
+                        r="15.9"
+                        style={{
+                          strokeDasharray: `${retailShare} ${100 - retailShare}`,
+                          strokeDashoffset: -repairShare,
+                        }}
+                      />
+                      <circle
+                        className="donut-segment quick-service"
+                        cx="21"
+                        cy="21"
+                        data-donut-segment={quickServiceShare}
+                        data-donut-offset={-(repairShare + retailShare)}
+                        pathLength="100"
+                        r="15.9"
+                        style={{
+                          strokeDasharray: `${quickServiceShare} ${100 - quickServiceShare}`,
+                          strokeDashoffset: -(repairShare + retailShare),
+                        }}
+                      />
+                    </svg>
+                    <span>
+                      <strong
+                        data-count={todayRevenue.total}
+                        data-count-type="money"
+                      >
+                        {money(todayRevenue.total)}
+                      </strong>
+                      <small>{it.receipts}</small>
+                    </span>
+                  </div>
+                  <div className="revenue-source-legend">
+                    {[
+                      [
+                        "repair",
+                        it.dashboard.repairRevenue,
+                        todayRevenue.repair,
+                        repairShare,
+                      ],
+                      [
+                        "retail",
+                        it.dashboard.retailRevenue,
+                        todayRevenue.retail,
+                        retailShare,
+                      ],
+                      [
+                        "quick-service",
+                        it.dashboard.quickServiceRevenue,
+                        todayRevenue.quickService,
+                        quickServiceShare,
+                      ],
+                    ].map(([source, label, amount, share]) => (
+                      <p key={String(source)}>
+                        <i className={String(source)} />
+                        <span>{label}</span>
+                        <strong>{money(Number(amount))}</strong>
+                        <small>{share}%</small>
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="dashboard-empty dashboard-compact-empty">
+                  <Inbox size={20} />
+                  <span>{it.dashboard.noReceipts}</span>
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+      )}
     </DashboardMotion>
   );
 }
