@@ -82,3 +82,63 @@ test("recent records, customer history and full customer page return to their so
   await expect(page.locator(".customer-summary")).toBeVisible();
   await expect(page.locator("dialog:modal")).toHaveCount(0);
 });
+
+test("collapsed application sidebar keeps real tooltips without injecting empty ones into workspace navigation", async ({
+  page,
+}) => {
+  await page.goto("/inventory");
+  await page
+    .getByRole("button", { name: "Riduci barra laterale", exact: true })
+    .click();
+  const apple = page.getByRole("button", { name: "Apple", exact: true });
+  await apple.hover();
+  await expect
+    .poll(() => apple.evaluate((el) => getComputedStyle(el, "::after").content))
+    .toBe("none");
+  await expect(apple).toHaveCSS("justify-content", "normal");
+  const orders = page
+    .locator(".sidebar")
+    .getByRole("link", { name: "Schede di servizio", exact: true });
+  await orders.hover();
+  await expect
+    .poll(() =>
+      orders.evaluate((el) => getComputedStyle(el, "::after").content),
+    )
+    .toContain("Schede di servizio");
+});
+
+test("service views use shared left navigation and keep existing filters and compact layout", async ({
+  page,
+}) => {
+  await page.goto("/orders?q=E2E&type=REPAIR");
+  const nav = page.getByRole("navigation", { name: "Viste rapide" });
+  await expect(nav).toHaveCSS("width", "150px");
+  await expect(nav.getByRole("link")).toHaveCount(6);
+  const table = page.locator(".order-table");
+  expect((await nav.boundingBox())!.x + 150).toBeLessThan(
+    (await table.boundingBox())!.x,
+  );
+  const views = ["active", "ready", "overdue", "unpaid", "closed", ""];
+  for (const view of views) {
+    const link = nav.getByRole("link").nth(view ? views.indexOf(view) + 1 : 0);
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL(
+      (url) =>
+        (url.searchParams.get("view") ?? "") === view &&
+        url.searchParams.get("q") === "E2E" &&
+        url.searchParams.get("type") === "REPAIR",
+    );
+  }
+  await page.screenshot({
+    path: ".local/service-left-navigation.png",
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav.getByRole("link").last()).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
