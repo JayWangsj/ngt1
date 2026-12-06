@@ -595,6 +595,7 @@ export const zh: typeof it = {
   diagnosticsDiskFull: "磁盘空间不足，无法保存诊断报告。",
   diagnosticsRetentionWarning: "报告已保存，但旧报告清理未完成。",
   diagnosticsSaved: "报告已保存。",
+  diagnosticsReportPath: "文件保存路径",
   diagnosticsOpenFolder: "打开所在文件夹",
   diagnosticsOpenFailed: "无法打开报告文件夹，报告仍已保存。",
 

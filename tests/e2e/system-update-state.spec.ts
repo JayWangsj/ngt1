@@ -231,6 +231,10 @@ test("keeps a superseded recovery failure informational with diagnostics and the
   await expect(
     dialog.getByRole("button", { name: "打开所在文件夹" }),
   ).toBeVisible();
+  await page
+    .getByRole("dialog", { name: "导出诊断报告", exact: true })
+    .getByRole("button", { name: "关闭", exact: true })
+    .click();
   await dialog.getByRole("button", { name: "现在更新", exact: true }).click();
   await expect.poll(() => started).toBe(true);
 });
@@ -1022,6 +1026,8 @@ for (const width of [1280, 390]) {
           ? { status: 503, json: { errorCode: "REPORT_UNAVAILABLE" } }
           : {
               json: {
+                reportPath:
+                  "C:\\Users\\Test\\Documents\\NGTManager\\diagnostics\\report.txt",
                 reportId:
                   "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
               },
@@ -1036,20 +1042,31 @@ for (const width of [1280, 390]) {
     const card = page
       .locator(".settings-action")
       .filter({ has: page.locator("strong", { hasText: "导出诊断报告" }) });
+    const before = await card.boundingBox();
     await card
       .getByRole("button", { name: "导出诊断报告", exact: true })
       .click();
-    await expect(card.getByRole("status")).toContainText("报告已保存");
-    await card.getByRole("button", { name: "打开所在文件夹" }).click();
-    await expect(card.getByRole("alert")).toContainText("报告仍已保存");
-    await expect(card.getByRole("status")).toContainText(
-      "NGTManager-diagnostics-",
-    );
+    const result = page.getByRole("dialog", {
+      name: "导出诊断报告",
+      exact: true,
+    });
+    await expect(result.getByRole("status")).toContainText("报告已保存");
+    await expect(result).toContainText("C:\\Users\\Test\\Documents");
+    await expect(card.getByRole("status")).toHaveCount(0);
+    expect((await card.boundingBox())!.height).toBe(before!.height);
+    await result.getByRole("button", { name: "打开所在文件夹" }).click();
+    await expect(result.getByRole("alert")).toContainText("报告仍已保存");
+    await expect(result).toContainText("report.txt");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
+    await result.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(result).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: "导出诊断报告", exact: true }),
+    ).toBeFocused();
     await page.screenshot({
       path: `.local/update-verification/diagnostics-${width}.png`,
       fullPage: true,

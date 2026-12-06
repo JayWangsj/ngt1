@@ -1,18 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { useMessages } from "./language";
+import { DialogBody, DialogFooter, FormDialog } from "./forms";
 
 export function DiagnosticReportButton() {
   const it = useMessages();
+  const trigger = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
   const [reportId, setReportId] = useState("");
+  const [reportPath, setReportPath] = useState("");
+  const [open, setOpen] = useState(false);
   const [retentionWarning, setRetentionWarning] = useState(false);
   const [error, setError] = useState("");
   async function act(action: "save" | "reveal") {
     setPending(true);
     setError("");
+    if (action === "save") {
+      setReportId("");
+      setReportPath("");
+      setRetentionWarning(false);
+    }
     try {
       const response = await fetch("/api/diagnostics/reports", {
         method: "POST",
@@ -38,6 +47,7 @@ export function DiagnosticReportButton() {
         );
       if (action === "save") {
         setReportId(result.reportId);
+        setReportPath(result.reportPath || "");
         setRetentionWarning(Boolean(result.retentionWarning));
       }
     } catch (cause) {
@@ -46,37 +56,64 @@ export function DiagnosticReportButton() {
       );
     } finally {
       setPending(false);
+      if (action === "save") setOpen(true);
     }
   }
   return (
     <div style={{ minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
       <Button
+        ref={trigger}
         type="button"
         variant="outline"
         disabled={pending}
         onClick={() => void act("save")}
       >
-        {pending ? it.diagnosticsExporting : it.exportDiagnostics}
+        {pending && !open ? it.diagnosticsExporting : it.exportDiagnostics}
       </Button>
-      {reportId && (
-        <>
-          <p role="status">
-            {it.diagnosticsSaved} {reportId}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            onClick={() => void act("reveal")}
-          >
-            {it.diagnosticsOpenFolder}
-          </Button>
-        </>
+      {open && (
+        <FormDialog
+          title={it.exportDiagnostics}
+          size="medium"
+          onClose={() => {
+            setOpen(false);
+            requestAnimationFrame(() =>
+              trigger.current?.focus({ preventScroll: true }),
+            );
+          }}
+          restoreFocusComfortably={false}
+        >
+          <DialogBody>
+            <div
+              aria-busy={pending}
+              style={{ minWidth: 0, overflowWrap: "anywhere" }}
+            >
+              {reportId && (
+                <>
+                  <p role="status">{it.diagnosticsSaved}</p>
+                  <p>{reportPath ? it.diagnosticsReportPath : reportId}</p>
+                  {reportPath && <p>{reportPath}</p>}
+                </>
+              )}
+              {retentionWarning && (
+                <p role="status">{it.diagnosticsRetentionWarning}</p>
+              )}
+              {error && <p role="alert">{error}</p>}
+            </div>
+          </DialogBody>
+          {reportId && (
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void act("reveal")}
+              >
+                {it.diagnosticsOpenFolder}
+              </Button>
+            </DialogFooter>
+          )}
+        </FormDialog>
       )}
-      {retentionWarning && (
-        <p role="status">{it.diagnosticsRetentionWarning}</p>
-      )}
-      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

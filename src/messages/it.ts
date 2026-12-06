@@ -718,6 +718,7 @@ export const it = {
   diagnosticsRetentionWarning:
     "Rapporto salvato, ma pulizia dei rapporti precedenti non completata.",
   diagnosticsSaved: "Rapporto salvato.",
+  diagnosticsReportPath: "Percorso del file salvato",
   diagnosticsOpenFolder: "Apri cartella",
   diagnosticsOpenFailed:
     "Impossibile aprire la cartella. Il rapporto è stato salvato.",

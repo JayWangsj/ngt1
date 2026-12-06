@@ -273,6 +273,7 @@ export function Sidebar() {
     window.visualViewport?.addEventListener("resize", scheduleUpdatePosition);
     window.visualViewport?.addEventListener("scroll", scheduleUpdatePosition);
     const onPointerDown = (event: PointerEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       const target = event.target;
       if (
         target instanceof Element &&
@@ -287,6 +288,7 @@ export function Sidebar() {
         closeUpdatePanel();
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         closeUpdatePanel();
