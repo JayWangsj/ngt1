@@ -95,7 +95,6 @@ summary {
   cursor: pointer;
 }
 button:disabled {
-  border-color: #e1e5e3 !important;
   background: #f1f3f2 !important;
   color: #9aa29f !important;
   box-shadow: none !important;
@@ -106,11 +105,13 @@ button:disabled {
 }
 button:disabled:hover,
 button:disabled:active {
-  border-color: #e1e5e3 !important;
   background: #f1f3f2 !important;
   color: #9aa29f !important;
   box-shadow: none !important;
   transform: none !important;
+}
+button:disabled:not(.button-ghost):not(.button-tertiary):not(.button-cancel) {
+  border-color: #e1e5e3 !important;
 }
 a,
 button {
