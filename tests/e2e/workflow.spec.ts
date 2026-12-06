@@ -9757,7 +9757,7 @@ test("replaces a repair item with a custom item without submitting the order", a
   ).toBeVisible();
 });
 
-test("customer workspace adds devices from its section header", async ({
+test("customer workspace adds devices below its device list", async ({
   page,
 }) => {
   await page.goto("/customers");
@@ -9766,7 +9766,9 @@ test("customer workspace adds devices from its section header", async ({
     .click();
   const detail = page.locator(".customer-detail");
   await expect(detail).toBeVisible();
-  await detail.getByRole("button", { name: "Aggiungi", exact: true }).click();
+  await detail
+    .getByRole("button", { name: "Aggiungi dispositivo", exact: true })
+    .click();
   const create = page.getByRole("dialog", {
     name: "Nuovo dispositivo",
     exact: true,
@@ -10854,6 +10856,7 @@ test("shared action affordances, price search and delivery date limit", async ({
 test("customer batch deletion keeps selection scoped and confirms the count", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
   const prefix = "Batch-" + Date.now();
   for (let i = 0; i < 2; i++) {
     await page.goto("/customers");
@@ -11019,9 +11022,13 @@ test("customer name and customer row reuse the repair list hover", async ({
   const link = page.locator(".customer-name .order-link").first();
   const row = page.locator(".customer-table tbody tr").first();
   await expect(row).toBeVisible();
-  await link.hover();
+  await row.locator("td").last().hover();
   await expect(link).toHaveCSS("transform", "none");
-  await expect(link.locator("svg")).toHaveCSS("display", "none");
+  await expect(link.locator("svg")).toBeVisible();
+  await expect(link.locator("svg")).toHaveCSS(
+    "transform",
+    "matrix(1, 0, 0, 1, 4, 0)",
+  );
   await expect(row).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, -1)");
   expect(
     await link

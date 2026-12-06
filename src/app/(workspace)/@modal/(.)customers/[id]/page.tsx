@@ -6,12 +6,18 @@ export default async function CustomerDetailModal({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ q?: string; view?: string }>;
+  searchParams: Promise<{ q?: string; view?: string; initial?: string }>;
 }) {
   await requireActor();
   const { id } = await params;
-  const { q = "", view } = await searchParams;
+  const { q = "", view, initial } = await searchParams;
   return (
-    <CustomerDetail id={id} query={q} historyOnly={view === "history"} dialog />
+    <CustomerDetail
+      id={id}
+      query={q}
+      initial={initial}
+      historyOnly={view === "history"}
+      dialog
+    />
   );
 }

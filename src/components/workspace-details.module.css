@@ -51,7 +51,7 @@
 .content[data-narrow="true"] > .slot > .dialog {
   position: fixed;
   inset: 12px 12px 12px auto;
-  width: min(420px, calc(100% - 24px));
+  width: min(var(--drawer-width), calc(100% - 24px));
   max-height: calc(100dvh - 24px);
   height: fit-content;
   margin: 0;

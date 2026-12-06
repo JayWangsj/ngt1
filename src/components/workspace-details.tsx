@@ -21,9 +21,11 @@ export function WorkspaceDetails({
   children,
   className = "",
   inventory = false,
+  minWorkspaceWidth = 856,
 }: {
   open: boolean;
-  width: 310 | 420;
+  width: 310 | 420 | 480;
+  minWorkspaceWidth?: number;
   label?: string;
   titleId?: string;
   busy: boolean;
@@ -47,7 +49,7 @@ export function WorkspaceDetails({
         workspace!.getBoundingClientRect().width +
         window.innerWidth -
         document.documentElement.clientWidth;
-      setNarrow(window.innerWidth <= 1200 || available < 856);
+      setNarrow(window.innerWidth <= 1200 || available < minWorkspaceWidth);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(workspace);
@@ -58,7 +60,7 @@ export function WorkspaceDetails({
       window.removeEventListener("resize", measure);
       cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [minWorkspaceWidth]);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -165,7 +167,12 @@ export function WorkspaceDetails({
       data-inventory-content={inventory ? "" : undefined}
       data-narrow={narrow}
       data-open={open && entered}
-      style={{ "--detail-width": `${width}px` } as CSSProperties}
+      style={
+        {
+          "--detail-width": `${width}px`,
+          "--drawer-width": `${Math.max(420, width)}px`,
+        } as CSSProperties
+      }
     >
       {list}
       <div className={styles.slot} inert={!open} aria-hidden={!open}>

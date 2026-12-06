@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
+import { customerDetailUrl } from "@/lib/customer-initials";
 import { customerAction } from "@/app/actions";
 import type { CustomerDetailData } from "@/lib/customer-detail";
 import { normalizePhone, orderCode } from "@/lib/domain";
@@ -32,7 +33,11 @@ function customerDraft(customer: CustomerDetailData): Draft {
   };
 }
 
-export function useCustomerWorkspace(query: string, historyOpen: boolean) {
+export function useCustomerWorkspace(
+  query: string,
+  historyOpen: boolean,
+  initial = "",
+) {
   const it = useMessages();
   const { locale } = useLanguage();
   const router = useRouter();
@@ -342,8 +347,7 @@ export function useCustomerWorkspace(query: string, historyOpen: boolean) {
                 ))}
                 <Button
                   type="button"
-                  variant="ghost"
-                  className={styles.addPhone}
+                  variant="addDevice"
                   disabled={draft.additionalPhones.length >= 2}
                   onClick={() =>
                     setDraft({
@@ -362,13 +366,6 @@ export function useCustomerWorkspace(query: string, historyOpen: boolean) {
                     {it.customerWorkspace.devicesTitle}{" "}
                     <small>{record.devices.length}</small>
                   </h3>
-                  <Button
-                    variant="ghost"
-                    onClick={() => request(() => setModal({ kind: "create" }))}
-                  >
-                    <Plus size={16} />
-                    {it.customerWorkspace.add}
-                  </Button>
                 </div>
                 {record.devices.length ? (
                   record.devices.map((device) => (
@@ -387,6 +384,13 @@ export function useCustomerWorkspace(query: string, historyOpen: boolean) {
                 ) : (
                   <p className="empty">{it.noDevices}</p>
                 )}
+                <Button
+                  variant="addDevice"
+                  onClick={() => request(() => setModal({ kind: "create" }))}
+                >
+                  <Plus size={16} />
+                  {it.customerWorkspace.addDevice}
+                </Button>
               </section>
               <section className={styles.history}>
                 <div className={styles.sectionHeading}>
@@ -396,9 +400,10 @@ export function useCustomerWorkspace(query: string, historyOpen: boolean) {
                   </h3>
                   <Link
                     className="dashboard-action-link"
-                    href={`/customers/${record.id}?${new URLSearchParams({ q: query, view: "history" })}`}
+                    href={customerDetailUrl(record.id, query, initial, true)}
                   >
-                    {it.viewAll} →
+                    <span className="dashboard-link-label">{it.viewAll}</span>
+                    <ChevronRight size={15} aria-hidden="true" />
                   </Link>
                 </div>
                 {record.orders.length ? (

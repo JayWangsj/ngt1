@@ -9,6 +9,16 @@ export {
   DeleteRecordDialog,
 } from "./customer-device-actions";
 import { WorkspaceDetails } from "./workspace-details";
+import { DeviceNavigationRow } from "./device-navigation";
+import navigationStyles from "./device-navigation.module.css";
+import { SimpleSelect } from "./business-select";
+import {
+  customerInitial,
+  normalizeCustomerInitial,
+  customerListUrl,
+  customerDetailUrl,
+} from "@/lib/customer-initials";
+export { customerListUrl } from "@/lib/customer-initials";
 import { useCustomerWorkspace } from "./customer-workspace";
 import workspaceStyles from "./customer-workspace.module.css";
 import { useEffect, useState, type ReactNode } from "react";
@@ -43,9 +53,6 @@ export type CustomerDevice = {
   model: string;
   imei?: string | null;
 };
-export function customerListUrl(query: string) {
-  return query ? `/customers?q=${encodeURIComponent(query)}` : "/customers";
-}
 
 export function PhoneList({ customer }: { customer: Customer }) {
   return (
@@ -77,6 +84,13 @@ export function CustomerList({
   const router = useRouter();
   const { locale } = useLanguage();
   const [query, setQuery] = useState(() => params.get("q") ?? "");
+  const initial = normalizeCustomerInitial(params.get("initial"));
+  const urlQuery = params.get("q") ?? "";
+  const [previousUrlQuery, setPreviousUrlQuery] = useState(urlQuery);
+  if (previousUrlQuery !== urlQuery) {
+    setPreviousUrlQuery(urlQuery);
+    setQuery(urlQuery);
+  }
   const [selected, setSelected] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
   const [pending, setPending] = useState(false);
@@ -87,7 +101,11 @@ export function CustomerList({
       if (!saved) return;
       sessionStorage.removeItem("customer-list-position");
       const position = JSON.parse(saved);
-      if (position.query === query && Number.isFinite(position.y)) {
+      if (
+        position.query === query &&
+        (position.initial ?? "") === initial &&
+        Number.isFinite(position.y)
+      ) {
         const frame = requestAnimationFrame(() =>
           window.scrollTo(0, position.y),
         );
@@ -96,18 +114,42 @@ export function CustomerList({
     } catch {
       /* Storage may be unavailable in private sessions. */
     }
-  }, [query]);
-  const detail = useCustomerWorkspace(query, params.get("view") === "history");
+  }, [query, initial]);
+  const detail = useCustomerWorkspace(
+    query,
+    params.get("view") === "history",
+    initial,
+  );
   const normalized = query.trim().toLocaleLowerCase();
-  const shown = customers.filter(
-    (c) =>
-      c.name.toLocaleLowerCase().includes(normalized) ||
-      [c.phone, ...c.phones.map((p) => p.phone)].some((phone) =>
-        phone.includes(normalized),
-      ) ||
-      c.deviceSearch.some((value) =>
-        value.toLocaleLowerCase().includes(normalized),
-      ),
+  const counts = new Map<string, number>();
+  for (const customer of customers) {
+    const key = customerInitial(customer.name);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  if (initial && !counts.has(initial)) counts.set(initial, 0);
+  const groups = [...counts.keys()].sort((a, b) =>
+    a === "other" ? 1 : b === "other" ? -1 : a.localeCompare(b),
+  );
+  const navigationOptions = [
+    {
+      value: "",
+      label: `${it.customerWorkspace.allCustomers} (${customers.length})`,
+    },
+    ...groups.map((key) => ({
+      value: key,
+      label: `${key === "other" ? it.customerWorkspace.otherInitial : key} (${counts.get(key)})`,
+    })),
+  ];
+  const shown = customers.filter((c) =>
+    normalized
+      ? c.name.toLocaleLowerCase().includes(normalized) ||
+        [c.phone, ...c.phones.map((p) => p.phone)].some((phone) =>
+          phone.includes(normalized),
+        ) ||
+        c.deviceSearch.some((value) =>
+          value.toLocaleLowerCase().includes(normalized),
+        )
+      : !initial || customerInitial(c.name) === initial,
   );
   const selectedIds = selected.filter((id) => shown.some((c) => c.id === id));
   async function removeSelected() {
@@ -136,16 +178,21 @@ export function CustomerList({
   function applySearch(value: string) {
     setQuery(value);
     setSelected([]);
-    window.history.replaceState(
-      { ...window.history.state },
-      "",
-      customerListUrl(value),
-    );
+    window.history.replaceState(null, "", customerListUrl(value, initial));
   }
   function search(value: string) {
     void detail.request(() => {
       detail.close();
       applySearch(value);
+    });
+  }
+  function selectInitial(value: string) {
+    if (pending || (!query && value === initial)) return;
+    void detail.request(() => {
+      detail.close();
+      setQuery("");
+      setSelected([]);
+      window.history.replaceState(null, "", customerListUrl("", value));
     });
   }
   return (
@@ -230,9 +277,32 @@ export function CustomerList({
         </p>
       )}
       <div className={workspaceStyles.workspace} data-workspace-layout>
+        <nav
+          className={`${navigationStyles.navigation} ${workspaceStyles.navigation}`}
+          aria-label={it.customerWorkspace.initialNavigation}
+        >
+          {navigationOptions.map((option) => (
+            <DeviceNavigationRow
+              key={option.value}
+              label={option.label}
+              active={option.value === (normalized ? "" : initial)}
+              onSelect={() => selectInitial(option.value)}
+            />
+          ))}
+        </nav>
+        <div className={workspaceStyles.mobileNavigation}>
+          <SimpleSelect
+            ariaLabel={it.customerWorkspace.initialNavigation}
+            placeholder={it.customerWorkspace.allCustomers}
+            options={navigationOptions}
+            value={normalized ? "" : initial}
+            onChange={selectInitial}
+          />
+        </div>
         <WorkspaceDetails
           open={detail.open}
-          width={420}
+          width={480}
+          minWorkspaceWidth={1086}
           titleId="customer-detail-title"
           busy={detail.busy}
           className="customer-detail"
@@ -292,7 +362,11 @@ export function CustomerList({
                     </thead>
                     <tbody>
                       {shown.map((customer) => {
-                        const href = `/customers/${customer.id}${query ? `?q=${encodeURIComponent(query)}` : ""}`;
+                        const href = customerDetailUrl(
+                          customer.id,
+                          query,
+                          initial,
+                        );
                         return (
                           <tr
                             data-customer={customer.id}
@@ -425,12 +499,14 @@ export function CustomerList({
 export function CustomerSummary({
   customer,
   query,
+  initial = "",
   deleted,
   showHeading = true,
   dialog = false,
 }: {
   customer: Customer;
   query: string;
+  initial?: string;
   deleted: boolean;
   showHeading?: boolean;
   dialog?: boolean;
@@ -480,7 +556,7 @@ export function CustomerSummary({
           onDeleted={() => {
             setDeleting(false);
             if (dialog) router.back();
-            else router.push(customerListUrl(query));
+            else router.push(customerListUrl(query, initial));
             router.refresh();
           }}
         />

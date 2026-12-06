@@ -14,6 +14,15 @@
 .list {
   min-width: 0;
 }
+.workspace {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.mobileNavigation {
+  display: none;
+}
 .listHeading {
   display: flex;
   gap: 16px;
@@ -57,8 +66,15 @@
 .list :global(.customer-table .customer-last-repair-heading) {
   width: 30%;
 }
-.list :global(.customer-table .order-link svg) {
-  display: none;
+.list
+  :global(
+    .customer-table tr:is(:hover, :focus-within) .order-link > span
+  )::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+.list :global(.customer-table tr:is(:hover, :focus-within) .order-link svg) {
+  transform: translateX(4px);
 }
 .list :global(.customer-table .order-link) {
   width: 100%;
@@ -100,6 +116,8 @@
 .body {
   overflow-y: auto;
   min-height: 0;
+  min-width: 0;
+  padding: 4px;
   scroll-padding-bottom: 16px;
 }
 .fields {
@@ -126,12 +144,6 @@
 .phoneRow > label {
   flex: 1;
 }
-.addPhone {
-  justify-self: start;
-  padding: 0;
-  min-height: 28px;
-  color: #806000;
-}
 .devices,
 .history {
   border-top: 1px solid var(--line);
@@ -154,11 +166,12 @@
   font-weight: 400;
   margin-left: 10px;
 }
-.sectionHeading button {
-  padding: 0;
-  min-height: 28px;
-}
 .sectionHeading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 13px;
 }
 .devices :global(.customer-device-row) {
@@ -257,7 +270,21 @@
     transparent 36px 56px
   );
 }
+@media (prefers-reduced-motion: reduce) {
+  :global(html:not([data-motion="always"])) .list :global(.order-link svg) {
+    transition: none;
+  }
+}
 @media (max-width: 600px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .navigation {
+    display: none;
+  }
+  .mobileNavigation {
+    display: block;
+  }
   .pageHeading {
     align-items: flex-start;
   }

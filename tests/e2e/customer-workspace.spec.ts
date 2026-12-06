@@ -2,7 +2,8 @@ import { seedTestDatabase } from "../../scripts/seed-test";
 import { db } from "../../src/lib/db";
 import { expect, test } from "./fixtures";
 
-test.beforeEach(async () => {
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await seedTestDatabase();
   const device = await db.device.findFirstOrThrow();
   await db.customer.create({
@@ -72,7 +73,7 @@ test("customer workspace loads only on selection, searches devices, saves and sh
   await link.click();
   const detail = page.locator(".customer-detail");
   await expect(detail).toBeVisible();
-  await expect(detail).toHaveCSS("width", "420px");
+  await expect(detail).toHaveCSS("width", "480px");
   await expect(detail.locator('input[name="name"]')).toHaveValue(
     "Cliente Playwright",
   );
@@ -341,7 +342,7 @@ test("customer workspace matches desktop proportions and preserves drafts in the
   const detail = page.locator(".customer-detail");
   await expect(detail).toHaveCSS("transform", "none");
   const box = (await detail.boundingBox())!;
-  expect(box.width).toBe(420);
+  expect(box.width).toBe(480);
   const list = (await page.locator(".customer-table").boundingBox())!;
   expect(Math.round(box.x - (list.x + list.width))).toBe(18);
   expect(
@@ -350,6 +351,7 @@ test("customer workspace matches desktop proportions and preserves drafts in the
       .boundingBox())!.y,
   ).toBeLessThan(1000);
   const thirdRecord = detail.locator('a[href^="/orders/"]').last();
+  await thirdRecord.scrollIntoViewIfNeeded();
   await expect(thirdRecord).toBeInViewport();
   expect(
     (await thirdRecord.boundingBox())!.y +
@@ -359,11 +361,30 @@ test("customer workspace matches desktop proportions and preserves drafts in the
       .getByRole("button", { name: "取消", exact: true })
       .boundingBox())!.y,
   );
+  await detail.locator("#customer-base-form").evaluate((form) => {
+    form.parentElement!.scrollTop = 0;
+  });
   await page.screenshot({
     path: ".local/customer-workspace-desktop.png",
     animations: "disabled",
   });
   await detail.locator('input[name="name"]').fill("草稿保留");
+  const workspace = page.locator("[data-workspace-layout]");
+  const scrollbar = await page.evaluate(
+    () => innerWidth - document.documentElement.clientWidth,
+  );
+  for (const available of [1085, 1086, 1085, 1086]) {
+    await workspace.evaluate((element, width) => {
+      (element as HTMLElement).style.width = `${width}px`;
+    }, available - scrollbar);
+    if (available < 1086)
+      await expect(detail).toHaveAttribute("aria-modal", "true");
+    else await expect(detail).not.toHaveAttribute("aria-modal", "true");
+    await expect(detail.locator('input[name="name"]')).toHaveValue("草稿保留");
+  }
+  await workspace.evaluate((element) => {
+    (element as HTMLElement).style.width = "";
+  });
   for (const [width, height] of [
     [1920, 1080],
     [1440, 900],
@@ -382,8 +403,9 @@ test("customer workspace matches desktop proportions and preserves drafts in the
     ).toBe(true);
     const save = detail.getByRole("button", { name: "保存", exact: true });
     await expect(save).toBeInViewport();
-    if (width <= 1200)
+    if (width <= 1366)
       await expect(detail).toHaveAttribute("aria-modal", "true");
+    if (width > 1200) await expect(detail).toHaveCSS("width", "480px");
   }
   await page.keyboard.press("Escape");
   const confirm = page.getByRole("dialog", { name: "尚有未保存的修改" });
@@ -404,7 +426,9 @@ test("customer device actions save independently, preserve failures and leave th
     .getByRole("link", { name: "Cliente Playwright", exact: true })
     .click();
   const detail = page.locator(".customer-detail");
-  await detail.getByRole("button", { name: "Aggiungi", exact: true }).click();
+  await detail
+    .getByRole("button", { name: "Aggiungi dispositivo", exact: true })
+    .click();
   let editor = page.getByRole("dialog", {
     name: "Nuovo dispositivo",
     exact: true,
@@ -532,7 +556,7 @@ test("customer rows toggle once and blank primary clicks close while drawer guar
   await link.click();
   await expect(detail).toHaveCSS("transition-duration", "0s");
   await detail.locator('input[name="name"]').fill("Bozza ridimensionata");
-  await page.setViewportSize({ width: 1240, height: 720 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const resize = page.getByRole("separator");
   await resize.focus();
   await page.keyboard.press("End");
