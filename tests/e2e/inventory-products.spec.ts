@@ -399,6 +399,7 @@ test("inventory respects initial status, empty results and responsive shared lay
   await page.screenshot({
     path: ".local/inventory-products-desktop.png",
     fullPage: true,
+    animations: "disabled",
   });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
@@ -412,10 +413,22 @@ test("inventory respects initial status, empty results and responsive shared lay
     "transform",
     "none",
   );
+  const drawer = page.locator("[data-workspace-detail]");
+  await expect
+    .poll(() => drawer.evaluate((element) => element.matches(":modal")))
+    .toBe(true);
+  expect((await drawer.boundingBox())!.x).toBeGreaterThanOrEqual(12);
   await page.screenshot({
     path: ".local/inventory-products-mobile.png",
     fullPage: true,
+    animations: "disabled",
   });
+  await page
+    .locator(".inventory-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  await expect(rows(page).first().getByRole("button")).toBeFocused();
   await search(page).fill("does not exist");
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator(".inventory-main [role=alert]")).toHaveCount(0);

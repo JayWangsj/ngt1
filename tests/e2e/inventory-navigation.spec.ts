@@ -479,7 +479,7 @@ test("inventory detail opens only on selection and closes on repeated selection 
   await first.click();
   await expect(detail).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await first.click();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
   await expect(detail).not.toBeVisible();
 });
 

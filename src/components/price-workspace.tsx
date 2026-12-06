@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { deleteRulesAction, updatePriceRuleFieldsAction } from "@/app/actions";
@@ -23,6 +17,7 @@ import { DialogCloseButton } from "./ui/dialog-close-button";
 import styles from "./price-workspace.module.css";
 import controls from "./price-list-controls.module.css";
 import { DeviceNavigationRow, navigationPanelId } from "./device-navigation";
+import { WorkspaceDetails } from "./workspace-details";
 import navigationStyles from "./device-navigation.module.css";
 
 type RepairProduct = {
@@ -33,12 +28,6 @@ type RepairProduct = {
   costPrice: string;
 };
 type Detail = { rule: RuleView; project: string; suggested: string };
-const subscribeWidth = (notify: () => void) => {
-  const media = window.matchMedia("(max-width: 1200px)");
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-};
-
 export function PriceList({
   rules,
   repairProducts,
@@ -53,6 +42,8 @@ export function PriceList({
   const [expanded, setExpanded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const detailOpen = Boolean(selectedId && detail);
   const [modal, setModal] = useState<
     { kind: "create"; initial: Partial<RuleView> } | { kind: "edit" } | null
   >(null);
@@ -69,14 +60,8 @@ export function PriceList({
   } | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const saving = useRef(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const reveal = useRef("");
-  const narrow = useSyncExternalStore(
-    subscribeWidth,
-    () => window.matchMedia("(max-width: 1200px)").matches,
-    () => false,
-  );
   const groups = groupPriceRules(rules);
   const searching = Boolean(query.trim());
   const matches = groupPriceRules(rules, query).flatMap((brand) =>
@@ -98,6 +83,7 @@ export function PriceList({
   const selectedIds = selected.filter((id) => visibleIds.includes(id));
   const busy = pending || optionBusy;
   const dirty = Boolean(
+    detailOpen &&
     detail &&
     (detail.project !== detail.rule.project ||
       detail.suggested !== detail.rule.suggested),
@@ -121,15 +107,42 @@ export function PriceList({
         .join(" / ") || it.priceWorkspace.all;
 
   function select(rule: RuleView) {
+    setSelectedId(rule.id);
+    setTarget(null);
     setTrigger(document.activeElement as HTMLElement | null);
     setDetail({ rule, project: rule.project, suggested: rule.suggested });
     setError("");
     setSaved(false);
   }
-  function close() {
-    setDetail(null);
+  function close(restoreFocus = false) {
+    setSelectedId("");
+    setTarget(null);
     setError("");
-    if (trigger?.isConnected) focusWithoutScrolling(trigger);
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            project: current.rule.project,
+            suggested: current.rule.suggested,
+          }
+        : null,
+    );
+    if (restoreFocus)
+      focusWithoutScrolling(
+        trigger?.isConnected && !trigger.closest("[inert]")
+          ? trigger
+          : document.querySelector<HTMLElement>(".price-list-heading"),
+      );
+  }
+  function toggleProject(rule: RuleView, button: HTMLButtonElement | null) {
+    if (busy || batchMode) return;
+    request(() => {
+      if (selectedId === rule.id) close(true);
+      else {
+        button?.focus({ preventScroll: true });
+        select(rule);
+      }
+    });
   }
   async function save(): Promise<boolean> {
     if (!detail || saving.current) return false;
@@ -176,36 +189,6 @@ export function PriceList({
       );
     },
   });
-  const detailOpen = Boolean(detail);
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element || !detailOpen) return;
-    if (element.open) element.close();
-    function syncModal() {
-      if (!narrow || element!.matches(":modal")) return;
-      // Keep an already-open option/editor dialog above the responsive drawer.
-      if (
-        Array.from(document.querySelectorAll("dialog:modal")).some(
-          (other) => other !== element,
-        )
-      ) {
-        element!.setAttribute("open", "");
-        return;
-      }
-      if (element!.open) element!.close();
-      element!.showModal();
-    }
-    if (narrow) syncModal();
-    else element.setAttribute("open", "");
-    function closed(event: Event) {
-      if (event.target !== element) syncModal();
-    }
-    document.addEventListener("close", closed, true);
-    return () => {
-      document.removeEventListener("close", closed, true);
-      element.close();
-    };
-  }, [detailOpen, narrow]);
   const targetRule =
     target && target.previous !== rules
       ? rules.find((rule) => rule.id === target.id)
@@ -220,6 +203,7 @@ export function PriceList({
         pricePath(targetRule.brand, targetRule.category),
       ]);
     }
+    setSelectedId(targetRule.id);
     setDetail({
       rule: targetRule,
       project: targetRule.project,
@@ -229,6 +213,10 @@ export function PriceList({
     setSaved(true);
   }
   useEffect(() => {
+    if (!detailOpen || reveal.current !== selectedId) {
+      reveal.current = "";
+      return;
+    }
     if (!reveal.current) return;
     const element = list.current?.querySelector(
       '[data-price-rule="' + reveal.current + '"]',
@@ -237,23 +225,7 @@ export function PriceList({
       element.scrollIntoView({ block: "nearest" });
       reveal.current = "";
     }
-  }, [rules]);
-  useEffect(() => {
-    if (!detailOpen || narrow) return;
-    function escape(event: KeyboardEvent) {
-      if (
-        event.key !== "Escape" ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        document.querySelector("dialog:modal, [role='listbox']")
-      )
-        return;
-      event.preventDefault();
-      request(close);
-    }
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  });
+  }, [rules, detailOpen, selectedId]);
   function navigate(next: string[], expandKey?: string) {
     request(() => {
       if (expandKey)
@@ -324,6 +296,7 @@ export function PriceList({
       }
       setSelected([]);
       setPath([]);
+      setSelectedId("");
       setDetail(null);
       router.refresh();
     } catch {
@@ -414,7 +387,7 @@ export function PriceList({
           {error}
         </p>
       )}
-      <div className={styles.workspace}>
+      <div className={styles.workspace} data-workspace-layout>
         <nav
           className={navigationStyles.navigation}
           aria-label={it.priceWorkspace.navigation}
@@ -472,149 +445,132 @@ export function PriceList({
             </div>
           ))}
         </nav>
-        <div
-          className={`${styles.content}${detail ? ` ${styles.contentOpen}` : ""}`}
-        >
-          <div className={styles.list} ref={list}>
-            <p className={styles.breadcrumb}>{scopeLabel}</p>
-            <div className={styles.listHeading}>
-              <h2>{it.priceWorkspace.projects}</h2>
-              <span>{visible.length}</span>
-            </div>
-            {visible.length ? (
-              <table className={`${styles.table} rule-list`}>
-                <thead>
-                  <tr>
-                    {batchMode && (
-                      <th className={styles.selection}>
-                        <GroupCheckbox
-                          label={it.selectAll}
-                          ids={visibleIds}
-                          selected={selected}
-                          disabled={busy}
-                          onChange={updateSelection}
-                        />
-                      </th>
-                    )}
-                    <th>{it.project}</th>
-                    <th className={styles.price}>
-                      {it.priceWorkspace.basePrice}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((rule) => (
-                    <tr
-                      key={rule.id}
-                      data-price-rule={rule.id}
-                      className={`price-rule-row business-list-row${detail?.rule.id === rule.id ? " order-row-active" : ""}`}
-                      onClick={(event) => {
-                        const button =
-                          event.currentTarget.querySelector("button");
-                        if (!batchMode && !busy && button)
-                          request(() => {
-                            button.focus({ preventScroll: true });
-                            select(rule);
-                          });
-                      }}
-                    >
+        <WorkspaceDetails
+          open={detailOpen}
+          width={420}
+          titleId="price-detail-title"
+          busy={busy}
+          className="price-detail"
+          onRequestClose={() => request(() => close(true))}
+          list={
+            <div className={styles.list} ref={list}>
+              <p className={styles.breadcrumb}>{scopeLabel}</p>
+              <div className={styles.listHeading}>
+                <h2 className="price-list-heading" tabIndex={-1}>
+                  {it.priceWorkspace.projects}
+                </h2>
+                <span>{visible.length}</span>
+              </div>
+              {visible.length ? (
+                <table className={`${styles.table} rule-list`}>
+                  <thead>
+                    <tr>
                       {batchMode && (
-                        <td className={styles.selection}>
-                          <input
-                            type="checkbox"
-                            aria-label={`${it.selectOption} ${rule.project} ${rule.brand} ${rule.model}`}
-                            checked={selected.includes(rule.id)}
+                        <th className={styles.selection}>
+                          <GroupCheckbox
+                            label={it.selectAll}
+                            ids={visibleIds}
+                            selected={selected}
                             disabled={busy}
-                            onChange={(event) =>
-                              updateSelection([rule.id], event.target.checked)
-                            }
+                            onChange={updateSelection}
                           />
-                        </td>
+                        </th>
                       )}
-                      <td>
-                        <button
-                          type="button"
-                          className={styles.projectButton}
-                          disabled={busy || batchMode}
-                          aria-pressed={detail?.rule.id === rule.id}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            request(() => select(rule));
-                          }}
-                        >
-                          <strong>{rule.project}</strong>
-                          {(searching || path.length < 3) && (
-                            <small>
-                              {[
-                                rule.brand,
-                                categoryLabel(rule.category),
-                                rule.model || rule.series || it.generic,
-                              ]
-                                .filter(Boolean)
-                                .join(" / ")}
-                            </small>
-                          )}
-                          <small>
-                            <span className="price-option-count">
-                              {rule.options?.length ?? 0}
-                            </span>{" "}
-                            {it.partOptionCount}
-                          </small>
-                        </button>
-                      </td>
-                      <td className={styles.price}>
-                        {money(cents(rule.suggested))}
-                      </td>
+                      <th>{it.project}</th>
+                      <th className={styles.price}>
+                        {it.priceWorkspace.basePrice}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="empty">{it.noPriceResults}</p>
-            )}
-            {!batchMode && path.length === 3 && !searching && (
-              <Button
-                variant="ghost"
-                className={`${controls.addProject} price-add-project`}
-                disabled={busy}
-                onClick={() =>
-                  create({ brand: path[0], category: path[1], model: path[2] })
-                }
-              >
-                <Plus size={16} />
-                {it.addProject}
-              </Button>
-            )}
-          </div>
+                  </thead>
+                  <tbody>
+                    {visible.map((rule) => (
+                      <tr
+                        key={rule.id}
+                        data-price-rule={rule.id}
+                        className={`price-rule-row business-list-row${selectedId === rule.id ? " order-row-active" : ""}`}
+                        onClick={(event) =>
+                          toggleProject(
+                            rule,
+                            event.currentTarget.querySelector("button"),
+                          )
+                        }
+                      >
+                        {batchMode && (
+                          <td className={styles.selection}>
+                            <input
+                              type="checkbox"
+                              aria-label={`${it.selectOption} ${rule.project} ${rule.brand} ${rule.model}`}
+                              checked={selected.includes(rule.id)}
+                              disabled={busy}
+                              onChange={(event) =>
+                                updateSelection([rule.id], event.target.checked)
+                              }
+                            />
+                          </td>
+                        )}
+                        <td>
+                          <button
+                            type="button"
+                            className={styles.projectButton}
+                            disabled={busy || batchMode}
+                            aria-pressed={selectedId === rule.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleProject(rule, event.currentTarget);
+                            }}
+                          >
+                            <strong>{rule.project}</strong>
+                            {(searching || path.length < 3) && (
+                              <small>
+                                {[
+                                  rule.brand,
+                                  categoryLabel(rule.category),
+                                  rule.model || rule.series || it.generic,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" / ")}
+                              </small>
+                            )}
+                            <small>
+                              <span className="price-option-count">
+                                {rule.options?.length ?? 0}
+                              </span>{" "}
+                              {it.partOptionCount}
+                            </small>
+                          </button>
+                        </td>
+                        <td className={styles.price}>
+                          {money(cents(rule.suggested))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="empty">{it.noPriceResults}</p>
+              )}
+              {!batchMode && path.length === 3 && !searching && (
+                <Button
+                  variant="ghost"
+                  className={`${controls.addProject} price-add-project`}
+                  disabled={busy}
+                  onClick={() =>
+                    create({
+                      brand: path[0],
+                      category: path[1],
+                      model: path[2],
+                    })
+                  }
+                >
+                  <Plus size={16} />
+                  {it.addProject}
+                </Button>
+              )}
+            </div>
+          }
+        >
           {detail && activeRule && (
-            <dialog
-              ref={dialog}
-              closedby="none"
-              className={`${styles.detail} price-detail`}
-              role={narrow ? "dialog" : "region"}
-              aria-labelledby="price-detail-title"
-              aria-modal={narrow || undefined}
-              aria-busy={busy}
-              onKeyDown={(event) => {
-                if (
-                  !narrow ||
-                  event.key !== "Escape" ||
-                  event.nativeEvent.isComposing ||
-                  event.defaultPrevented ||
-                  !event.currentTarget.contains(event.target as Node) ||
-                  document.querySelector("[role='listbox']")
-                )
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                request(close);
-              }}
-              onCancel={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!document.querySelector("[role='listbox']")) request(close);
-              }}
-            >
+            <section className={styles.detail}>
               <header className={styles.detailHeading}>
                 <div>
                   <h2 id="price-detail-title">{it.priceWorkspace.detail}</h2>
@@ -629,7 +585,7 @@ export function PriceList({
                 <DialogCloseButton
                   label={it.close}
                   disabled={busy}
-                  onClick={() => request(close)}
+                  onClick={() => request(() => close(true))}
                 />
               </header>
               {!visibleIds.includes(activeRule.id) && (
@@ -711,7 +667,7 @@ export function PriceList({
                   type="button"
                   variant="cancel"
                   disabled={busy}
-                  onClick={close}
+                  onClick={() => close(true)}
                 >
                   {it.cancel}
                 </Button>
@@ -723,9 +679,9 @@ export function PriceList({
                   {pending ? it.saving : it.save}
                 </Button>
               </div>
-            </dialog>
+            </section>
           )}
-        </div>
+        </WorkspaceDetails>
       </div>
       {modal && (
         <FormDialog

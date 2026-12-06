@@ -12,7 +12,9 @@ test.beforeEach(async () => {
 });
 
 async function openQuoteEditor(page: Page, row: Locator) {
-  await row.getByRole("button").click();
+  const project = row.getByRole("button");
+  if ((await project.getAttribute("aria-pressed")) !== "true")
+    await project.click();
   await page
     .locator(".price-detail")
     .getByRole("button", { name: "Modifica completa", exact: true })
