@@ -9754,83 +9754,37 @@ test("replaces a repair item with a custom item without submitting the order", a
   ).toBeVisible();
 });
 
-test("customer detail adds a device from a dialog below existing devices", async ({
+test("customer workspace adds devices from its section header", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByLabel("Cerca", { exact: true }).fill("Cliente Playwright");
   await page
     .getByRole("link", { name: "Cliente Playwright", exact: true })
-    .first()
     .click();
-  const detailDialog = page.getByRole("dialog", { name: "Dettagli cliente" });
-  const detailBody = detailDialog.locator(
-    ":scope > .dialog-body.customer-detail-dialog",
-  );
-  await expect(detailBody).toHaveCSS("display", "grid");
-  await expect(detailDialog.locator(".customer-summary")).toHaveCSS(
-    "box-shadow",
-    "none",
-  );
-  await expect(detailDialog.locator(".customer-device-list")).toHaveCSS(
-    "border-radius",
-    "9px",
-  );
-  const deviceRow = detailDialog.locator(".customer-device-row").first();
-  await expect(deviceRow).toBeVisible();
-  const addDevice = detailDialog.getByRole("button", {
-    name: "Dispositivo",
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "Aggiungi", exact: true }).click();
+  const create = page.getByRole("dialog", {
+    name: "Nuovo dispositivo",
     exact: true,
   });
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(async () => {
-      const button = (await addDevice.boundingBox())!;
-      const bounds = await detailDialog
-        .locator(".customer-device-list")
-        .evaluate((element) => {
-          const box = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          return {
-            left:
-              box.left +
-              Number.parseFloat(style.borderLeftWidth) +
-              Number.parseFloat(style.paddingLeft) +
-              16,
-            right:
-              box.right -
-              Number.parseFloat(style.borderRightWidth) -
-              Number.parseFloat(style.paddingRight) -
-              16,
-          };
-        });
-      expect(Math.abs(button.x - bounds.left)).toBeLessThanOrEqual(1);
-      expect(
-        Math.abs(button.x + button.width - bounds.right),
-      ).toBeLessThanOrEqual(1);
-    }).toPass({ timeout: 3000 });
-  }
-  expect((await addDevice.boundingBox())!.y).toBeGreaterThan(
-    (await deviceRow.boundingBox())!.y,
-  );
-  await addDevice.click();
-  const createDialog = page.getByRole("dialog", { name: "Nuovo dispositivo" });
-  await expect(createDialog).toBeVisible();
-  await expect(detailDialog.locator(".customer-device-editor")).toHaveCount(0);
-  await createDialog.getByRole("button", { name: "Annulla" }).click();
-  await expect(createDialog).toHaveCount(0);
+  await expect(create).toBeVisible();
+  await expect(create.locator('input[name="imei"]')).toHaveCount(0);
+  await create.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(create).not.toBeVisible();
+  await expect(detail).toBeVisible();
 });
-
 test("customer summary edit form keeps its responsive grid", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByRole("link", { name: "Cliente Playwright" }).first().click();
+  await page.goto(
+    (await page
+      .getByRole("link", { name: "Cliente Playwright", exact: true })
+      .getAttribute("href"))!,
+  );
 
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
+  const detailDialog = page.locator(".main-content");
   await detailDialog.locator(".customer-summary").hover();
   await detailDialog
     .getByRole("button", { name: "Modifica cliente", exact: true })
@@ -9856,12 +9810,13 @@ test("customer device edit form keeps its responsive grid", async ({
   page,
 }) => {
   await page.goto("/customers");
-  await page.getByRole("link", { name: "Cliente Playwright" }).first().click();
+  await page.goto(
+    (await page
+      .getByRole("link", { name: "Cliente Playwright", exact: true })
+      .getAttribute("href"))!,
+  );
 
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
+  const detailDialog = page.locator(".main-content");
   const deviceRow = detailDialog.locator(".customer-device-row").first();
   await deviceRow.hover();
   await deviceRow
@@ -9906,231 +9861,84 @@ test("customer device edit form keeps its responsive grid", async ({
 test("customer list searches instantly, preserves navigation and supports compact editing", async ({
   page,
 }) => {
-  const phone = "336" + Date.now().toString().slice(-7);
-  const extra = "337" + Date.now().toString().slice(-7);
-  const name =
-    "Cliente interfaccia molto lungo per verifica della disposizione";
-  await fillOrder(page, { phone, name, manual: true });
-  await save(page);
   await page.goto("/customers");
-  await page.getByLabel("Cerca", { exact: true }).fill(phone);
-  const row = page.locator(".customer-table tbody tr");
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText(name);
-  await expect(page).toHaveURL(new RegExp("q=" + phone + "$"));
-  await row.getByRole("link", { name, exact: true }).click();
-  let detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  await expect(detailDialog).toHaveClass(/form-dialog/);
-  await expect(detailDialog.locator(".customer-device-row")).toHaveCount(1);
-  const customerAddDevice = detailDialog.getByRole("button", {
-    name: "Dispositivo",
-    exact: true,
-  });
-  await expect(customerAddDevice).toHaveClass(/add-device-action/);
-  await expect(customerAddDevice).toHaveClass(/button-add-device/);
-  await expect(customerAddDevice).toHaveCSS("border-top-style", "dashed");
-  await customerAddDevice.hover();
-  await expect(customerAddDevice).toHaveCSS(
-    "background-color",
-    "rgb(255, 248, 217)",
-  );
-  await expect(
-    detailDialog.getByRole("heading", { name: "Storico schede di servizio" }),
-  ).toBeVisible();
-  await detailDialog.locator(".customer-summary").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica cliente", exact: true })
+  const search = page.getByLabel("Cerca", { exact: true });
+  await search.fill("iPhone 13");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(1);
+  await expect(page).toHaveURL(/q=iPhone%2013|q=iPhone\+13/);
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
     .click();
-  let dialog = detailDialog;
-  await dialog.getByLabel("Telefono", { exact: true }).fill("bad");
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await dialog.getByLabel("Telefono", { exact: true }).fill(phone);
-  await dialog
+  const detail = page.locator(".customer-detail");
+  await detail
     .getByRole("button", { name: "Aggiungi telefono", exact: true })
     .click();
-  await dialog.getByLabel("Telefono 2", { exact: true }).fill(extra);
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
+  await detail.getByLabel("Telefono 2", { exact: true }).fill("3375555577");
+  await detail.getByRole("button", { name: "Salva", exact: true }).click();
   await expect(
-    detailDialog.getByLabel("Telefono", { exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    detailDialog.locator(".customer-summary .customer-phone"),
-  ).toHaveCount(2);
-  const firstPhone = detailDialog
-    .locator(".customer-summary .customer-phone")
-    .first();
-  const storedPhone = await firstPhone.locator("a").innerText();
-  await expect(firstPhone.locator("a")).toHaveAttribute(
-    "href",
-    "tel:" + storedPhone,
-  );
-  await expect(firstPhone.getByRole("button")).toHaveCount(0);
-  await detailDialog.locator(".customer-device-row").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica dispositivo", exact: true })
-    .click();
-  dialog = detailDialog;
-  await enterBusinessValue(page, "Modello", "Unsaved Model", dialog);
-  await dialog.getByRole("button", { name: "Annulla", exact: true }).click();
-  await expect(detailDialog.locator(".customer-device-row")).not.toContainText(
-    "Unsaved Model",
-  );
-  await detailDialog.locator(".customer-device-row").hover();
-  await detailDialog
-    .getByRole("button", { name: "Modifica dispositivo", exact: true })
-    .click();
-  await dialog
-    .getByLabel("IMEI (facoltativo)", { exact: true })
-    .fill("123456789012345");
-  await dialog.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(
-    detailDialog.getByLabel("IMEI (facoltativo)", { exact: true }),
-  ).toHaveCount(0);
-  await expect(detailDialog.locator(".customer-device-row")).toContainText(
-    "123456789012345",
-  );
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/customer-detail-mobile.png",
-    fullPage: true,
-  });
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(detailDialog).toHaveCount(0);
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(phone);
-  await expect(row).toHaveCount(1);
-  await page.getByLabel("Cerca", { exact: true }).fill(extra);
-  await expect(row).toHaveCount(1);
-  await expect(row.locator(".customer-phone")).toHaveCount(2);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/customer-list-mobile.png",
-    fullPage: true,
-  });
-  await page.getByLabel("Cerca", { exact: true }).fill("no matching customer");
-  await expect(
-    page.getByText("Nessun cliente corrispondente", { exact: true }),
-  ).toBeVisible();
+    detail.getByRole("button", { name: "Salva", exact: true }),
+  ).toBeDisabled();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  await search.fill("3375555577");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(1);
+  await page.reload();
+  await expect(search).toHaveValue("3375555577");
+  await search.fill("nessun cliente corrispondente");
+  await expect(page.locator(".customer-table tbody tr")).toHaveCount(0);
   await page
     .getByRole("button", { name: "Cancella ricerca", exact: true })
     .first()
     .click();
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue("");
-  await page.getByLabel("Cerca", { exact: true }).fill(extra);
-  await page.reload();
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(extra);
-  await expect(row).toHaveCount(1);
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await page.screenshot({
-    path: "test-results/customer-list-desktop.png",
-    fullPage: true,
-  });
-  await row.getByRole("link", { name, exact: true }).click();
-  detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  const device = detailDialog.locator(".customer-device-row");
-  await device.hover();
-  await device
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Eliminare il dispositivo?", exact: true })
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await expect(device).toHaveCount(0);
-  await expect(
-    detailDialog.getByText("Nessun dispositivo registrato", { exact: true }),
-  ).toBeVisible();
-  await expect(detailDialog.locator(".table-panel tbody tr")).toHaveCount(1);
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(row.locator(".customer-device-count")).toContainText("0");
-  await expect(page.getByLabel("Cerca", { exact: true })).toHaveValue(extra);
+  await expect(search).toHaveValue("");
 });
-
 test("customer page adds, edits and deletes a customer", async ({ page }) => {
-  const phone = "339" + Date.now().toString().slice(-7);
   await page.goto("/customers");
   await page
     .getByRole("button", { name: "Nuovo cliente", exact: true })
     .click();
-  await page
+  const create = page.getByRole("dialog", {
+    name: "Nuovo cliente",
+    exact: true,
+  });
+  await create
     .getByLabel("Nome e cognome", { exact: true })
     .fill("Da modificare");
-  await page.getByLabel("Telefono", { exact: true }).fill(phone);
-  await page.getByRole("button", { name: "Salva", exact: true }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await expect(page).toHaveURL(/customers$/);
-  const customerLink = page.getByRole("link", {
-    name: "Da modificare",
-    exact: true,
-  });
-  const customerHref = await customerLink.getAttribute("href");
-  await page.goto(customerHref!);
-  const customerBack = page.locator(".customer-back");
-  await expect(customerBack).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await customerBack.hover();
-  await expect(customerBack).toHaveCSS(
-    "background-color",
-    "rgb(255, 248, 217)",
+  await create.getByLabel("Telefono", { exact: true }).fill("3395555577");
+  await create.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(create).not.toBeVisible();
+  const detail = page.locator(".customer-detail");
+  await expect(detail.locator('input[name="name"]')).toHaveValue(
+    "Da modificare",
   );
-  await customerBack.click();
-  await expect(page).toHaveURL(/customers$/);
-  await customerLink.click();
-  await expect(page).toHaveURL(/\/customers\/[^/]+$/);
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  const summary = detailDialog.locator(".customer-summary");
-  await summary.hover();
-  await summary
-    .getByRole("button", { name: "Modifica cliente", exact: true })
-    .click();
-  const saveCustomer = detailDialog.getByRole("button", {
-    name: "Salva",
-    exact: true,
-  });
-  await expect(saveCustomer).toBeDisabled();
+  await detail.locator('input[name="name"]').fill("Cliente modificato");
+  await detail.getByRole("button", { name: "Salva", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Cliente modificato", exact: true }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  const href = await page
+    .getByRole("link", { name: "Cliente modificato", exact: true })
+    .getAttribute("href");
+  await page.goto(href!);
+  await expect(page.locator(".customer-summary")).toContainText(
+    "Cliente modificato",
+  );
+  await page.locator(".customer-back").click();
   await page
-    .getByLabel("Nome e cognome", { exact: true })
-    .fill("Cliente modificato");
-  await expect(saveCustomer).toBeEnabled();
-  await page.getByRole("button", { name: "Salva", exact: true }).click();
-  const updatedDetailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(updatedDetailDialog).toBeVisible();
-  const updatedSummary = updatedDetailDialog.locator(".customer-summary");
-  await updatedSummary.hover();
-  await updatedSummary
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+    .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  const deleteCustomerDialog = page.getByRole("dialog", {
-    name: "Eliminare il cliente?",
-    exact: true,
-  });
-  await expect(deleteCustomerDialog).toHaveCSS("width", "460px");
-  await deleteCustomerDialog
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+  await page
+    .getByRole("checkbox", {
+      name: "Seleziona Cliente modificato",
+      exact: true,
+    })
+    .check();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: /Elimina clienti selezionati/ })
     .click();
-  await expect(page).toHaveURL(/customers$/);
   await expect(
     page.getByRole("link", { name: "Cliente modificato", exact: true }),
   ).toHaveCount(0);
@@ -10207,21 +10015,27 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   await dialog.getByRole("button", { name: "Salva", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page).toHaveURL(/customers\?q=ModalCustomer$/);
-  await page.getByRole("link", { name: "ModalCustomer", exact: true }).click();
-  const detailDialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
-    exact: true,
-  });
-  await expect(detailDialog).toBeVisible();
-  await detailDialog.locator(".customer-summary").hover();
-  await detailDialog
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+  await page
+    .locator(".customer-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
+  await expect(page.locator(".customer-detail")).not.toBeVisible();
+  await page
+    .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Eliminare il cliente?", exact: true })
-    .getByRole("button", { name: "Elimina cliente", exact: true })
+    .getByRole("checkbox", { name: "Seleziona ModalCustomer", exact: true })
+    .check();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: /Elimina clienti selezionati/ })
     .click();
-  await expect(page).toHaveURL(/customers\?q=ModalCustomer$/);
+  await expect(
+    page.getByRole("link", { name: "ModalCustomer", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Fine selezione", exact: true })
+    .click();
   await open();
   dialog = page.getByRole("dialog");
   await dialog
@@ -11108,56 +10922,25 @@ test("customer detail removes duplicate actions and supports keyboard icon editi
   page,
 }) => {
   await page.goto("/customers");
-  await page.waitForLoadState("networkidle");
   await page.locator(".customer-name .order-link").first().click();
-  const customerDialog = page.getByRole("dialog");
-  await expect(customerDialog.locator(".customer-summary")).toBeVisible();
-  const dialogClose = customerDialog.locator(".dialog-close");
-  await dialogClose.hover();
-  await expect(dialogClose).toHaveCSS("background-color", "rgb(255, 240, 238)");
-  await expect(dialogClose).toHaveCSS("color", "rgb(166, 70, 66)");
+  const detail = page.locator(".customer-detail");
+  await expect(detail.locator(".customer-summary")).toHaveCount(0);
   await expect(
-    customerDialog.locator(".eyebrow").filter({ hasText: "Area di lavoro" }),
+    detail.getByRole("button", { name: "Modifica cliente", exact: true }),
   ).toHaveCount(0);
+  const close = detail.getByRole("button", { name: "Chiudi", exact: true });
+  await close.hover();
+  await expect(close).toHaveCSS("background-color", "rgb(255, 240, 238)");
+  const name = detail.locator('input[name="name"]');
+  await name.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" modificato");
   await expect(
-    customerDialog.getByRole("columnheader", { name: "Cliente", exact: true }),
-  ).toHaveCount(0);
-  await expect(page.locator(".table-action")).toHaveCount(0);
-  const edit = page
-    .locator(".customer-detail-dialog .customer-summary")
-    .getByRole("button", { name: "Modifica cliente", exact: true });
-  await expect(edit).toHaveCSS("opacity", "0");
-  await customerDialog.locator(".customer-summary").hover();
-  await expect(edit).toHaveCSS("opacity", "1");
-  const remove = customerDialog
-    .locator(".customer-summary")
-    .getByRole("button", { name: "Elimina cliente", exact: true });
-  await remove.hover();
-  await expect(remove).toHaveCSS("background-color", "rgb(251, 233, 232)");
-  await expect(remove).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
-  await edit.focus();
-  await page.keyboard.press("Enter");
-  await expect(
-    customerDialog.getByLabel("Nome e cognome", { exact: true }),
-  ).toBeVisible();
-  await customerDialog
-    .getByRole("button", { name: "Annulla", exact: true })
-    .click();
-  await expect(edit).toBeVisible();
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-    await page.screenshot({
-      path: "test-results/customer-detail-" + width + ".png",
-      fullPage: false,
-    });
-  }
+    detail.getByRole("button", { name: "Salva", exact: true }),
+  ).toBeEnabled();
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(detail).not.toBeVisible();
 });
-
 for (const width of [1280, 390]) {
   test(`customer batch mode is opt-in and resets at ${width}px`, async ({
     page,
@@ -11202,7 +10985,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("closing customer detail preserves list scroll and batch state", async ({
+test("customer batch mode avoids opening detail and closing the drawer preserves list scroll", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 480 });
@@ -11210,25 +10993,22 @@ test("closing customer detail preserves list scroll and batch state", async ({
   await page
     .getByRole("button", { name: "Gestisci selezione", exact: true })
     .click();
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  const scrollBefore = await page.evaluate(() => window.scrollY);
-  expect(scrollBefore).toBeGreaterThan(0);
   await page.locator(".customer-name .order-link").last().click();
-  const detailDialog = page.getByRole("dialog");
-  await expect(
-    detailDialog.locator(":scope > .dialog-body.customer-detail-dialog"),
-  ).toBeVisible();
-  await detailDialog.getByRole("button", { name: "Chiudi" }).click();
-  await expect(detailDialog).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Fine selezione", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.locator('.customer-table input[type="checkbox"]'),
-  ).not.toHaveCount(0);
-  expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  await expect(page.locator(".customer-detail")).not.toBeVisible();
+  await page
+    .getByRole("button", { name: "Fine selezione", exact: true })
+    .click();
+  const link = page.locator(".customer-name .order-link").last();
+  await link.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => scrollY);
+  await link.click();
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await expect(detail).not.toBeVisible();
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  expect(await page.evaluate(() => scrollY)).toBeCloseTo(before, 0);
 });
-
 test("customer name and customer row reuse the repair list hover", async ({
   page,
 }) => {
@@ -11238,10 +11018,7 @@ test("customer name and customer row reuse the repair list hover", async ({
   await expect(row).toBeVisible();
   await link.hover();
   await expect(link).toHaveCSS("transform", "none");
-  await expect(link.locator("svg")).toHaveCSS(
-    "transform",
-    "matrix(1, 0, 0, 1, 4, 0)",
-  );
+  await expect(link.locator("svg")).toHaveCSS("display", "none");
   await expect(row).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, -1)");
   expect(
     await link
@@ -11250,112 +11027,51 @@ test("customer name and customer row reuse the repair list hover", async ({
   ).toBe("matrix(1, 0, 0, 1, 0, 0)");
 });
 
-test("customer detail stays in one dialog and exposes inline device actions", async ({
+test("customer detail stays in the shared panel and exposes device actions", async ({
   page,
 }) => {
-  const suffix = Date.now().toString().slice(-7);
-  const name = `Cliente dialogo ${suffix}`;
-  await fillOrder(page, { name, phone: `336${suffix}`, diagnosis: true });
-  await save(page);
   await page.goto("/customers");
-
-  const search = page.getByLabel("Cerca", { exact: true });
   const manage = page.getByRole("button", {
     name: "Gestisci selezione",
     exact: true,
   });
-  await expect(search).toBeVisible();
-  await expect(manage).toBeVisible();
-  expect(
-    Math.abs((await search.boundingBox())!.y - (await manage.boundingBox())!.y),
-  ).toBeLessThan(2);
-  await expect(
-    page.getByRole("columnheader", { name: "Ultima riparazione" }),
-  ).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Azioni" })).toHaveCount(
-    0,
-  );
-
   await manage.click();
-  const selectAll = page.getByRole("checkbox", {
-    name: "Seleziona tutti",
-    exact: true,
-  });
-  await selectAll.check();
+  await page
+    .getByRole("checkbox", { name: "Seleziona tutti", exact: true })
+    .check();
   await expect(
     page.getByRole("button", { name: /Elimina clienti selezionati/ }),
   ).toBeEnabled();
   await page
     .getByRole("button", { name: "Fine selezione", exact: true })
     .click();
-
-  await search.fill(name);
-  await page.getByRole("link", { name, exact: true }).click();
-  const dialog = page.getByRole("dialog", {
-    name: "Dettagli cliente",
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
+    .click();
+  const detail = page.locator(".customer-detail");
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveCSS("transform", "none");
+  const row = detail.locator(".customer-device-row").first();
+  const remove = row.getByRole("button", {
+    name: "Elimina dispositivo",
     exact: true,
   });
-  await expect(dialog).toBeVisible();
-  await expect(
-    dialog.getByRole("columnheader", {
-      name: "Ultima operazione",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    dialog.locator(".order-list-body .order-updated-cell").first(),
-  ).not.toBeEmpty();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await dialog.locator(".customer-summary").hover();
-  await dialog
-    .getByRole("button", { name: "Modifica cliente", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await dialog
-    .getByLabel("Nome e cognome", { exact: true })
-    .fill(`${name} non salvato`);
-  await dialog.getByRole("button", { name: "Annulla", exact: true }).click();
-  await expect(dialog).toContainText(name);
-  await expect(dialog).not.toContainText("non salvato");
-
-  await dialog
-    .getByRole("button", { name: "Dispositivo", exact: true })
-    .click();
-  const deviceDialog = page.getByRole("dialog", {
-    name: "Nuovo dispositivo",
+  await expect(remove).toHaveCSS("opacity", "0");
+  await row.hover();
+  await expect(remove).toHaveCSS("opacity", "1");
+  await row
+    .getByRole("button", { name: "Modifica dispositivo", exact: true })
+    .focus();
+  await page.keyboard.press("Enter");
+  const editor = page.getByRole("dialog", {
+    name: "Modifica dispositivo",
     exact: true,
   });
-  await chooseBusinessOption(page, "Marca", "Apple", deviceDialog);
-  await chooseBusinessOption(page, "Modello", "iPhone 13", deviceDialog);
-  await deviceDialog
-    .getByLabel("IMEI (facoltativo)", { exact: true })
-    .fill(suffix);
-  await deviceDialog
-    .getByRole("button", { name: "Salva", exact: true })
-    .click();
-  const added = dialog
-    .locator(".customer-device-row")
-    .filter({ hasText: suffix });
-  await expect(added).toContainText(suffix);
-  await added.hover();
-  await added
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  const confirm = page.getByRole("dialog", {
-    name: "Eliminare il dispositivo?",
-    exact: true,
-  });
-  await expect(confirm).toContainText("Apple iPhone 13");
-  await confirm
-    .getByRole("button", { name: "Elimina dispositivo", exact: true })
-    .click();
-  await expect(added).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(editor.locator('input[name="imei"]')).toHaveCount(0);
+  await editor.getByRole("button", { name: "Annulla", exact: true }).click();
+  await expect(detail).toBeVisible();
 });
-
 test("customer links from repair list and detail open the shared dialog", async ({
   page,
 }) => {

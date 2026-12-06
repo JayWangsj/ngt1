@@ -12,10 +12,12 @@ export async function CustomerDetail({
   id,
   query,
   dialog = false,
+  historyOnly = false,
 }: {
   id: string;
   query: string;
   dialog?: boolean;
+  historyOnly?: boolean;
 }) {
   const it = await getMessages();
   const returnTo = query
@@ -38,29 +40,33 @@ export async function CustomerDetail({
   });
   const content = (
     <>
-      <CustomerSummary
-        customer={{
-          id: customer.id,
-          name: customer.name,
-          phone: customer.phone,
-          phones: customer.phones.map((phone) => ({ phone: phone.phone })),
-        }}
-        query={query}
-        deleted={Boolean(customer.deletedAt)}
-        showHeading
-        dialog={dialog}
-      />
-      <CustomerDevices
-        customerId={customer.id}
-        devices={customer.devices.map((device) => ({
-          id: device.id,
-          category: device.category,
-          brand: device.brand,
-          model: device.model,
-          imei: device.imei,
-        }))}
-        readOnly={Boolean(customer.deletedAt)}
-      />
+      {!historyOnly && (
+        <>
+          <CustomerSummary
+            customer={{
+              id: customer.id,
+              name: customer.name,
+              phone: customer.phone,
+              phones: customer.phones.map((phone) => ({ phone: phone.phone })),
+            }}
+            query={query}
+            deleted={Boolean(customer.deletedAt)}
+            showHeading
+            dialog={dialog}
+          />
+          <CustomerDevices
+            customerId={customer.id}
+            devices={customer.devices.map((device) => ({
+              id: device.id,
+              category: device.category,
+              brand: device.brand,
+              model: device.model,
+              imei: device.imei,
+            }))}
+            readOnly={Boolean(customer.deletedAt)}
+          />
+        </>
+      )}
       <h2 className="spaced">{it.customerHistory}</h2>
       <section className="panel table-panel">
         <OrderTable orders={orders} hideCustomer compact />
@@ -70,7 +76,9 @@ export async function CustomerDetail({
 
   if (dialog)
     return (
-      <CustomerDetailDialog title={it.customerDetails}>
+      <CustomerDetailDialog
+        title={historyOnly ? it.customerHistory : it.customerDetails}
+      >
         {content}
       </CustomerDetailDialog>
     );

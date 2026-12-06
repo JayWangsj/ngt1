@@ -3431,7 +3431,9 @@ function ActionForm({
   closeOnSuccess = false,
   refreshOnSuccess = true,
   saveRef,
+  onPendingChange,
 }: {
+  onPendingChange?: (pending: boolean) => void;
   action: (data: FormData) => Promise<ActionResult>;
   children: ReactNode;
   submit: string;
@@ -3451,6 +3453,9 @@ function ActionForm({
   const closeDialog = onCancel ?? dialogClose;
   const registerSave = useContext(FormSaveContext);
   const [pending, setPending] = useState(false);
+  useEffect(() => {
+    onPendingChange?.(pending);
+  }, [pending, onPendingChange]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -5510,7 +5515,7 @@ export function CustomerForm({
   onSuccess,
   onCancel,
 }: {
-  onSuccess?: () => void;
+  onSuccess?: (result: ActionResult) => void;
   onCancel?: () => void;
   customer?: {
     id: string;
@@ -5622,11 +5627,13 @@ export function DeviceForm({
   onSuccess,
   onCancel,
   hideImei = false,
+  onPendingChange,
 }: {
   onSuccess?: () => void;
   onCancel?: () => void;
   customerId?: string;
   hideImei?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   device?: {
     id: string;
     category: string;
@@ -5644,6 +5651,7 @@ export function DeviceForm({
   const [model, setModel] = useState(device?.model ?? "");
   return (
     <ActionForm
+      onPendingChange={onPendingChange}
       submit={it.save}
       disableUnchangedSave={Boolean(device)}
       changeKey={JSON.stringify([category, brand, model])}
@@ -6130,7 +6138,13 @@ export function DialogFooter({
   );
 }
 
-export function NewCustomerDialog() {
+export function NewCustomerDialog({
+  beforeOpen,
+  onCreated,
+}: {
+  beforeOpen?: () => Promise<boolean>;
+  onCreated?: (id: string) => void;
+} = {}) {
   const it = useMessages();
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -6138,21 +6152,23 @@ export function NewCustomerDialog() {
     <div>
       <Button
         aria-label={it.addCustomer}
-        onClick={() => {
+        onClick={async () => {
+          if (beforeOpen && !(await beforeOpen())) return;
           setSaved(false);
           setOpen(true);
         }}
       >
         <Plus size={18} />
-        {it.addCustomerAction}
+        {it.addCustomer}
       </Button>
       <Message success={saved} />
       {open && (
         <FormDialog title={it.addCustomer} onClose={() => setOpen(false)}>
           <CustomerForm
-            onSuccess={() => {
+            onSuccess={(result) => {
               setOpen(false);
-              setSaved(true);
+              if (result.ok && result.id && onCreated) onCreated(result.id);
+              else setSaved(true);
             }}
           />
         </FormDialog>

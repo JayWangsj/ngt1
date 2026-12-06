@@ -1,28 +1,33 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import {
+  CustomerDeviceCard,
+  DeleteRecordDialog,
+} from "./customer-device-actions";
+export {
+  CustomerDeviceCard,
+  DeleteRecordDialog,
+} from "./customer-device-actions";
+import { WorkspaceDetails } from "./workspace-details";
+import { useCustomerWorkspace } from "./customer-workspace";
+import workspaceStyles from "./customer-workspace.module.css";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronRight, Plus, Smartphone, Trash2 } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import {
   CustomerForm,
   DeviceForm,
-  DialogBody,
-  DialogFooter,
   FormDialog,
+  NewCustomerDialog,
 } from "./forms";
 import { RecordIcon } from "./ui/record-icon";
 import { Button } from "./ui/button";
 import { BatchControls } from "./ui/batch-controls";
 import batchControlsStyles from "./ui/batch-controls.module.css";
-import dialogStyles from "./ui/dialog.module.css";
 import customerSummaryStyles from "./customer-summary.module.css";
 import customerDeviceListStyles from "./customer-device-list.module.css";
 import { useLanguage, useMessages } from "./language";
-import {
-  deleteCustomerAction,
-  deleteCustomersAction,
-  deleteDeviceAction,
-} from "@/app/actions";
+import { deleteCustomersAction } from "@/app/actions";
 import { translateError } from "@/lib/i18n";
 
 type Customer = {
@@ -56,152 +61,13 @@ export function PhoneList({ customer }: { customer: Customer }) {
   );
 }
 
-export function DeleteRecordDialog({
-  kind,
-  id,
-  name,
-  onClose,
-  onDeleted,
-}: {
-  kind: "customer" | "device";
-  id: string;
-  name: string;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const it = useMessages();
-  const { locale } = useLanguage();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  async function remove() {
-    setPending(true);
-    setError("");
-    try {
-      const result =
-        kind === "device"
-          ? await deleteDeviceAction(id)
-          : await deleteCustomerAction(id);
-      if (!result.ok) setError(result.error ?? "Errore");
-      else onDeleted();
-    } catch {
-      setError("Connessione non disponibile. Riprova.");
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <FormDialog
-      title={
-        kind === "customer"
-          ? it.deleteCustomerQuestion
-          : it.deleteDeviceQuestion
-      }
-      size="compact"
-      onClose={onClose}
-    >
-      <DialogBody
-        className={`confirm-delete-dialog ${dialogStyles.confirmDeleteBody}`}
-      >
-        <div
-          className={`confirm-delete-icon ${dialogStyles.confirmDeleteIcon}`}
-          aria-hidden="true"
-        >
-          <Trash2 size={22} />
-        </div>
-        <p>
-          {(kind === "customer"
-            ? it.deleteCustomerDescription
-            : it.deleteDeviceDescription
-          ).replace("{name}", name)}
-        </p>
-        {error && (
-          <p role="alert" className="message error">
-            {translateError(error, locale)}
-          </p>
-        )}
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="cancel" disabled={pending} onClick={onClose}>
-          {it.cancel}
-        </Button>
-        <Button variant="danger" disabled={pending} onClick={remove}>
-          {kind === "customer" ? it.deleteCustomer : it.deleteDevice}
-        </Button>
-      </DialogFooter>
-    </FormDialog>
-  );
-}
-
-export function CustomerDeviceCard({
-  device,
-  selected,
-  onToggle,
-  onSelect,
-  onEdit,
-  onDelete,
-  hideImei = false,
-}: {
-  device: CustomerDevice;
-  selected?: boolean;
-  onToggle?: () => void;
-  onSelect?: () => void;
-  onEdit?: () => void;
-  onDelete?: () => void;
-  hideImei?: boolean;
-}) {
-  const it = useMessages();
-  const selectable = onToggle ?? onSelect;
-  return (
-    <article
-      className={`customer-device-row business-list-row${selected ? " is-selected" : ""}${selectable ? " is-selectable" : ""}`}
-      onClick={selectable}
-    >
-      {onToggle && (
-        <input
-          type="checkbox"
-          checked={selected}
-          aria-label={`${it.selectOption} ${device.brand} ${device.model}`}
-          onChange={onToggle}
-          onClick={(event) => event.stopPropagation()}
-        />
-      )}
-      <div className="customer-device-icon" aria-hidden="true">
-        <Smartphone size={20} />
-      </div>
-      <div>
-        <strong>
-          {device.brand} {device.model}
-        </strong>
-        <small>
-          {device.category}
-          {!hideImei && device.imei ? ` · ${it.imei}: ${device.imei}` : ""}
-        </small>
-      </div>
-      {(onEdit || onDelete) && (
-        <div
-          className="record-actions"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {onEdit && (
-            <RecordIcon kind="edit" label={it.editDevice} onClick={onEdit} />
-          )}
-          {onDelete && (
-            <RecordIcon
-              kind="delete"
-              label={it.deleteDevice}
-              onClick={onDelete}
-            />
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
 export function CustomerList({
   customers,
+  heading,
 }: {
+  heading: ReactNode;
   customers: (Customer & {
+    deviceSearch: string[];
     _count: { devices: number };
     lastRepairAt: string | null;
   })[];
@@ -231,12 +97,16 @@ export function CustomerList({
       /* Storage may be unavailable in private sessions. */
     }
   }, [query]);
+  const detail = useCustomerWorkspace(query, params.get("view") === "history");
   const normalized = query.trim().toLocaleLowerCase();
   const shown = customers.filter(
     (c) =>
       c.name.toLocaleLowerCase().includes(normalized) ||
       [c.phone, ...c.phones.map((p) => p.phone)].some((phone) =>
         phone.includes(normalized),
+      ) ||
+      c.deviceSearch.some((value) =>
+        value.toLocaleLowerCase().includes(normalized),
       ),
   );
   const selectedIds = selected.filter((id) => shown.some((c) => c.id === id));
@@ -263,7 +133,7 @@ export function CustomerList({
       setPending(false);
     }
   }
-  function search(value: string) {
+  function applySearch(value: string) {
     setQuery(value);
     setSelected([]);
     window.history.replaceState(
@@ -272,10 +142,25 @@ export function CustomerList({
       customerListUrl(value),
     );
   }
+  function search(value: string) {
+    void detail.request(() => {
+      detail.close();
+      applySearch(value);
+    });
+  }
   return (
     <>
+      <div className={workspaceStyles.pageHeading}>
+        {heading}
+        <NewCustomerDialog
+          beforeOpen={() => detail.request(() => {})}
+          onCreated={(id) =>
+            detail.select(id, document.activeElement as HTMLElement)
+          }
+        />
+      </div>
       <form
-        className="filters customer-search"
+        className={`filters customer-search ${workspaceStyles.search}`}
         onSubmit={(event) => event.preventDefault()}
       >
         <label className="grow">
@@ -286,7 +171,7 @@ export function CustomerList({
             name="q"
             value={query}
             onChange={(event) => search(event.target.value)}
-            placeholder={it.customerSearch}
+            placeholder={it.customerWorkspace.searchLabel}
           />
         </label>
         {query && (
@@ -318,8 +203,11 @@ export function CustomerList({
             deleteLabel={it.deleteCustomers}
             finishLabel={it.finishBatch}
             onStart={() => {
-              setBatchMode(true);
-              setSelected([]);
+              void detail.request(() => {
+                detail.close();
+                setBatchMode(true);
+                setSelected([]);
+              });
             }}
             onSelectAll={() =>
               setSelected(shown.map((customer) => customer.id))
@@ -335,125 +223,201 @@ export function CustomerList({
           )}
         </div>
       </form>
-      <p className="customer-result-count" role="status">
-        {shown.length} {it.customerResults}
-      </p>
+
       {error && (
         <p className="message error" role="alert">
           {translateError(error, locale)}
         </p>
       )}
-      <section className="panel customer-table-panel">
-        {shown.length ? (
-          <table className="customer-table">
-            <thead>
-              <tr>
-                {batchMode && (
-                  <th className="customer-selection">
-                    <input
-                      type="checkbox"
-                      aria-label={it.selectAll}
-                      disabled={pending || !shown.length}
-                      checked={
-                        shown.length > 0 && selectedIds.length === shown.length
-                      }
-                      ref={(element) => {
-                        if (element)
-                          element.indeterminate =
-                            selectedIds.length > 0 &&
-                            selectedIds.length < shown.length;
-                      }}
-                      onChange={(event) =>
-                        setSelected(
-                          event.target.checked
-                            ? shown.map((customer) => customer.id)
-                            : [],
-                        )
-                      }
-                    />
-                  </th>
-                )}
-                <th className="customer-name-heading">{it.customer}</th>
-                <th className="customer-phone-heading">{it.phone}</th>
-                <th className="numeric customer-device-heading">
-                  {it.devices}
-                </th>
-                <th className="customer-last-repair-heading">
-                  {it.lastRepairTime}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((customer) => {
-                const href = `/customers/${customer.id}${query ? `?q=${encodeURIComponent(query)}` : ""}`;
-                return (
-                  <tr className="business-list-row" key={customer.id}>
-                    {batchMode && (
-                      <td className="customer-selection">
-                        <input
-                          type="checkbox"
-                          aria-label={it.selectOption + " " + customer.name}
-                          disabled={pending}
-                          checked={selectedIds.includes(customer.id)}
-                          onChange={(event) =>
-                            setSelected((current) =>
-                              event.target.checked
-                                ? [...current, customer.id]
-                                : current.filter((id) => id !== customer.id),
-                            )
-                          }
-                        />
-                      </td>
+      <div className={workspaceStyles.workspace} data-workspace-layout>
+        <WorkspaceDetails
+          open={detail.open}
+          width={420}
+          titleId="customer-detail-title"
+          busy={detail.busy}
+          className="customer-detail"
+          onRequestClose={() => detail.request(() => detail.close(true))}
+          list={
+            <div className={workspaceStyles.list}>
+              <div className={workspaceStyles.listHeading}>
+                <h2 id="customer-list-title" tabIndex={-1}>
+                  {it.customerWorkspace.listTitle}
+                </h2>
+                <span>
+                  {customers.length} {it.customerResults}
+                </span>
+              </div>
+              <section className="customer-table-panel">
+                {shown.length ? (
+                  <table className="customer-table">
+                    <thead>
+                      <tr>
+                        {batchMode && (
+                          <th className="customer-selection">
+                            <input
+                              type="checkbox"
+                              aria-label={it.selectAll}
+                              disabled={pending || !shown.length}
+                              checked={
+                                shown.length > 0 &&
+                                selectedIds.length === shown.length
+                              }
+                              ref={(element) => {
+                                if (element)
+                                  element.indeterminate =
+                                    selectedIds.length > 0 &&
+                                    selectedIds.length < shown.length;
+                              }}
+                              onChange={(event) =>
+                                setSelected(
+                                  event.target.checked
+                                    ? shown.map((customer) => customer.id)
+                                    : [],
+                                )
+                              }
+                            />
+                          </th>
+                        )}
+                        <th className="customer-name-heading">
+                          {it.customerWorkspace.nameLabel}
+                        </th>
+                        <th className="customer-phone-heading">{it.phone}</th>
+                        <th className="numeric customer-device-heading">
+                          {it.devices}
+                        </th>
+                        <th className="customer-last-repair-heading">
+                          {it.customerWorkspace.lastService}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shown.map((customer) => {
+                        const href = `/customers/${customer.id}${query ? `?q=${encodeURIComponent(query)}` : ""}`;
+                        return (
+                          <tr
+                            data-customer={customer.id}
+                            className={`business-list-row${detail.selectedId === customer.id ? " order-row-active" : ""}`}
+                            key={customer.id}
+                            onClick={(event) => {
+                              if (
+                                batchMode ||
+                                (event.target as Element).closest(
+                                  "a,button,input",
+                                )
+                              )
+                                return;
+                              detail.toggle(
+                                customer.id,
+                                event.currentTarget.querySelector("a"),
+                              );
+                            }}
+                          >
+                            {batchMode && (
+                              <td className="customer-selection">
+                                <input
+                                  type="checkbox"
+                                  aria-label={
+                                    it.selectOption + " " + customer.name
+                                  }
+                                  disabled={pending}
+                                  checked={selectedIds.includes(customer.id)}
+                                  onChange={(event) =>
+                                    setSelected((current) =>
+                                      event.target.checked
+                                        ? [...current, customer.id]
+                                        : current.filter(
+                                            (id) => id !== customer.id,
+                                          ),
+                                    )
+                                  }
+                                />
+                              </td>
+                            )}
+                            <td className="customer-name">
+                              <Link
+                                className="order-link"
+                                data-detail-selection
+                                href={href}
+                                aria-current={
+                                  detail.selectedId === customer.id
+                                    ? "true"
+                                    : undefined
+                                }
+                                onClick={(event) => {
+                                  if (
+                                    event.button !== 0 ||
+                                    event.ctrlKey ||
+                                    event.metaKey ||
+                                    event.shiftKey ||
+                                    event.altKey
+                                  )
+                                    return;
+                                  event.preventDefault();
+                                  if (!batchMode)
+                                    detail.toggle(
+                                      customer.id,
+                                      event.currentTarget,
+                                    );
+                                }}
+                              >
+                                <span>{customer.name}</span>
+                                <ChevronRight size={15} aria-hidden="true" />
+                              </Link>
+                            </td>
+                            <td className="customer-contact">
+                              <PhoneList customer={customer} />
+                            </td>
+                            <td className="numeric customer-device-count">
+                              <span className="mobile-label">
+                                {it.devices}:{" "}
+                              </span>
+                              {customer._count.devices}
+                            </td>
+                            <td className="customer-last-repair">
+                              <span className="mobile-label">
+                                {it.lastRepairTime}:
+                              </span>
+                              {customer.lastRepairAt
+                                ? new Intl.DateTimeFormat(
+                                    locale === "zh" ? "zh-CN" : "it-IT",
+                                    {
+                                      year: "numeric",
+                                      month: "2-digit",
+                                      day: "2-digit",
+                                      timeZone: "Europe/Rome",
+                                    },
+                                  ).format(new Date(customer.lastRepairAt))
+                                : it.noRepairHistory}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="empty">
+                    <p>{query ? it.noCustomerMatches : it.noCustomers}</p>
+                    {query && (
+                      <Button variant="outline" onClick={() => search("")}>
+                        {it.clearSearch}
+                      </Button>
                     )}
-                    <td className="customer-name">
-                      <Link
-                        className="order-link"
-                        href={href}
-                        onClick={() => {
-                          try {
-                            sessionStorage.setItem(
-                              "customer-list-position",
-                              JSON.stringify({ query, y: window.scrollY }),
-                            );
-                          } catch {}
-                        }}
-                      >
-                        <span>{customer.name}</span>
-                        <ChevronRight size={15} aria-hidden="true" />
-                      </Link>
-                    </td>
-                    <td className="customer-contact">
-                      <PhoneList customer={customer} />
-                    </td>
-                    <td className="numeric customer-device-count">
-                      <span className="mobile-label">{it.devices}: </span>
-                      {customer._count.devices}
-                    </td>
-                    <td className="customer-last-repair">
-                      <span className="mobile-label">{it.lastRepairTime}:</span>
-                      {customer.lastRepairAt
-                        ? new Intl.DateTimeFormat(
-                            locale === "zh" ? "zh-CN" : "it-IT",
-                            { dateStyle: "medium", timeStyle: "short" },
-                          ).format(new Date(customer.lastRepairAt))
-                        : it.noRepairHistory}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : (
-          <div className="empty">
-            <p>{query ? it.noCustomerMatches : it.noCustomers}</p>
-            {query && (
-              <Button variant="outline" onClick={() => search("")}>
-                {it.clearSearch}
-              </Button>
-            )}
-          </div>
-        )}
-      </section>
+                  </div>
+                )}
+              </section>
+              <p className="customer-result-count" role="status">
+                {shown.length} {it.customerResults}
+              </p>
+            </div>
+          }
+        >
+          {detail.record &&
+            !shown.some((customer) => customer.id === detail.record!.id) &&
+            detail.open && <p role="status">{it.detailOutsideResults}</p>}
+          {detail.panel}
+        </WorkspaceDetails>
+      </div>
+      {detail.confirmation}
     </>
   );
 }

@@ -74,6 +74,7 @@ export function useDetailDraftGuard({
           : null;
       if (
         !link ||
+        link.hasAttribute("data-detail-selection") ||
         link.target === "_blank" ||
         link.hasAttribute("download") ||
         new URL(link.href).origin !== location.origin

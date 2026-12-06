@@ -351,6 +351,18 @@ export const zh: typeof it = {
     replacement: "新型号",
     duplicate: "同品牌、同类型下已存在这个型号。",
   },
+  customerWorkspace: {
+    nameLabel: "客户姓名",
+    phoneLabel: "联系电话",
+    devicesTitle: "关联设备",
+    historyTitle: "服务记录",
+    lastService: "最近服务",
+    searchLabel: "搜索客户姓名、电话号码或设备",
+    add: "添加",
+    editTitle: "客户详情编辑",
+    listTitle: "客户列表",
+    unavailable: "客户不存在或已删除。",
+  },
   dashboard: {
     receiptsTitle: "收款",
     monthToDate: "本月累计",

@@ -449,6 +449,18 @@ export const it = {
     replacement: "Nuovo nome",
     duplicate: "Questo modello esiste già per la stessa marca e tipologia.",
   },
+  customerWorkspace: {
+    nameLabel: "Nome cliente",
+    phoneLabel: "Telefono",
+    devicesTitle: "Dispositivi associati",
+    historyTitle: "Schede di servizio",
+    lastService: "Ultimo servizio",
+    searchLabel: "Cerca nome, telefono o dispositivo",
+    add: "Aggiungi",
+    editTitle: "Modifica dettagli cliente",
+    listTitle: "Clienti",
+    unavailable: "Cliente non disponibile.",
+  },
   dashboard: {
     receiptsTitle: "Incassi",
     monthToDate: "Incassi del mese",

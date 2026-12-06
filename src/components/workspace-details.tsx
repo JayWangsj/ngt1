@@ -119,7 +119,7 @@ export function WorkspaceDetails({
       if (
         !(target instanceof Element) ||
         target.closest(
-          "[data-inventory-product], [data-price-rule], [data-workspace-detail], [data-prevent-card-autosave], dialog, [role='dialog'], a, button, input, select, textarea, label, [role='option'], [role='listbox']",
+          "[data-inventory-product], [data-price-rule], [data-customer], [data-workspace-detail], [data-prevent-card-autosave], dialog, [role='dialog'], a, button, input, select, textarea, label, [role='option'], [role='listbox']",
         )
       )
         return;

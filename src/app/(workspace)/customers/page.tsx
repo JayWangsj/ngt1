@@ -1,4 +1,3 @@
-import { NewCustomerDialog } from "@/components/forms";
 import { CustomerList } from "@/components/customers";
 import { db } from "@/lib/db";
 import { requireActor } from "@/lib/session";
@@ -17,6 +16,8 @@ export default async function Customers() {
       devices: {
         where: { deletedAt: null },
         select: {
+          brand: true,
+          model: true,
           orders: {
             orderBy: { createdAt: "desc" },
             take: 1,
@@ -30,14 +31,18 @@ export default async function Customers() {
   });
   return (
     <div className="workspace-list-page customers-page">
-      <PageHeader
-        title={it.nav.customers}
-        description={it.customersDescription}
-        actionNode={<NewCustomerDialog />}
-      />
       <CustomerList
+        heading={
+          <PageHeader
+            title={it.nav.customers}
+            description={it.customersDescription}
+          />
+        }
         customers={customers.map(({ devices, ...customer }) => ({
           ...customer,
+          deviceSearch: devices.map(
+            (device) => `${device.brand} ${device.model}`,
+          ),
           lastRepairAt:
             devices
               .flatMap((device) => device.orders)
