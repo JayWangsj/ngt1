@@ -276,7 +276,7 @@ export function PriceList({
               label={it.selectOption + " " + label}
               ids={affected}
               selected={selected}
-              disabled={busy || !affected.length}
+              disabled={pending || !affected.length}
               onChange={updateSelection}
             />
           ) : undefined
@@ -312,7 +312,7 @@ export function PriceList({
     });
   }
   return (
-    <section className={styles.main}>
+    <section className={styles.main} inert={optionBusy}>
       <header className="page-header">
         <div>
           <div className="eyebrow">{it.workspace}</div>
@@ -321,7 +321,7 @@ export function PriceList({
         </div>
         <Button
           aria-label={it.newRule}
-          disabled={busy}
+          disabled={pending}
           onClick={() => create({})}
         >
           <Plus size={18} />
@@ -334,7 +334,7 @@ export function PriceList({
           aria-label={it.search}
           placeholder={it.priceSearch}
           value={query}
-          disabled={busy}
+          disabled={pending}
           onChange={(event) => {
             const value = event.target.value;
             request(() => {
@@ -349,7 +349,7 @@ export function PriceList({
         >
           <BatchControls
             active={batchMode}
-            pending={busy}
+            pending={pending}
             selectedCount={selectedIds.length}
             hasItems={visible.length > 0}
             manageLabel={it.batchManage}
@@ -471,7 +471,7 @@ export function PriceList({
                             label={it.selectAll}
                             ids={visibleIds}
                             selected={selected}
-                            disabled={busy}
+                            disabled={pending}
                             onChange={updateSelection}
                           />
                         </th>
@@ -501,7 +501,7 @@ export function PriceList({
                               type="checkbox"
                               aria-label={`${it.selectOption} ${rule.project} ${rule.brand} ${rule.model}`}
                               checked={selected.includes(rule.id)}
-                              disabled={busy}
+                              disabled={pending}
                               onChange={(event) =>
                                 updateSelection([rule.id], event.target.checked)
                               }
@@ -512,7 +512,7 @@ export function PriceList({
                           <button
                             type="button"
                             className={styles.projectButton}
-                            disabled={busy || batchMode}
+                            disabled={pending || batchMode}
                             aria-pressed={selectedId === rule.id}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -553,7 +553,7 @@ export function PriceList({
                 <Button
                   variant="ghost"
                   className={`${controls.addProject} price-add-project`}
-                  disabled={busy}
+                  disabled={pending}
                   onClick={() =>
                     create({
                       brand: path[0],
@@ -570,7 +570,7 @@ export function PriceList({
           }
         >
           {detail && activeRule && (
-            <section className={styles.detail}>
+            <section className={styles.detail} inert={optionBusy}>
               <header className={styles.detailHeading}>
                 <div>
                   <h2 id="price-detail-title">{it.priceWorkspace.detail}</h2>
@@ -584,7 +584,7 @@ export function PriceList({
                 </div>
                 <DialogCloseButton
                   label={it.close}
-                  disabled={busy}
+                  disabled={pending}
                   onClick={() => request(() => close(true))}
                 />
               </header>
@@ -603,7 +603,7 @@ export function PriceList({
                   if (!busy && dirty) void save();
                 }}
               >
-                <fieldset disabled={busy} className={styles.fields}>
+                <fieldset disabled={pending} className={styles.fields}>
                   <label>
                     {it.project}
                     <input
@@ -641,7 +641,7 @@ export function PriceList({
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
+                disabled={pending}
                 onClick={() => request(() => setModal({ kind: "edit" }))}
               >
                 {it.priceWorkspace.fullEdit}
@@ -666,7 +666,7 @@ export function PriceList({
                 <Button
                   type="button"
                   variant="cancel"
-                  disabled={busy}
+                  disabled={pending}
                   onClick={() => close(true)}
                 >
                   {it.cancel}
@@ -674,7 +674,7 @@ export function PriceList({
                 <Button
                   type="submit"
                   form="price-base-form"
-                  disabled={busy || !dirty}
+                  disabled={pending || !dirty}
                 >
                   {pending ? it.saving : it.save}
                 </Button>

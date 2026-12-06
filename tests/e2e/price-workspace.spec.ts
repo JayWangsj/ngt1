@@ -169,6 +169,7 @@ test("quote part actions confirm the base draft and keep default and enabled sta
   await expect(card.getByRole("switch")).not.toBeChecked();
   await card.getByRole("switch").check();
   await expect(card.getByRole("switch")).toBeChecked();
+  await expect(detail).toHaveAttribute("aria-busy", "false");
   await price.fill("84");
   await card.getByRole("switch").click();
   await expect(confirm).toBeVisible();
@@ -180,6 +181,73 @@ test("quote part actions confirm the base draft and keep default and enabled sta
   await expect(
     detail.getByRole("button", { name: "Salva", exact: true }),
   ).toBeDisabled();
+});
+
+test("quote option toggles keep surrounding controls visually stable and save silently", async ({
+  page,
+}) => {
+  const detail = await openScreen(page);
+  const card = detail
+    .locator(".price-option-card")
+    .filter({ hasText: "Display OLED alta qualità" });
+  const toggle = card.getByRole("switch");
+  const controls = page.locator(
+    ".price-rule-row button, .price-detail button, .price-detail input:not([type=checkbox]), .price-filters button",
+  );
+  const appearance = () =>
+    controls.evaluateAll((elements) =>
+      elements.map((element) => ({
+        disabled: element.matches(":disabled"),
+        opacity: getComputedStyle(element).opacity,
+        background: getComputedStyle(element).backgroundColor,
+        color: getComputedStyle(element).color,
+      })),
+    );
+  const before = await appearance();
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const received = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let writes = 0;
+  await page.route("**/prices", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    writes++;
+    started();
+    await gate;
+    await route.continue();
+  });
+  await toggle.uncheck();
+  await received;
+  try {
+    await expect(detail).toHaveAttribute("aria-busy", "true");
+    expect(await appearance()).toEqual(before);
+    await page.keyboard.press("Escape");
+    await expect(detail).toBeVisible();
+    expect(writes).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(detail).toHaveAttribute("aria-busy", "false");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator(".message.success")).toHaveCount(0);
+  await toggle.check();
+  await expect(detail).toHaveAttribute("aria-busy", "false");
+  await expect(toggle).toBeChecked();
+  await expect(page.locator(".message.success")).toHaveCount(0);
+  await page.unroute("**/prices");
+  await page.route("**/prices", (route) =>
+    route.request().method() === "POST"
+      ? route.abort("failed")
+      : route.continue(),
+  );
+  await toggle.uncheck();
+  await expect(detail.getByRole("alert")).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await expect(page.locator(".message.success")).toHaveCount(0);
 });
 
 test("quote navigation restores the model after search and supports Chinese narrow drawers", async ({

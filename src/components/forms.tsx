@@ -5311,7 +5311,7 @@ export function PriceRuleOptions({
         setError(result.error);
         return false;
       } else {
-        onSaved?.();
+        if (action.action !== "enabled") onSaved?.();
         router.refresh();
         return true;
       }
@@ -5327,6 +5327,7 @@ export function PriceRuleOptions({
       className="price-rule-editor-section price-rule-editor-options"
       ref={section}
       aria-busy={pending}
+      inert={pending}
       onKeyDown={(event) => {
         if (
           !editing ||
@@ -5387,7 +5388,7 @@ export function PriceRuleOptions({
                           ? it.partOptionDefault
                           : it.setPartOptionDefault
                       }
-                      disabled={!option.enabled || pending}
+                      disabled={!option.enabled}
                       onClick={() => {
                         if (!option.isDefault)
                           requestAction(() => {
@@ -5409,7 +5410,6 @@ export function PriceRuleOptions({
                 <RecordIcon
                   kind="edit"
                   label={it.editPartOption}
-                  disabled={pending}
                   onClick={() => requestAction(() => setEditing({ option }))}
                 />
               </div>
@@ -5448,7 +5448,6 @@ export function PriceRuleOptions({
                   disabledLabel={it.disabledState}
                   ariaLabel={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
                   title={`${option.name}: ${option.enabled ? it.disabled : it.enabled}`}
-                  disabled={pending}
                   onToggle={(enabled) =>
                     new Promise<boolean>((resolve) => {
                       const accepted = requestAction(async () => {
@@ -5475,7 +5474,6 @@ export function PriceRuleOptions({
         <button
           type="button"
           className={`quick-service-picker-add price-option-add ${quickServiceActionStyles.pickerAdd}`}
-          disabled={pending}
           onClick={() =>
             requestAction(async () => {
               if (await beforeAdd()) setEditing({});
