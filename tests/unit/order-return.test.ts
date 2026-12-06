@@ -7,14 +7,14 @@ describe("order return source", () => {
     "/customers/abc123?initial=C&view=history",
     "/customers",
   ])("keeps customer origin %s", (source) => {
-    expect(orderReturnTarget(source, "order")).toEqual({
+    expect(orderReturnTarget(source)).toEqual({
       href: source,
       customer: true,
     });
   });
-  it("keeps list filters and row anchor", () => {
-    expect(orderReturnTarget("/orders?view=ready&page=2", "order")).toEqual({
-      href: "/orders?view=ready&page=2#order-order",
+  it("keeps list filters without scrolling to a row anchor", () => {
+    expect(orderReturnTarget("/orders?view=ready&page=2")).toEqual({
+      href: "/orders?view=ready&page=2",
       customer: false,
     });
   });
@@ -25,6 +25,6 @@ describe("order return source", () => {
     "/customers-other",
     "/orders/new",
   ])("ignores unsupported origin %s", (source) => {
-    expect(orderReturnTarget(source, "order").href).toBe("/orders#order-order");
+    expect(orderReturnTarget(source).href).toBe("/orders");
   });
 });

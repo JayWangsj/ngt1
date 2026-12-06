@@ -78,7 +78,7 @@ export default async function Detail({
   const actor = await requireActor();
   const today = await getBusinessDay();
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const returnTarget = orderReturnTarget(query.returnTo, id);
+  const returnTarget = orderReturnTarget(query.returnTo);
   const backHref = returnTarget.href;
   const backLabel = returnTarget.customer ? it.nav.customers : it.nav.orders;
   const [order, audits, inventoryMovementCount] = await Promise.all([
@@ -346,6 +346,7 @@ export default async function Detail({
           href={backHref}
           label={backLabel}
           native={returnTarget.customer}
+          scroll={false}
         />
         <PageHeader
           title={orderCode(order.code)}
@@ -687,6 +688,7 @@ export default async function Detail({
         href={backHref}
         label={backLabel}
         native={returnTarget.customer}
+        scroll={false}
       />
       <PageHeader
         title={orderCode(order.code)}

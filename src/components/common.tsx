@@ -26,10 +26,12 @@ export function BackButton({
   href,
   label,
   native = false,
+  scroll,
 }: {
   href: string;
   label: string;
   native?: boolean;
+  scroll?: boolean;
 }) {
   return (
     <Button
@@ -40,7 +42,9 @@ export function BackButton({
       {native ? (
         <a href={href}>← {label}</a>
       ) : (
-        <Link href={href}>← {label}</Link>
+        <Link href={href} scroll={scroll}>
+          ← {label}
+        </Link>
       )}
     </Button>
   );
