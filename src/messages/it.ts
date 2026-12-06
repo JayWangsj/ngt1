@@ -465,6 +465,8 @@ export const it = {
     unavailable: "Cliente non disponibile.",
   },
   dashboard: {
+    title: "Panoramica",
+    selectedDayComposition: "Composizione incassi del giorno",
     receiptsTitle: "Incassi",
     monthToDate: "Incassi del mese",
     monthlyReceipts: "Incassi mensili",

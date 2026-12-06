@@ -3241,12 +3241,10 @@ test("dashboard opens monthly receipts and keeps receipt charts", async ({
   test.setTimeout(180_000);
   await seedDashboardReceipts();
   await page.goto("/?day=2026-10-03", { waitUntil: "commit" });
-  const receipts = page.locator(".dashboard-receipts");
+  const receipts = page.locator(".dashboard-kpis");
   await expect(receipts).toBeVisible();
-  await expect(receipts.locator(".dashboard-date-filter")).toBeVisible();
-  await expect(receipts.locator(".dashboard-date-filter > span")).toHaveCount(
-    0,
-  );
+  await expect(page.locator(".dashboard-date-filter")).toBeVisible();
+  await expect(page.locator(".dashboard-date-filter > span")).toHaveCount(0);
   await expect(receipts.getByText("Incassi del mese")).toBeVisible();
   await expect(receipts.locator(".monthly-receipt-comparison")).toHaveCount(0);
   const monthlyReceipts = receipts.getByRole("button", {
@@ -3270,7 +3268,7 @@ test("dashboard opens monthly receipts and keeps receipt charts", async ({
     charts.getByRole("heading", { name: "Incassi degli ultimi 7 giorni" }),
   ).toBeVisible();
   await expect(
-    charts.getByRole("heading", { name: "Composizione incassi di oggi" }),
+    charts.getByRole("heading", { name: "Composizione incassi del giorno" }),
   ).toBeVisible();
   await expect(charts.locator(".revenue-bar")).toHaveCount(21);
   await expect(charts.locator(".donut-segment")).toHaveCount(3);
@@ -3278,7 +3276,9 @@ test("dashboard opens monthly receipts and keeps receipt charts", async ({
     "100,00 €",
   );
   await expect(page.locator(".dashboard-kpis .metric")).toHaveCount(4);
-  await expect(page.locator(".dashboard-kpis .metric > small")).toHaveCount(0);
+  await expect(
+    page.locator(".dashboard-day-total .dashboard-period"),
+  ).toContainText("03/10/2026");
   await expect(page.locator(".dashboard-workflow")).toHaveCount(0);
   await expect(page.locator(".dashboard-lists > section")).toHaveCount(2);
   await expect(
@@ -3295,7 +3295,7 @@ test("dashboard opens monthly receipts and keeps receipt charts", async ({
     prioritiesBox,
     recentOrdersBox,
   ] = await Promise.all([
-    page.locator(".dashboard > .page-header").boundingBox(),
+    page.locator(".dashboard .page-header").boundingBox(),
     receipts.boundingBox(),
     charts.boundingBox(),
     page.locator(".dashboard-kpis").boundingBox(),
@@ -3304,16 +3304,18 @@ test("dashboard opens monthly receipts and keeps receipt charts", async ({
     page.locator(".dashboard-list-card").boundingBox(),
   ]);
   expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(kpiBox!.y);
-  expect(kpiBox!.y + kpiBox!.height).toBeLessThanOrEqual(listBox!.y);
-  expect(Math.round(chartBox!.y - (listBox!.y + listBox!.height))).toBe(16);
+  expect(kpiBox!.y + kpiBox!.height).toBeLessThanOrEqual(chartBox!.y);
+  expect(Math.round(listBox!.y - (chartBox!.y + chartBox!.height))).toBe(12);
   expect(recentOrdersBox!.width).toBeGreaterThan(prioritiesBox!.width);
   expect(receiptBox!.height).toBeLessThanOrEqual(192);
   expect(kpiBox!.height).toBeLessThanOrEqual(192);
-  expect(chartBox!.height).toBeGreaterThanOrEqual(260);
+  expect(chartBox!.height).toBeGreaterThanOrEqual(180);
   expect(
     (await page.locator(".dashboard").boundingBox())!.width,
   ).toBeLessThanOrEqual(1440);
-  await expect(charts.locator(".revenue-bars")).toHaveCSS("height", "220px");
+  expect(
+    (await charts.locator(".revenue-bars").boundingBox())!.height,
+  ).toBeGreaterThan(80);
   await expect(page.locator(".dashboard")).not.toHaveClass(
     /dashboard-animating/,
   );
@@ -3521,10 +3523,10 @@ test("staff cannot open receipt data from the dashboard or reports route", async
     });
     await page.reload();
     await expect(page.locator(".dashboard-receipts")).toHaveCount(0);
-    await expect(page.locator(".dashboard-kpis .metric")).toHaveCount(3);
+    await expect(page.locator(".dashboard-kpis .metric")).toHaveCount(2);
     await expect(page.locator(".dashboard-charts")).toHaveCount(0);
     await expect(
-      page.locator(".dashboard > .page-header .dashboard-date-filter"),
+      page.locator(".dashboard .page-header .dashboard-date-filter"),
     ).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Incassi mensili", exact: true }),
@@ -4319,7 +4321,10 @@ test("dashboard only emphasizes attention when issues exist", async ({
   await expect(attentionCard.locator(".dashboard-empty")).toBeVisible();
   const emptyCharts = page.locator(".dashboard-charts");
   await expect(emptyCharts.locator(".dashboard-chart-empty")).toBeVisible();
-  expect((await emptyCharts.boundingBox())!.height).toBeLessThanOrEqual(220);
+  expect(
+    (await emptyCharts.boundingBox())!.y +
+      (await emptyCharts.boundingBox())!.height,
+  ).toBeLessThanOrEqual(await page.evaluate(() => innerHeight));
 });
 
 test("dashboard hides its final state before client animation starts", async ({
@@ -8624,7 +8629,7 @@ test("price editor and mobile yellow layout support both languages", async ({
     .click();
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Oggi in laboratorio", exact: true }),
+    page.getByRole("heading", { name: "Panoramica", exact: true }),
   ).toBeVisible();
   await page.screenshot({
     path: "test-results/desktop-dashboard.png",
@@ -8634,7 +8639,7 @@ test("price editor and mobile yellow layout support both languages", async ({
   await page.goto("/settings/language");
   await page.getByRole("button", { name: "中文", exact: true }).click();
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "今日工作台" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "今日总览" })).toBeVisible();
   await expect
     .poll(() =>
       page

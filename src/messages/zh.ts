@@ -367,6 +367,8 @@ export const zh: typeof it = {
     unavailable: "客户不存在或已删除。",
   },
   dashboard: {
+    title: "今日总览",
+    selectedDayComposition: "当日收入构成",
     receiptsTitle: "收款",
     monthToDate: "本月累计",
     monthlyReceipts: "月度收款",
