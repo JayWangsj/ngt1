@@ -157,6 +157,8 @@ test("row focus and hover animate the name, history reuses link effects and long
   }
   await page.locator("h1").hover();
   await row.locator('a[href^="tel:"]').focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   await expect(link.locator("svg")).toHaveCSS(
     "transform",
     "matrix(1, 0, 0, 1, 4, 0)",

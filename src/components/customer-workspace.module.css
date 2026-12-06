@@ -68,12 +68,13 @@
 }
 .list
   :global(
-    .customer-table tr:is(:hover, :focus-within) .order-link > span
+    .customer-table tr:is(:hover, :has(:focus-visible)) .order-link > span
   )::after {
   opacity: 1;
   transform: scaleX(1);
 }
-.list :global(.customer-table tr:is(:hover, :focus-within) .order-link svg) {
+.list
+  :global(.customer-table tr:is(:hover, :has(:focus-visible)) .order-link svg) {
   transform: translateX(4px);
 }
 .list :global(.customer-table .order-link) {
