@@ -451,12 +451,15 @@ export function OrderListBody({
         !Number.isFinite(position.y)
       )
         return;
-      sessionStorage.removeItem("order-list-position");
-      window.scrollTo({
-        left: position.x,
-        top: position.y,
-        behavior: "instant",
+      const frame = requestAnimationFrame(() => {
+        sessionStorage.removeItem("order-list-position");
+        window.scrollTo({
+          left: position.x,
+          top: position.y,
+          behavior: "instant",
+        });
       });
+      return () => cancelAnimationFrame(frame);
     } catch {
       /* Storage may be unavailable in private sessions. */
     }
@@ -856,7 +859,7 @@ export function OrderListBody({
             <td>
               <Link
                 className="order-link order-code-link"
-                href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}#top`}
                 onNavigate={() => {
                   if (location.pathname !== "/orders") return;
                   try {

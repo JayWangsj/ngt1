@@ -36,6 +36,37 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+for (const type of ["REPAIR", "QUICK_SERVICE"] as const)
+  for (const returnMethod of ["button", "browser"] as const)
+    test(`reopening the same ${type} detail starts at the top after ${returnMethod} return`, async ({
+      page,
+    }) => {
+      await db.workOrder.updateMany({ data: { type } });
+      await page.goto("/orders?view=active&q=Scroll");
+      await page.waitForLoadState("networkidle");
+      const link = page.locator(".order-code-link").nth(7);
+      for (let visit = 0; visit < 3; visit++) {
+        await link.scrollIntoViewIfNeeded();
+        const listScroll = await page.evaluate(() => scrollY);
+        expect(listScroll).toBeGreaterThan(0);
+        await link.click();
+        const back = page.locator(".back-link").first();
+        await expect(back).toBeVisible();
+        await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+        await page.evaluate(() =>
+          scrollTo(0, document.documentElement.scrollHeight),
+        );
+        if (returnMethod === "browser") await page.goBack();
+        else await back.click();
+        await expect(page.locator(".order-code-link")).toHaveCount(18);
+        await expect(link).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await expect
+          .poll(() => page.evaluate(() => scrollY))
+          .toBeCloseTo(listScroll, 0);
+      }
+    });
+
 test("returning from an order preserves the list viewport at the top and midway, including after detail reload", async ({
   page,
 }) => {
