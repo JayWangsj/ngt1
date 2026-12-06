@@ -9,4 +9,11 @@ pub fn run_manager() -> std::process::ExitCode {
     manager::main()
 }
 
+pub fn release_completed_update_lock(
+    root: &std::path::Path,
+    update_id: &str,
+) -> Result<String, String> {
+    manager::release_completed_update_lock(root, update_id)
+}
+
 pub mod update_mutex;

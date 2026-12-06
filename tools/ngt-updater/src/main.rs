@@ -198,6 +198,16 @@ fn main() -> ExitCode {
         finish_updater_diagnostics();
         return ExitCode::FAILURE;
     }
+    drop(_process_lease);
+    if let Err(error) =
+        ngt_updater::release_completed_update_lock(&args.install_root, &args.update_id)
+    {
+        let log_path = update_log_path(&args.install_root, &args.update_id);
+        let _ = append_log(
+            &log_path,
+            &format!("Post-update task lock cleanup warning: {}", redact(&error)),
+        );
+    }
     if let Some(logger) = updater_diagnostics() {
         logger.record(
             DiagnosticComponent::Updater,

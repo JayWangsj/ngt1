@@ -8083,6 +8083,11 @@ fn clear_update_lock(root: &Path, update_id: &str, result: &str) -> Result<Strin
     Ok("Update lock released.".to_owned())
 }
 
+pub fn release_completed_update_lock(root: &Path, update_id: &str) -> Result<String, String> {
+    let _lock = lock_state(root)?;
+    clear_update_lock(root, update_id, "complete")
+}
+
 fn reserve_update_state(
     root: &Path,
     config: &ManagerConfig,
@@ -12479,6 +12484,50 @@ mod tests {
         );
         assert!(update_lock_path(&root).exists());
         clear_update_lock(&root, update_id, "complete").unwrap();
+        assert!(!update_lock_path(&root).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn completed_update_lock_is_released_after_the_executor_lease_ends() {
+        let root = create_test_install("1.0.1");
+        let update_id = "00000000-0000-4000-8000-000000000001";
+        fs::write(
+            update_lock_path(&root),
+            serde_json::json!({
+                "updateId": update_id,
+                "targetVersion": "1.0.1",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            update_status_path(&root),
+            serde_json::json!({
+                "status": "complete",
+                "updateId": update_id,
+                "targetVersion": "1.0.1",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let lease_path = root
+            .join("state")
+            .join(format!("update-process-{update_id}.lock"));
+        let lease = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lease_path)
+            .unwrap();
+        lease.lock_exclusive().unwrap();
+
+        assert!(release_completed_update_lock(&root, update_id).is_err());
+        assert!(update_lock_path(&root).exists());
+
+        drop(lease);
+        release_completed_update_lock(&root, update_id).unwrap();
         assert!(!update_lock_path(&root).exists());
         fs::remove_dir_all(root).unwrap();
     }
