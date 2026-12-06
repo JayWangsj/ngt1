@@ -1,6 +1,7 @@
 import { getMessages } from "@/lib/i18n-server";
 import { requireActor } from "@/lib/session";
 import { Sidebar } from "@/components/sidebar";
+import { OrderSourcePosition } from "@/components/order-source-position";
 import { BusinessDayProvider } from "@/components/business-date";
 import { getBusinessClock, resolveBusinessDay } from "@/lib/business-date";
 import { BrandLogo } from "@/components/brand-logo";
@@ -25,6 +26,7 @@ export default async function WorkspaceLayout({
       <UpdateStateProvider initialVersion={currentVersion}>
         <div className="app-shell">
           <Sidebar />
+          <OrderSourcePosition />
           <main className="main-content">
             <header className="print-brand-header">
               <BrandLogo className="print-brand-logo" />

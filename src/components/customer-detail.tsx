@@ -75,11 +75,7 @@ export async function CustomerDetail({
           orders={orders}
           hideCustomer
           compact
-          returnTo={
-            dialog
-              ? returnTo
-              : customerDetailUrl(id, query, initial, historyOnly)
-          }
+          returnTo={customerDetailUrl(id, query, initial, historyOnly)}
         />
       </section>
     </>

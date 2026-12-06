@@ -48,6 +48,11 @@ export default async function Dashboard({
   const actor = await requireActor();
   const businessToday = await getBusinessDay();
   const query = await searchParams;
+  const sourceParams = new URLSearchParams();
+  if (query.day !== undefined) sourceParams.set("day", query.day);
+  if (query.receipts !== undefined)
+    sourceParams.set("receipts", query.receipts);
+  const returnTo = sourceParams.size ? `/?${sourceParams}` : "/";
   const requestedDay = query.day;
   const today =
     requestedDay && validBusinessDate(requestedDay)
@@ -351,7 +356,7 @@ export default async function Dashboard({
           {recentOrders.map((order) => (
             <Link
               className="dashboard-list-row"
-              href={`/orders/${order.id}`}
+              href={`/orders/${order.id}?returnTo=${encodeURIComponent(returnTo)}#top`}
               key={order.id}
             >
               <span>

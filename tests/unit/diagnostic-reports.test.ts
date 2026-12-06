@@ -46,10 +46,11 @@ describe("saved diagnostic reports API", () => {
     expect((await POST(request(null))).status).toBe(400);
   });
   it("returns a saved report ID without returning the report bytes", async () => {
-    command.mockResolvedValue(JSON.stringify({ reportId }));
+    const reportPath = `C:\\Users\\Test\\Documents\\NGTManager\\diagnostics\\${reportId}`;
+    command.mockResolvedValue(JSON.stringify({ reportId, reportPath }));
     const response = await POST(request({ action: "save" }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ reportId });
+    expect(await response.json()).toEqual({ reportId, reportPath });
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(command.mock.calls[0][1][0]).toBe("diagnose-save");
   });

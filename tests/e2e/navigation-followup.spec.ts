@@ -64,11 +64,16 @@ test("recent records, customer history and full customer page return to their so
     name: "Storico schede di servizio",
     exact: true,
   });
+  const historySource =
+    "/customers/" + customer.id + "?q=Cliente&initial=C&view=history";
   await modal.locator(".order-code-link").first().click();
   back = page.locator(".back-link").first();
-  await expect(back).toHaveAttribute("href", source);
+  await expect(back).toHaveAttribute("href", historySource);
   await back.click();
-  await expect(page).toHaveURL(source);
+  await expect(page).toHaveURL(historySource);
+  await expect(
+    page.getByRole("heading", { name: "Storico schede di servizio" }),
+  ).toBeVisible();
   const fullSource = `/customers/${customer.id}?q=Cliente&initial=C`;
   await page.goto(fullSource);
   await page.locator(".order-code-link").first().click();

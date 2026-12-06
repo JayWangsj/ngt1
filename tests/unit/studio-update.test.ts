@@ -584,7 +584,12 @@ describe("studio update", () => {
       manualReview: false,
     });
     await expect(
-      getStudioUpdateStatus(root, { inspect: async () => false }),
+      getStudioUpdateStatus(root, {
+        inspect: async () => false,
+        mutationMutex: async () => {
+          throw new Error("Nested Rust mutex would deadlock cleanup");
+        },
+      }),
     ).resolves.toMatchObject({ status: "complete" });
     await expect(
       readFile(path.join(installRoot, "update.lock")),

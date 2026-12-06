@@ -55,6 +55,88 @@ try {
   }
   if (await panel.locator(".update-confirmation-step").count())
     throw new Error("A second update confirmation appeared.");
+  const statusObservations = [];
+  page.on("response", (statusResponse) => {
+    if (
+      statusResponse.request().method() !== "GET" ||
+      new URL(statusResponse.url()).pathname !== "/api/system-update/status"
+    )
+      return;
+    void statusResponse
+      .json()
+      .then((status) => {
+        statusObservations.push({
+          httpStatus: statusResponse.status(),
+          status: status.status,
+          stage: status.stage,
+          updateId: status.updateId,
+          targetVersion: status.targetVersion,
+          actualVersion: status.actualVersion,
+          executorAlive: status.executorAlive,
+          message: status.message,
+          manualReview: status.manualReview,
+        });
+        if (statusObservations.length > 8) statusObservations.shift();
+      })
+      .catch(() => {
+        statusObservations.push({ httpStatus: statusResponse.status() });
+        if (statusObservations.length > 8) statusObservations.shift();
+      });
+  });
+  // Keep the original page alive across the runtime restart. An API-only or
+  // direct manager cleanup would miss a web status mutex deadlock.
+  try {
+    await panel
+      .locator(".system-update-compact-status")
+      .filter({
+        hasText: /更新完成|更新成功|Aggiornamento completato|Update completed/i,
+      })
+      .waitFor({ state: "visible", timeout: 20 * 60_000 });
+  } catch (cause) {
+    const browserState = await page.evaluate(async () => {
+      const response = await fetch("/api/system-update/status", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      const status = response?.ok
+        ? await response.json().catch(() => null)
+        : null;
+      return {
+        locale: document.documentElement.lang,
+        visibleStatus: document.querySelector(".system-update-compact-status")
+          ?.textContent,
+        statusHttpStatus: response?.status,
+        status: status?.status,
+        stage: status?.stage,
+        updateId: status?.updateId,
+        targetVersion: status?.targetVersion,
+        actualVersion: status?.actualVersion,
+        executorAlive: status?.executorAlive,
+        message: status?.message,
+        manualReview: status?.manualReview,
+      };
+    });
+    throw new Error(
+      `The reconnected page did not show a completed update: ${JSON.stringify({ browserState, statusObservations })}`,
+      { cause },
+    );
+  }
+  const completed = await page.evaluate(async () => {
+    const response = await fetch("/api/system-update/status", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Completion status is unavailable.");
+    return response.json();
+  });
+  if (
+    completed.status !== "complete" ||
+    completed.updateId !== result.updateId ||
+    (completed.actualVersion || completed.currentVersion) !== version
+  ) {
+    throw new Error(
+      "The reconnected page did not confirm the same completed update.",
+    );
+  }
   process.stdout.write(JSON.stringify(result));
 } finally {
   await browser.close();

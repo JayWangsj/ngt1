@@ -481,7 +481,7 @@ function inspectUpdaterProcess(
     execFile(
       managerPath,
       ["update-process", options.updateId!, "--result-file", resultPath],
-      { timeout: 3_000, windowsHide: true },
+      { timeout: 8_000, windowsHide: true },
       (error) => {
         void (async () => {
           let alive: boolean | undefined;
@@ -937,37 +937,36 @@ export async function getStudioUpdateStatus(
             "The update passed validation and is releasing its task lock.",
           manualReview: alive === undefined,
         };
-      const cleared = await (options.mutationMutex || withUpdateMutationMutex)(
-        installRoot,
-        async () => {
-          const latestStatus = await readJsonState<StudioUpdateStatus>(
-            statusPath(installRoot),
-          );
-          const latestLock = await readUpdateLock(lockPath(installRoot));
-          const latestMarker = await readJsonState<StudioUpdateMaintenance>(
-            maintenancePath(installRoot),
-          );
-          if (
-            latestStatus.unreadable ||
-            latestStatus.value?.status !== "complete" ||
-            latestStatus.value?.updateId !== status.updateId ||
-            latestLock.unreadable ||
-            latestLock.value?.updateId !== status.updateId ||
-            latestLock.value?.createdAt !== lockFile.value?.createdAt ||
-            latestLock.value?.executorPid !== lockFile.value?.executorPid ||
-            latestLock.value?.executorPath !== lockFile.value?.executorPath ||
-            latestMarker.unreadable ||
-            latestMarker.exists
-          )
-            return false;
-          await (options.managerCommand || runManagerCommand)(installRoot, [
-            "clear-update-lock",
-            status.updateId || "",
-            "complete",
-          ]);
-          return true;
-        },
-      ).catch(() => false);
+      // clear-update-lock acquires the Rust state mutex itself. Holding it in
+      // another process here would deadlock the command until its timeout.
+      const cleared = await (async () => {
+        const latestStatus = await readJsonState<StudioUpdateStatus>(
+          statusPath(installRoot),
+        );
+        const latestLock = await readUpdateLock(lockPath(installRoot));
+        const latestMarker = await readJsonState<StudioUpdateMaintenance>(
+          maintenancePath(installRoot),
+        );
+        if (
+          latestStatus.unreadable ||
+          latestStatus.value?.status !== "complete" ||
+          latestStatus.value?.updateId !== status.updateId ||
+          latestLock.unreadable ||
+          latestLock.value?.updateId !== status.updateId ||
+          latestLock.value?.createdAt !== lockFile.value?.createdAt ||
+          latestLock.value?.executorPid !== lockFile.value?.executorPid ||
+          latestLock.value?.executorPath !== lockFile.value?.executorPath ||
+          latestMarker.unreadable ||
+          latestMarker.exists
+        )
+          return false;
+        await (options.managerCommand || runManagerCommand)(installRoot, [
+          "clear-update-lock",
+          status.updateId || "",
+          "complete",
+        ]);
+        return true;
+      })().catch(() => false);
       const remainingLock = await readUpdateLock(lockPath(installRoot));
       if (!cleared || remainingLock.exists || remainingLock.unreadable)
         return {

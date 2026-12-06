@@ -80,7 +80,11 @@ export default async function Detail({
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const returnTarget = orderReturnTarget(query.returnTo);
   const backHref = returnTarget.href;
-  const backLabel = returnTarget.customer ? it.nav.customers : it.nav.orders;
+  const backLabel = returnTarget.customer
+    ? it.nav.customers
+    : returnTarget.dashboard
+      ? it.nav.dashboard
+      : it.nav.orders;
   const [order, audits, inventoryMovementCount] = await Promise.all([
     db.workOrder.findUnique({ where: { id }, include: orderInclude }),
     db.auditLog.findMany({

@@ -146,7 +146,7 @@ fn save_in(root: &Path, directory: &Path, id: &str) -> Result<String, String> {
             fs::rename(&temporary, &destination).map_err(write_error)?;
             // A retention failure must not invalidate an already saved report.
             let retention = prune(directory, &destination).err();
-            Ok(serde_json::json!({"reportId":name,"filename":name,"generatedAt":chrono::Utc::now().to_rfc3339(),"retentionWarning":retention}).to_string())
+            Ok(serde_json::json!({"reportId":name,"filename":name,"reportPath":destination,"generatedAt":chrono::Utc::now().to_rfc3339(),"retentionWarning":retention}).to_string())
         });
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -295,6 +295,10 @@ mod tests {
         let result: serde_json::Value =
             serde_json::from_str(&save_in(&root, &directory, id).unwrap()).unwrap();
         assert!(report_path(&directory, result["reportId"].as_str().unwrap()).is_ok());
+        assert_eq!(
+            Path::new(result["reportPath"].as_str().unwrap()),
+            directory.join(result["reportId"].as_str().unwrap())
+        );
         assert!(report_path(&directory, "../../secrets.txt").is_err());
         assert!(save_in(&root, &directory, "invalid/id").is_err());
         fs::remove_dir_all(root).unwrap();

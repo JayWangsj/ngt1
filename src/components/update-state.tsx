@@ -37,6 +37,7 @@ type TaskState = {
   status?: UpdateStatus;
   lastTrustedStatus?: UpdateStatus;
   message?: string;
+  error?: string;
 };
 
 type UpdateStateValue = {
@@ -113,6 +114,8 @@ export function UpdateStateProvider({
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [check, setCheck] = useState<CheckState>({ phase: "not-checked" });
   const [task, setTask] = useState<TaskState>({ phase: "idle" });
+  const taskRef = useRef(task);
+  taskRef.current = task;
   const checkPromise = useRef<Promise<boolean> | null>(null);
   const requestId = useRef(0);
   const taskGeneration = useRef(0);
@@ -163,7 +166,10 @@ export function UpdateStateProvider({
               })
             : null;
           const checkedAt = new Date().toISOString();
-          if (id === requestId.current) {
+          if (
+            id === requestId.current &&
+            generation === taskGeneration.current
+          ) {
             setInfo((previous) =>
               next.authRequired && previous?.updateAvailable
                 ? {
@@ -196,7 +202,10 @@ export function UpdateStateProvider({
           }
           return true;
         } catch (cause) {
-          if (id === requestId.current) {
+          if (
+            id === requestId.current &&
+            generation === taskGeneration.current
+          ) {
             setCheck((current) => ({
               ...current,
               phase: "failed",
@@ -211,7 +220,16 @@ export function UpdateStateProvider({
           return false;
         } finally {
           window.clearTimeout(timeout);
-          if (id === requestId.current) checkPromise.current = null;
+          if (id === requestId.current) {
+            checkPromise.current = null;
+            if (generation !== taskGeneration.current) {
+              setCheck((current) =>
+                current.phase === "checking"
+                  ? { ...current, phase: "not-checked" }
+                  : current,
+              );
+            }
+          }
         }
       })();
       checkPromise.current = request;
@@ -285,6 +303,7 @@ export function UpdateStateProvider({
         if (id !== monitorId.current) return;
         failures = 0;
         const next = taskFromStatus(status);
+        if (!isUpdateTaskMonitorable(next.phase)) taskGeneration.current += 1;
         const staleAfter =
           status.stage === "downloading"
             ? 120_000
@@ -313,7 +332,7 @@ export function UpdateStateProvider({
         const visibleNext = noRecentProgress
           ? {
               ...next,
-              phase: "reconnecting" as const,
+              phase: "verifying" as const,
               message: "update_status_no_progress",
             }
           : next;
@@ -369,7 +388,8 @@ export function UpdateStateProvider({
   startMonitoringRef.current = startMonitoring;
 
   const refreshTask = useCallback(async (): Promise<TaskState> => {
-    const generation = taskGeneration.current;
+    stopMonitoring();
+    const generation = ++taskGeneration.current;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10_000);
     try {
@@ -403,12 +423,18 @@ export function UpdateStateProvider({
       return next;
     } catch {
       if (generation !== taskGeneration.current) return { phase: "verifying" };
+      const previous = taskRef.current;
+      const terminal =
+        previous.lastTrustedStatus && !isUpdateTaskMonitorable(previous.phase);
       setTask((previous) => ({
         ...previous,
-        phase: previous.lastTrustedStatus ? "reconnecting" : "verifying",
-        message: "update_status_reconnecting",
+        ...(previous.lastTrustedStatus &&
+        !isUpdateTaskMonitorable(previous.phase)
+          ? { error: "update_status_reconnecting" }
+          : { phase: "reconnecting", message: "update_status_reconnecting" }),
       }));
-      startMonitoring();
+      if (!terminal) startMonitoring();
+      if (terminal) return { ...previous, error: "update_status_reconnecting" };
       return {
         phase: "verifying",
         message: "update_status_reconnecting",
@@ -416,7 +442,7 @@ export function UpdateStateProvider({
     } finally {
       window.clearTimeout(timeout);
     }
-  }, [startMonitoring]);
+  }, [startMonitoring, stopMonitoring]);
   const refreshTaskRef = useRef(refreshTask);
 
   useEffect(() => {

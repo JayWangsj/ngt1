@@ -411,7 +411,7 @@ export function useCustomerWorkspace(
                     <Link
                       className={styles.order}
                       key={order.id}
-                      href={`/orders/${order.id}?returnTo=${encodeURIComponent(customerListUrl(query, initial))}`}
+                      href={`/orders/${order.id}?returnTo=${encodeURIComponent(customerListUrl(query, initial))}#top`}
                     >
                       <span>
                         <strong>{orderCode(order.code)}</strong>
