@@ -2548,7 +2548,7 @@ test("manages one quick service for held service orders and retail checkout", as
   await page
     .getByRole("link", { name: "Servizio rapido", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/orders\/new\?type=quick$/);
+  await expect(page).toHaveURL(/\/orders\/new\?type=quick&returnTo=/);
   await expect(
     page.getByRole("button", { name: "Servizio rapido", exact: true }),
   ).toHaveClass(/active/);
@@ -7061,6 +7061,8 @@ test("system update page checks a private release and shows real progress", asyn
           ? {
               reportId:
                 "NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+              reportPath:
+                "C:\\Users\\Test\\Documents\\NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
             }
           : { opened: true },
     });
@@ -7095,12 +7097,15 @@ test("system update page checks a private release and shows real progress", asyn
       exact: true,
     })
     .click();
-  await expect(
-    releaseCard
-      .getByRole("status")
-      .filter({ hasText: "NGTManager-diagnostics-20261204T010000Z-" }),
-  ).toContainText("NGTManager-diagnostics-20261204T010000Z-");
-  await releaseCard.getByRole("button", { name: "Apri cartella" }).click();
+  const reportDialog = page.getByRole("dialog", {
+    name: "Esporta rapporto diagnostico",
+    exact: true,
+  });
+  await expect(reportDialog.getByRole("status")).toContainText("salvato");
+  await expect(reportDialog).toContainText(
+    "C:\\Users\\Test\\Documents\\NGTManager-diagnostics-20261204T010000Z-00000000-0000-4000-8000-000000000001.txt",
+  );
+  await reportDialog.getByRole("button", { name: "Apri cartella" }).click();
   await expect.poll(() => diagnosticActions).toEqual(["save", "reveal"]);
 });
 test("system update keeps the check action visible when an old run completed", async ({
