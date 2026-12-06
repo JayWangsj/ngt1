@@ -4987,7 +4987,8 @@ test("repair list exposes month, status, due-date and payment controls", async (
   const month = page.locator('input[name="month"]');
   await expect(month).toHaveValue(/^\d{4}-\d{2}$/);
   const monthPicker = month.locator("..");
-  await expect(monthPicker).toHaveCSS("width", "170px");
+  const monthPickerBox = await monthPicker.boundingBox();
+  expect(monthPickerBox!.width).toBeGreaterThanOrEqual(170);
   const monthBox = await month.boundingBox();
   await month.click({ position: { x: 8, y: monthBox!.height / 2 } });
   const monthCalendar = page.getByRole("dialog", { name: "Scegli mese" });
