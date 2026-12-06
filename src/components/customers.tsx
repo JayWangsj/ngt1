@@ -36,7 +36,7 @@ export type CustomerDevice = {
   category: string;
   brand: string;
   model: string;
-  imei: string | null;
+  imei?: string | null;
 };
 export function customerListUrl(query: string) {
   return query ? `/customers?q=${encodeURIComponent(query)}` : "/customers";
@@ -139,6 +139,7 @@ export function CustomerDeviceCard({
   onSelect,
   onEdit,
   onDelete,
+  hideImei = false,
 }: {
   device: CustomerDevice;
   selected?: boolean;
@@ -146,6 +147,7 @@ export function CustomerDeviceCard({
   onSelect?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
+  hideImei?: boolean;
 }) {
   const it = useMessages();
   const selectable = onToggle ?? onSelect;
@@ -172,7 +174,7 @@ export function CustomerDeviceCard({
         </strong>
         <small>
           {device.category}
-          {device.imei ? ` · ${it.imei}: ${device.imei}` : ""}
+          {!hideImei && device.imei ? ` · ${it.imei}: ${device.imei}` : ""}
         </small>
       </div>
       {(onEdit || onDelete) && (
@@ -554,6 +556,7 @@ export function CustomerDevices({
                 key={device.id}
               >
                 <DeviceForm
+                  hideImei
                   device={device}
                   onCancel={() => setEditingId("")}
                   onSuccess={() => setEditingId("")}
@@ -563,6 +566,7 @@ export function CustomerDevices({
               <CustomerDeviceCard
                 key={device.id}
                 device={device}
+                hideImei
                 onEdit={readOnly ? undefined : () => setEditingId(device.id)}
                 onDelete={readOnly ? undefined : () => setDeleting(device)}
               />
@@ -586,6 +590,7 @@ export function CustomerDevices({
       {creating && (
         <FormDialog title={it.newDevice} onClose={() => setCreating(false)}>
           <DeviceForm
+            hideImei
             customerId={customerId}
             onCancel={() => setCreating(false)}
             onSuccess={() => setCreating(false)}

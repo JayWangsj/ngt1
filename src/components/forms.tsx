@@ -5621,16 +5621,18 @@ export function DeviceForm({
   customerId,
   onSuccess,
   onCancel,
+  hideImei = false,
 }: {
   onSuccess?: () => void;
   onCancel?: () => void;
   customerId?: string;
+  hideImei?: boolean;
   device?: {
     id: string;
     category: string;
     brand: string;
     model: string;
-    imei: string | null;
+    imei?: string | null;
   };
 }) {
   const it = useMessages();
@@ -5694,9 +5696,11 @@ export function DeviceForm({
         readOnly={!brand}
         required
       />
-      <Field label={it.imei}>
-        <input name="imei" defaultValue={device?.imei ?? ""} maxLength={30} />
-      </Field>
+      {!hideImei && (
+        <Field label={it.imei}>
+          <input name="imei" defaultValue={device?.imei ?? ""} maxLength={30} />
+        </Field>
+      )}
     </ActionForm>
   );
 }
