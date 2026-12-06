@@ -5,7 +5,7 @@ import { OrderTable } from "./common";
 import { CustomerDevices, CustomerSummary } from "./customers";
 import { CustomerDetailDialog } from "./customer-detail-dialog";
 import { getMessages } from "@/lib/i18n-server";
-import { customerListUrl } from "@/lib/customer-initials";
+import { customerDetailUrl, customerListUrl } from "@/lib/customer-initials";
 import { Button } from "./ui/button";
 import backButtonStyles from "./ui/back-button.module.css";
 
@@ -71,7 +71,16 @@ export async function CustomerDetail({
       )}
       <h2 className="spaced">{it.customerHistory}</h2>
       <section className="panel table-panel">
-        <OrderTable orders={orders} hideCustomer compact />
+        <OrderTable
+          orders={orders}
+          hideCustomer
+          compact
+          returnTo={
+            dialog
+              ? returnTo
+              : customerDetailUrl(id, query, initial, historyOnly)
+          }
+        />
       </section>
     </>
   );

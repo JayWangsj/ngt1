@@ -50,6 +50,7 @@ import { it as italianMessages } from "@/messages/it";
 import { priceRuleViews } from "@/lib/price-rule-view";
 import { Button } from "@/components/ui/button";
 import quickServiceDetailListStyles from "@/components/quick-service-detail-list.module.css";
+import { orderReturnTarget } from "@/lib/order-return";
 
 type TimelineEvent = {
   id: string;
@@ -77,12 +78,9 @@ export default async function Detail({
   const actor = await requireActor();
   const today = await getBusinessDay();
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const requestedReturnTo = query.returnTo ?? "";
-  const returnTo =
-    requestedReturnTo === "/orders" || requestedReturnTo.startsWith("/orders?")
-      ? requestedReturnTo
-      : "/orders";
-  const backHref = `${returnTo}#order-${id}`;
+  const returnTarget = orderReturnTarget(query.returnTo, id);
+  const backHref = returnTarget.href;
+  const backLabel = returnTarget.customer ? it.nav.customers : it.nav.orders;
   const [order, audits, inventoryMovementCount] = await Promise.all([
     db.workOrder.findUnique({ where: { id }, include: orderInclude }),
     db.auditLog.findMany({
@@ -344,7 +342,11 @@ export default async function Detail({
   if (order.type === "QUICK_SERVICE")
     return (
       <div className="order-detail-page">
-        <BackButton href={backHref} label={it.nav.orders} />
+        <BackButton
+          href={backHref}
+          label={backLabel}
+          native={returnTarget.customer}
+        />
         <PageHeader
           title={orderCode(order.code)}
           description={`${it.orderTypes.QUICK_SERVICE} · ${order.device.customer.name}`}
@@ -681,7 +683,11 @@ export default async function Detail({
 
   return (
     <div className="order-detail-page">
-      <BackButton href={backHref} label={it.nav.orders} />
+      <BackButton
+        href={backHref}
+        label={backLabel}
+        native={returnTarget.customer}
+      />
       <PageHeader
         title={orderCode(order.code)}
         description={`${order.device.brand} ${order.device.model} · ${order.device.customer.name}`}

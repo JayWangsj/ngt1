@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
-import { customerDetailUrl } from "@/lib/customer-initials";
+import { customerDetailUrl, customerListUrl } from "@/lib/customer-initials";
 import { customerAction } from "@/app/actions";
 import type { CustomerDetailData } from "@/lib/customer-detail";
 import { normalizePhone, orderCode } from "@/lib/domain";
@@ -411,7 +411,7 @@ export function useCustomerWorkspace(
                     <Link
                       className={styles.order}
                       key={order.id}
-                      href={`/orders/${order.id}`}
+                      href={`/orders/${order.id}?returnTo=${encodeURIComponent(customerListUrl(query, initial))}`}
                     >
                       <span>
                         <strong>{orderCode(order.code)}</strong>
