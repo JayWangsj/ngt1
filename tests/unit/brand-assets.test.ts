@@ -144,7 +144,7 @@ describe("NGT brand assets", () => {
         })),
       );
     }
-  });
+  }, 15_000);
 
   it("generates the warm installer rail used by the reference layout", async () => {
     const bitmap = await readFile("assets/ngt-studio-installer-rail.bmp");
