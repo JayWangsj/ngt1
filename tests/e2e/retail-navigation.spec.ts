@@ -10,6 +10,7 @@ test.beforeEach(async ({ page }) => {
   for (const [name, category, favorite] of [
     ["Nav Audio", "Audio", false],
     ["Nav Preferito", longCategory, true],
+    ["Nav Cavo", "Cavi e alimentazione", false],
   ] as const)
     await db.product.create({
       data: {
@@ -118,4 +119,48 @@ test("retail navigation and cards fit desktop, widened sidebars and small screen
   await expect(
     page.locator(".retail-product-grid .retail-product-card"),
   ).toHaveCount(1);
+});
+
+test("selecting a category does not rewrap its name or move the following rows", async ({
+  page,
+}) => {
+  await page.goto("/retail");
+  const nav = page.getByRole("navigation", { name: "Categorie di vendita" });
+  const category = nav.getByRole("button", {
+    name: "Cavi e alimentazione",
+    exact: true,
+  });
+  await category.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const context = document.createElement("canvas").getContext("2d")!;
+    const measure = (weight: number) => {
+      context.font = `${weight} ${style.fontSize} ${style.fontFamily}`;
+      return context.measureText(element.textContent!).width;
+    };
+    // Exercise a label near its wrapping threshold, independently of the OS font.
+    (element as HTMLElement).style.width =
+      `${Math.ceil((measure(500) + measure(600)) / 2) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)}px`;
+  });
+  const before = await category.evaluate((element) => ({
+    height: element.getBoundingClientRect().height,
+    next: element.nextElementSibling!.getBoundingClientRect().top,
+    weight: getComputedStyle(element).fontWeight,
+  }));
+  await category.click();
+  await expect(category).toHaveAttribute("aria-pressed", "true");
+  await expect(category).toHaveCSS("font-weight", before.weight);
+  await expect
+    .poll(() =>
+      category.evaluate((element) => element.getBoundingClientRect().height),
+    )
+    .toBe(before.height);
+  await expect
+    .poll(() =>
+      category.evaluate(
+        (element) => element.nextElementSibling!.getBoundingClientRect().top,
+      ),
+    )
+    .toBe(before.next);
+  await nav.getByRole("button", { name: "Tutti", exact: true }).click();
+  await expect(category).toHaveCSS("font-weight", before.weight);
 });

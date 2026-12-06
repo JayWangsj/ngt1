@@ -40,7 +40,7 @@
 .button.active {
   background: #ffed9b;
   color: #574200;
-  font-weight: 600;
+  font-weight: 500;
   box-shadow: inset 2px 0 #e0ac00;
 }
 .button:hover,
