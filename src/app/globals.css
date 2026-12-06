@@ -1673,6 +1673,11 @@ td small {
 .orders-page .order-quick-views {
   margin-top: 16px;
 }
+.orders-page {
+  container-name: orders-page;
+  container-type: inline-size;
+  min-width: 0;
+}
 .orders-page .order-filters {
   display: grid;
   grid-template-columns:
@@ -1688,6 +1693,17 @@ td small {
 .orders-page .order-table th,
 .orders-page .order-table td {
   padding-block: 12px;
+}
+@container orders-page (max-width: 1200px) {
+  .orders-page .order-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .orders-page .order-filters > .grow {
+    grid-column: span 2;
+  }
+  .orders-page .order-filters > .order-month-filter {
+    grid-column: 3;
+  }
 }
 .order-date-scope-toggle {
   min-height: 41px;
@@ -7405,15 +7421,6 @@ summary.record-icon::-webkit-details-marker {
   color: var(--muted);
 }
 @media (max-width: 1200px) {
-  .orders-page .order-filters {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .orders-page .order-filters > .grow {
-    grid-column: span 2;
-  }
-  .orders-page .order-filters > .order-month-filter {
-    grid-column: 3;
-  }
   .inventory-movements {
     position: static;
   }

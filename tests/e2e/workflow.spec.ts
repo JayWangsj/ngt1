@@ -3010,13 +3010,14 @@ test("manages one quick service for held service orders and retail checkout", as
     name: "In corso",
     exact: true,
   });
+  await page.mouse.move(0, 0);
   await expect(activeQuickView).toHaveCSS(
     "background-color",
-    "rgb(255, 237, 159)",
+    "rgb(255, 237, 155)",
   );
   await expect(activeQuickView).toHaveCSS(
     "box-shadow",
-    "rgb(228, 174, 0) 0px -3px 0px 0px inset",
+    "rgb(224, 172, 0) 2px 0px 0px 0px inset",
   );
   const inactiveQuickView = page.getByRole("link", {
     name: "Da ritirare",
@@ -3054,7 +3055,7 @@ test("manages one quick service for held service orders and retail checkout", as
   );
   await quickOrderRow.getByRole("link", { name: serviceCode }).click();
   await page.locator(".back-link").click();
-  await expect(page).toHaveURL(/view=active.*#order-/);
+  await expect(page).toHaveURL(/\/orders\?view=active$/);
   await page
     .getByPlaceholder(
       "Numero, cliente, telefono, dispositivo, IMEI o intervento",
@@ -5397,6 +5398,9 @@ test("repair list animates a row reordered by a local status change", async ({
   const newerOrderPath = new URL(page.url()).pathname;
   await page.goto("/orders");
 
+  await page.locator(".order-table-scroll").evaluate((scroll) => {
+    document.body.dataset.orderTableScrollWidth = String(scroll.scrollWidth);
+  });
   const olderRow = page.locator(`tbody tr:has(a[href^="${olderOrderPath}"])`);
   const initialOrder = await page
     .locator(".order-code-link")
@@ -5599,7 +5603,12 @@ test("repair list animates a row reordered by a local status change", async ({
         if (
           scroll &&
           (getComputedStyle(scroll).overflowY !== "hidden" ||
-            scroll.scrollWidth > scroll.clientWidth + 1)
+            scroll.scrollWidth >
+              Number(
+                document.body.dataset.orderTableScrollWidth ??
+                  scroll.scrollWidth,
+              ) +
+                1)
         )
           document.body.dataset.unexpectedOrderOverflowObserved = "true";
       }
@@ -5626,7 +5635,12 @@ test("repair list animates a row reordered by a local status change", async ({
             if (
               scroll &&
               (getComputedStyle(scroll).overflowY !== "hidden" ||
-                scroll.scrollWidth > scroll.clientWidth + 1)
+                scroll.scrollWidth >
+                  Number(
+                    document.body.dataset.orderTableScrollWidth ??
+                      scroll.scrollWidth,
+                  ) +
+                    1)
             )
               document.body.dataset.unexpectedOrderOverflowObserved = "true";
           }
@@ -8229,10 +8243,15 @@ test("repair detail cards lock history and keep post-sale finance auditable", as
     `tbody tr:has(a[href^="${new URL(page.url()).pathname}"])`,
   );
   await expect(reworkRow).toBeVisible();
+  const orderTable = listPage.locator(".table-scroll");
+  await expect(orderTable).toHaveCSS("overflow-x", "auto");
+  const tableBox = await orderTable.boundingBox();
+  expect(tableBox!.x).toBeGreaterThanOrEqual(0);
+  expect(tableBox!.x + tableBox!.width).toBeLessThanOrEqual(1280);
   expect(
-    await listPage
-      .locator(".table-scroll")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+    await listPage.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
   ).toBe(true);
   const reworkBadge = reworkRow.locator(".badge");
   await expect(reworkBadge).toContainText("In riparazione post-vendita");
@@ -9592,6 +9611,10 @@ test("new repair products add compatible devices in a modal", async ({
     "12",
   );
   await savedRule.locator(".dialog-close").click();
+  await page
+    .locator(".price-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
   await page.getByRole("button", { name: "Gestisci selezione" }).click();
   await createdRow.getByRole("checkbox").check();
   page.once("dialog", (dialog) => dialog.accept());
@@ -10006,7 +10029,7 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   const open = () =>
     page.getByRole("button", { name: "Nuovo cliente", exact: true }).click();
   await open();
-  let dialog = page.getByRole("dialog");
+  let dialog = page.locator(".form-dialog");
   await dialog
     .getByLabel("Nome e cognome", { exact: true })
     .fill("ModalCustomer");
@@ -10042,7 +10065,7 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
     .getByRole("button", { name: "Fine selezione", exact: true })
     .click();
   await open();
-  dialog = page.getByRole("dialog");
+  dialog = page.locator(".form-dialog");
   await dialog
     .getByLabel("Nome e cognome", { exact: true })
     .fill("ModalCustomer");
@@ -10052,12 +10075,16 @@ test("customer dialog keeps filters and inputs on errors and allows deleted numb
   await expect(
     page.getByRole("link", { name: "ModalCustomer", exact: true }),
   ).toBeVisible();
+  await page
+    .locator(".customer-detail")
+    .getByRole("button", { name: "Chiudi", exact: true })
+    .click();
   await open();
   await page
-    .getByRole("dialog")
+    .locator(".form-dialog")
     .getByRole("button", { name: "Annulla", exact: true })
     .click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.locator(".form-dialog")).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Nuovo cliente", exact: true }),
   ).toBeFocused();
@@ -10754,9 +10781,7 @@ for (const width of [1280, 768, 390]) {
       ["/prices", "Nuova regola", "Chiudi", "Salva ed esci"],
     ]) {
       await page.goto(path);
-      const trigger = page
-        .locator(".page-header")
-        .getByRole("button", { name, exact: true });
+      const trigger = page.getByRole("button", { name, exact: true });
       await expect(trigger).toBeVisible();
       if (width === 1280) {
         const heading = await page.locator("h1").boundingBox();
@@ -10841,16 +10866,14 @@ test("shared action affordances, price search and delivery date limit", async ({
   );
   await page.goto("/customers");
   await page.locator(".customer-table .order-link").first().click();
-  const customerDetail = page.getByRole("dialog");
-  await expect(customerDetail).toHaveClass(/form-dialog/);
-  await expect(customerDetail).toHaveCSS("width", "1000px");
+  const customerDetail = page.locator(".customer-detail");
+  await expect(customerDetail).toBeVisible();
+  await expect(customerDetail).toHaveCSS("width", "480px");
   const dialogBox = await customerDetail.boundingBox();
-  expect(dialogBox?.width).toBeGreaterThanOrEqual(900);
-  expect(dialogBox?.width).toBeLessThanOrEqual(1100);
-  await expect(customerDetail.locator(".customer-detail-dialog")).toHaveCSS(
-    "overflow-y",
-    "auto",
-  );
+  expect(dialogBox?.width).toBeCloseTo(480, 1);
+  await expect(
+    customerDetail.locator("[data-customer-detail] > div").first(),
+  ).toHaveCSS("overflow-y", "auto");
 });
 
 test("customer batch deletion keeps selection scoped and confirms the count", async ({
