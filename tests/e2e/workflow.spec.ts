@@ -4874,7 +4874,7 @@ test("keeps the new retail product entry first across filters and widths", async
     await page.screenshot({
       path: test.info().outputPath(`retail-entry-${width}.png`),
     });
-    for (const tab of await page.locator(".retail-tabs button").all()) {
+    for (const tab of await page.locator(".retail-navigation button").all()) {
       await tab.click();
       await expect(grid.locator(":scope > *").first()).toHaveClass(
         "retail-new-product",

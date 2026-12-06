@@ -353,6 +353,7 @@ export const it = {
     deleteSelected: "Elimina prodotti selezionati",
   },
   retail: {
+    categories: "Categorie di vendita",
     title: "Vendita rapida",
     description:
       "Registra una vendita al banco usando i prodotti reali del magazzino.",

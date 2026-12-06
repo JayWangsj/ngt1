@@ -262,6 +262,7 @@ export const zh: typeof it = {
     deleteSelected: "删除所选商品",
   },
   retail: {
+    categories: "零售分类",
     title: "零售工作台",
     description: "从统一商品库快速完成门店零售和收款。",
     sales: "销售记录",

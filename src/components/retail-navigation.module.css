@@ -1,0 +1,45 @@
+.catalog {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.products {
+  min-width: 0;
+}
+.navigation > button {
+  width: 100%;
+}
+.navigation svg {
+  flex-shrink: 0;
+}
+.layout :global(.retail-product-grid) {
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+}
+.layout :global(.retail-product-card) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1200px) {
+  .layout:global(.retail-layout) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .layout :global(.retail-cart) {
+    position: static;
+  }
+}
+@media (max-width: 600px) {
+  .catalog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .navigation > button {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 100%;
+  }
+}
