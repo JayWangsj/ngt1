@@ -885,10 +885,8 @@ try {
 
     $acceptanceStageStartedAt = [DateTime]::UtcNow
     Write-NgtAcceptanceProgress -Phase "online-update" -Stage "verifying-business-data" -StageStartedAt $acceptanceStageStartedAt -CompletedStages @($updateStatus.completedStages)
-    $completedWebStatus = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/system-update/status" -Headers @{ Referer = "http://127.0.0.1:3000/" } -TimeoutSec 60
-    if ($completedWebStatus.status -ne "complete" -or $completedWebStatus.updateId -ne $updateId -or $completedWebStatus.currentVersion -ne $ExpectedVersion) {
-      throw "The reconnected web status did not confirm the completed online update."
-    }
+    # The retained browser probe already confirmed completion through the web
+    # status endpoint. Do not mask a web cleanup failure with a native command.
     if (Test-Path -LiteralPath (Join-Path $installRoot "state\update.lock")) {
       throw "NGTManager left the online update lock after successful completion."
     }
