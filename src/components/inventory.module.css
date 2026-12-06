@@ -49,7 +49,7 @@
 }
 .workspace {
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr);
+  grid-template-columns: 180px minmax(0, 1fr);
   align-items: start;
   gap: 18px;
 }
@@ -74,29 +74,8 @@
   visibility: visible;
   transition-delay: 0s;
 }
-.navigation {
-  min-width: 0;
-  padding-right: 12px;
-  border-right: 1px solid var(--line);
-}
-.navigationButton {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.navigationButton:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
-}
-.navigationLevel {
-  margin-left: 10px;
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
-}
 .productList {
+  position: relative;
   min-width: 0;
 }
 .breadcrumb {
@@ -267,12 +246,6 @@
 @media (max-width: 600px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .navigation {
-    grid-row: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding: 0 0 12px;
   }
   .filters > :global(.business-select) {
     width: 100%;
@@ -638,4 +611,16 @@
 }
 .detailActions {
   justify-content: flex-end;
+}
+
+.loadingIndicator {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+  padding-left: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
 }

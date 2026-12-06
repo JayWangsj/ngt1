@@ -274,6 +274,11 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
   await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
     .fill(`${prefix} 01`);
+  await expect(page.locator("[data-inventory-list]")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(page.locator(".inventory-table tbody tr")).toHaveCount(1);
   await page.locator(".inventory-table tbody tr").getByRole("button").click();
   const detail = page.locator(".inventory-detail");
   const stock = detail.getByRole("spinbutton", {
@@ -300,6 +305,7 @@ test("inventory detail reuses stock, compatibility and unlimited-stock editors a
     await page
       .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
       .fill(`${prefix} 01`);
+    await expect(page.locator(".inventory-table tbody tr")).toHaveCount(1);
     await page.locator(".inventory-table tbody tr").getByRole("button").click();
     await expect(stock).toHaveValue("17");
     let saveRequests = 0;
@@ -484,6 +490,10 @@ test("inventory blank clicks confirm unsaved edits while detail controls and dia
   await page
     .getByLabel("Cerca prodotto, ricambio, marca o modello", { exact: true })
     .fill(prefix + " 01");
+  await expect(page.locator("[data-inventory-list]")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
   const button = page.locator(".inventory-table tbody tr").getByRole("button");
   await button.click();
   const detail = page.locator(".inventory-detail");

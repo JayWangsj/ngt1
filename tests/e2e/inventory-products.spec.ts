@@ -621,3 +621,121 @@ test("inventory compatibility keeps its dialog and changes after a failed networ
   ).toBe(0);
   await expect(detail).toBeVisible();
 });
+
+test("inventory keeps its existing table mounted while navigation loads", async ({
+  page,
+}) => {
+  await page.goto("/inventory");
+  const table = page.locator(".inventory-table");
+  await expect(table).toBeVisible();
+  const original = await table.elementHandle();
+  const height = (await table.boundingBox())!.height;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let received!: () => void;
+  const started = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  await page.route("**/api/inventory/products?**", async (route) => {
+    received();
+    await gate;
+    await route.continue();
+  });
+  await page
+    .getByRole("navigation", { name: "Marca / tipo dispositivo / modello" })
+    .getByRole("button", { name: "Apple", exact: true })
+    .click();
+  await started;
+  try {
+    await expect(table).toBeVisible();
+    expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+    expect((await table.boundingBox())!.height).toBe(height);
+    await expect(page.locator("[data-inventory-list]")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    await expect(table.locator("..")).toHaveAttribute("inert", "");
+  } finally {
+    release();
+  }
+  await expect(page.locator("[data-inventory-list]")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(rows(page)).toHaveCount(12);
+  expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+});
+
+test("inventory navigation shares icons and folds without changing the selected scope", async ({
+  page,
+  baseURL,
+}) => {
+  await db.productCompatibility.updateMany({
+    where: { productId: "inventory-page-00000" },
+    data: { brand: "Custom Brand" },
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/inventory/products?")) requests.push(r.url());
+  });
+  await page.goto("/inventory");
+  const nav = page.getByRole("navigation", {
+    name: "Marca / tipo dispositivo / modello",
+  });
+  const root = nav.getByRole("button", {
+    name: "Tutti i ricambi",
+    exact: true,
+  });
+  await expect(root).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Ricambi", exact: true }),
+  ).toBeVisible();
+  await nav.getByRole("button", { name: /^Apple:/ }).click();
+  await expect(root).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    nav
+      .getByRole("button", { name: "Apple", exact: true })
+      .locator('svg[data-brand-icon="logo"]'),
+  ).toBeVisible();
+  const custom = nav.getByRole("button", { name: /^Custom Brand:/ });
+  const id = await custom.getAttribute("aria-controls");
+  expect(id).not.toMatch(/\s/);
+  expect(
+    await page.evaluate((id) => Boolean(document.getElementById(id!)), id),
+  ).toBe(true);
+  await root.click();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(requests).toHaveLength(0);
+  await nav.getByRole("button", { name: "Apple", exact: true }).click();
+  await expect(page.locator("[data-inventory-list]")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  const count = requests.length;
+  await nav.getByRole("button", { name: "Apple", exact: true }).click();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(requests).toHaveLength(count);
+  await page
+    .context()
+    .addCookies([{ name: "ngt-locale", value: "zh", url: baseURL! }]);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "全部配件", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "维修配件", exact: true }),
+  ).toBeVisible();
+});

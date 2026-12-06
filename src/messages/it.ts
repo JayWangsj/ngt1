@@ -272,6 +272,7 @@ export const it = {
     search: "Cerca prodotto, ricambio, marca o modello",
     allCategories: "Tutte le categorie",
     allUsages: "Tutti gli utilizzi",
+    allParts: "Tutti i ricambi",
     repairParts: "Ricambi",
     retailProducts: "Prodotti e accessori retail",
     deviceNavigation: "Marca / tipo dispositivo / modello",

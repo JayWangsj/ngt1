@@ -186,6 +186,7 @@ export const zh: typeof it = {
     search: "搜索商品、配件名称、品牌或型号",
     allCategories: "全部分类",
     allUsages: "全部用途",
+    allParts: "全部配件",
     repairParts: "维修配件",
     retailProducts: "零售商品与配件",
     deviceNavigation: "品牌 / 设备类型 / 型号",

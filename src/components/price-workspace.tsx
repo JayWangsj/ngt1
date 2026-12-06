@@ -8,19 +8,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { deleteRulesAction, updatePriceRuleFieldsAction } from "@/app/actions";
 import { categories, type Category } from "@/lib/catalog";
 import { cents, money } from "@/lib/domain";
 import { groupPriceRules, pricePath } from "@/lib/options";
 import { focusWithoutScrolling } from "@/lib/comfortable-scroll";
-import {
-  FormDialog,
-  PriceBrandMark,
-  PriceRuleOptions,
-  RuleForm,
-  type RuleView,
-} from "./forms";
+import { FormDialog, PriceRuleOptions, RuleForm, type RuleView } from "./forms";
 import { useDetailDraftGuard } from "./detail-draft-guard";
 import { useLanguage, useMessages } from "./language";
 import { BatchControls } from "./ui/batch-controls";
@@ -28,6 +22,8 @@ import { Button } from "./ui/button";
 import { DialogCloseButton } from "./ui/dialog-close-button";
 import styles from "./price-workspace.module.css";
 import controls from "./price-list-controls.module.css";
+import { DeviceNavigationRow, navigationPanelId } from "./device-navigation";
+import navigationStyles from "./device-navigation.module.css";
 
 type RepairProduct = {
   id: string;
@@ -293,44 +289,27 @@ export function PriceList({
     brand?: string,
   ) {
     const affected = ids.filter((id) => visibleIds.includes(id));
-    const open = expanded.includes(key);
     return (
-      <div className={styles.navigationRow}>
-        {batchMode && (
-          <GroupCheckbox
-            label={`${it.selectOption} ${label}`}
-            ids={affected}
-            selected={selected}
-            disabled={busy || !affected.length}
-            onChange={updateSelection}
-          />
-        )}
-        {expandable && (
-          <button
-            type="button"
-            className={styles.chevron}
-            aria-label={`${it.priceWorkspace.navigation}: ${label}`}
-            aria-expanded={open}
-            aria-controls={`price-group-${key}`}
-            onClick={() => toggle(key)}
-          >
-            <ChevronRight
-              size={15}
-              style={{ transform: open ? "rotate(90deg)" : undefined }}
+      <DeviceNavigationRow
+        label={label}
+        active={!searching && pricePath(...path) === key}
+        brand={brand}
+        expanded={expandable ? expanded.includes(key) : undefined}
+        groupId={expandable ? navigationPanelId(key) : undefined}
+        onToggle={expandable ? () => toggle(key) : undefined}
+        onSelect={() => navigate(next, expandable ? key : undefined)}
+        selection={
+          batchMode ? (
+            <GroupCheckbox
+              label={it.selectOption + " " + label}
+              ids={affected}
+              selected={selected}
+              disabled={busy || !affected.length}
+              onChange={updateSelection}
             />
-          </button>
-        )}
-        <button
-          type="button"
-          className={`${styles.navigationButton}${!searching && pricePath(...path) === key ? ` ${styles.active}` : ""}`}
-          aria-pressed={!searching && pricePath(...path) === key}
-          aria-label={label}
-          onClick={() => navigate(next, expandable ? key : undefined)}
-        >
-          {brand && <PriceBrandMark brand={brand} />}
-          <span>{label}</span>
-        </button>
-      </div>
+          ) : undefined
+        }
+      />
     );
   }
   async function remove() {
@@ -437,7 +416,7 @@ export function PriceList({
       )}
       <div className={styles.workspace}>
         <nav
-          className={styles.navigation}
+          className={navigationStyles.navigation}
           aria-label={it.priceWorkspace.navigation}
         >
           {navigation(pricePath(), it.priceWorkspace.all, [], visibleIds)}
@@ -456,9 +435,9 @@ export function PriceList({
                 brand.brand,
               )}
               <div
-                id={`price-group-${brand.key}`}
+                id={navigationPanelId(brand.key)}
                 hidden={!expanded.includes(brand.key)}
-                className={styles.navigationLevel}
+                className={navigationStyles.level}
               >
                 {brand.categories.map((category) => (
                   <div key={category.key}>
@@ -472,9 +451,9 @@ export function PriceList({
                       true,
                     )}
                     <div
-                      id={`price-group-${category.key}`}
+                      id={navigationPanelId(category.key)}
                       hidden={!expanded.includes(category.key)}
-                      className={styles.navigationLevel}
+                      className={navigationStyles.level}
                     >
                       {category.models.map((model) => (
                         <div key={model.key}>
