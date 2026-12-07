@@ -401,33 +401,31 @@ export async function runManagerCommand(installRoot: string, args: string[]) {
             ? "invalid command result"
             : tail || "missing command result";
       }
-      try {
-        attempt.updatedAt = new Date().toISOString();
-        attempt.elapsedMs = Date.now() - started;
-        if (!error && result.startsWith("SUCCESS\n")) {
-          attempt.outcome = "succeeded";
-          await persist();
-          resolve(result.slice(8).trim());
-          return;
-        }
-        attempt.outcome = "failed";
-        attempt.errorCode = managerFailureCode(result, error);
-        attempt.exitCode = error?.code
-          ? String(error.code).slice(0, 32)
-          : undefined;
+      // Remove the result before settling so callers cannot race with cleanup.
+      await unlink(resultPath).catch(() => undefined);
+      attempt.updatedAt = new Date().toISOString();
+      attempt.elapsedMs = Date.now() - started;
+      if (!error && result.startsWith("SUCCESS\n")) {
+        attempt.outcome = "succeeded";
         await persist();
-        emitApplicationDiagnostic({
-          diagnosticId,
-          component: "application",
-          severity: "error",
-          eventCode: "system_update.command.failed",
-          phase: "preflight",
-          errorCode: attempt.errorCode!,
-        });
-        reject(new ManagerCommandError(attempt));
-      } finally {
-        await unlink(resultPath).catch(() => undefined);
+        resolve(result.slice(8).trim());
+        return;
       }
+      attempt.outcome = "failed";
+      attempt.errorCode = managerFailureCode(result, error);
+      attempt.exitCode = error?.code
+        ? String(error.code).slice(0, 32)
+        : undefined;
+      await persist();
+      emitApplicationDiagnostic({
+        diagnosticId,
+        component: "application",
+        severity: "error",
+        eventCode: "system_update.command.failed",
+        phase: "preflight",
+        errorCode: attempt.errorCode!,
+      });
+      reject(new ManagerCommandError(attempt));
     };
     const timer = setTimeout(() => {
       child.kill();
