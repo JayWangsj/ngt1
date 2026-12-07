@@ -1440,8 +1440,9 @@ var
   Started: Boolean;
 begin
   Result := '';
-  DiagnosticPath := ExpandConstant('{userdocs}\NGTManager-diagnostics-' + AttemptId + '.txt');
+  DiagnosticPath := ExpandConstant('{userdocs}\NGTManager\diagnostics\NGTManager-diagnostics-' + AttemptId + '.txt');
   if FileExists(DiagnosticPath) or (not FileExists(ManagerPath)) then exit;
+  if not ForceDirectories(ExtractFileDir(DiagnosticPath)) then exit;
   Started := Exec(ManagerPath, 'diagnose-export "' + DiagnosticPath + '" "' +
     ExpandConstant('{log}') + '"',
     ExtractFileDir(ManagerPath), SW_HIDE, ewWaitUntilTerminated, ResultCode);
