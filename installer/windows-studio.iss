@@ -648,7 +648,7 @@ end;
 
 procedure RenderBrandProgress;
 var
-  AvailableWidth, SegmentWidth, FillLeft, FillWidth: Integer;
+  AvailableWidth, SegmentWidth, TravelWidth, FillLeft, FillWidth: Integer;
 begin
   if (BrandProgressTrack = nil) or (BrandProgressFill = nil) then exit;
   AvailableWidth := BrandProgressTrack.ClientWidth;
@@ -664,8 +664,13 @@ begin
       if SegmentWidth < ScaleX(48) then SegmentWidth := ScaleX(48);
       if SegmentWidth > AvailableWidth then SegmentWidth := AvailableWidth;
       FillWidth := SegmentWidth;
-      FillLeft := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod
-        (AvailableWidth + SegmentWidth) - SegmentWidth;
+      TravelWidth := AvailableWidth - SegmentWidth;
+      if TravelWidth > 0 then
+      begin
+        FillLeft := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod
+          (TravelWidth * 2);
+        if FillLeft > TravelWidth then FillLeft := TravelWidth * 2 - FillLeft;
+      end;
     end;
   end;
   if (BrandProgressFill.Width <> FillWidth) or

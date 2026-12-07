@@ -55,7 +55,7 @@ end;
 procedure CheckProgressTransitions;
 var
   Tick: Int64;
-  WidthBefore, PositionBefore: Integer;
+  WidthBefore, PositionBefore, Sample: Integer;
 begin
   ActiveBrandPage := wpReady;
   ResetBrandProgress;
@@ -64,8 +64,8 @@ begin
   CheckProgressPixels(False);
   ActiveBrandPage := wpInstalling;
   ResetBrandProgress;
-  CheckUi(not BrandProgressFill.Visible, 'Installation begins with a fixed progress block');
-  CheckProgressPixels(False);
+  CheckUi(BrandProgressFill.Visible, 'Installation activity begins with a blank track');
+  CheckProgressPixels(True);
   CurInstallProgressChanged(0, 100);
   CheckUi(BrandProgressDeterminate and (BrandProgressPosition = 0) and
     (not BrandProgressFill.Visible), 'First zero callback exposes a progress block');
@@ -75,7 +75,16 @@ begin
   CurInstallProgressChanged(10, 100);
   CheckUi(BrandProgressPosition = 250, 'Extraction moves backwards');
   SetBrandProgressActive;
-  CheckUi(not BrandProgressFill.Visible, 'Mode switch exposes the old determinate fill');
+  CheckUi(BrandProgressFill.Visible and (BrandProgressFill.Width = BrandProgressTrack.ClientWidth div 4),
+    'Mode switch must show the activity segment');
+  for Sample := 0 to 200 do
+  begin
+    BrandProgressAnimationTick := GetTickCount64 - Sample * 60;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Visible and (BrandProgressFill.Left >= 0) and
+      (BrandProgressFill.Left + BrandProgressFill.Width <= BrandProgressTrack.ClientWidth),
+      'Activity segment disappears or leaves the track during repeated cycles');
+  end;
   BrandProgressAnimationTick := GetTickCount64 - 600;
   Tick := BrandProgressAnimationTick;
   AnimateBrandProgress;
