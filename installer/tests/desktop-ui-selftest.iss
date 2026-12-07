@@ -52,6 +52,40 @@ begin
   end;
 end;
 
+procedure CheckExtractionMetrics;
+var
+  SavedAttemptTick, SavedExtractionTick: Int64;
+  SavedCount: Integer;
+  SavedPhase: String;
+begin
+  SavedAttemptTick := AttemptStartTick;
+  SavedExtractionTick := ExtractionStartTick;
+  SavedCount := ExtractedFileCount;
+  SavedPhase := CurrentPhase;
+  ActiveBrandPage := wpInstalling;
+  ResetBrandProgress;
+  AttemptStartTick := GetTickCount64 - 12000;
+  ExtractionStartTick := GetTickCount64 - 7000;
+  ExtractedFileCount := 0;
+  CurrentPhase := 'package_extraction';
+  RecordExtractedFile;
+  RecordExtractedFile;
+  CurInstallProgressChanged(1, 100);
+  CheckUi(InstallFilesValue.Caption = '2', 'Extraction does not count completed files');
+  CheckUi(InstallTotalValue.Caption = '00:12', 'Extraction total elapsed time is frozen');
+  CheckUi(InstallPhaseValue.Caption = '00:07', 'Extraction phase elapsed time is frozen');
+  AttemptStartTick := GetTickCount64 - 15000;
+  ExtractionStartTick := GetTickCount64 - 10000;
+  CurInstallProgressChanged(2, 100);
+  CheckUi(InstallFilesValue.Caption = '2', 'Progress callback invents an extracted file count');
+  CheckUi(InstallTotalValue.Caption = '00:15', 'Extraction callback does not refresh elapsed time');
+  CheckUi(InstallPhaseValue.Caption = '00:10', 'Extraction callback does not refresh phase time');
+  AttemptStartTick := SavedAttemptTick;
+  ExtractionStartTick := SavedExtractionTick;
+  ExtractedFileCount := SavedCount;
+  CurrentPhase := SavedPhase;
+end;
+
 procedure CheckProgressTransitions;
 var
   Tick: Int64;
@@ -295,6 +329,7 @@ begin
       (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
       'Initial progress exposes an unmeasured fill before the first extraction callback');
     ActiveBrandPage := wpInstalling;
+    CheckExtractionMetrics;
     for Pass := 1 to 3 do CheckProgressTransitions;
     ExpectedLanguage := ExpandConstant('{param:UiExpectedLanguage|}');
     if ExpectedLanguage = '' then

@@ -66,7 +66,7 @@ Source: "{#RailBitmapPath}"; Flags: dontcopy
 Source: "..\assets\ngt-studio-installer-white.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-stage-*.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-metric-*.bmp"; Flags: dontcopy
-Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Excludes: "\studio-release.json"; Flags: deleteafterinstall ignoreversion recursesubdirs createallsubdirs
+Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Excludes: "\studio-release.json"; Flags: deleteafterinstall ignoreversion recursesubdirs createallsubdirs; AfterInstall: RecordExtractedFile
 Source: "{#PackageDirectory}\studio-release.json"; DestDir: "{tmp}\ngt-package"; Flags: deleteafterinstall ignoreversion; AfterInstall: InstallExtractedPackage
 
 [Icons]
@@ -130,6 +130,8 @@ var
   CancelRequested: Boolean;
   PrepareSucceeded: Boolean;
   AttemptStartTick: Int64;
+  ExtractionStartTick: Int64;
+  ExtractedFileCount: Integer;
   PostInstallReached: Boolean;
   CancelWithoutPrompt: Boolean;
   InstallCard: TPanel;
@@ -1570,6 +1572,20 @@ begin
     ' --package-file-count {#PackageFileCount}';
 end;
 
+procedure UpdateExtractionMetrics;
+begin
+  InstallFilesValue.Caption := IntToStr(ExtractedFileCount);
+  InstallTotalValue.Caption := ElapsedText((GetTickCount64 - AttemptStartTick) div 1000);
+  InstallPhaseValue.Caption := ElapsedText((GetTickCount64 - ExtractionStartTick) div 1000);
+  UpdateCompactDetails;
+end;
+
+procedure RecordExtractedFile;
+begin
+  ExtractedFileCount := ExtractedFileCount + 1;
+  UpdateExtractionMetrics;
+end;
+
 procedure PrepareManagerRun;
 begin
   ResultPath := ExpandConstant('{tmp}\NGTManager-setup-result-' + AttemptId + '.txt');
@@ -1592,7 +1608,7 @@ begin
     'Preparing the files required for installation.');
   InstallWarningLabel.Visible := False;
   InstallFilesValue.Caption := '—';
-  InstallTotalValue.Caption := '00:00';
+  InstallTotalValue.Caption := ElapsedText((GetTickCount64 - AttemptStartTick) div 1000);
   InstallPhaseValue.Caption := '00:00';
   Log('NGTManager transaction started.');
   LastProgressLine := '';
@@ -1704,14 +1720,24 @@ end;
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
   if (not CoreRunning) and (not BrandProgressStopped) then
+  begin
     SetBrandProgress(CurProgress, MaxProgress);
+    if CurrentPhase = 'package_extraction' then UpdateExtractionMetrics;
+  end;
   ProcessWizardMessages;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
   ActiveBrandPage := CurPageID;
-  if CurPageID = wpInstalling then ResetBrandProgress;
+  if CurPageID = wpInstalling then
+  begin
+    ExtractionStartTick := GetTickCount64;
+    ExtractedFileCount := 0;
+    CurrentPhase := 'package_extraction';
+    UpdateExtractionMetrics;
+    ResetBrandProgress;
+  end;
   if OriginalWizardProc <> 0 then
   begin
     UseBrandButton(WizardForm.NextButton);
@@ -1748,6 +1774,7 @@ var
   WaitResult: DWORD;
   PidDeadline: Int64;
 begin
+  RecordExtractedFile;
   PrepareManagerRun;
   ManagerPath := ExpandConstant('{tmp}\ngt-package\tools\NGTManager.exe');
   ResultCode := -1;
