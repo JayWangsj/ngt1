@@ -1747,7 +1747,7 @@ pub fn export_diagnostics_with_installer_log(
                 let text = String::from_utf8_lossy(line);
                 let safe = sanitize_failure_detail(&text);
                 if !safe.is_empty() {
-                    if reasons.len() + safe.len() + 1 <= 32 * 1024 {
+                    if reasons.len() + safe.len() < 32 * 1024 {
                         reasons.push_str(&safe);
                         reasons.push('\n');
                     } else {
