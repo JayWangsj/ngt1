@@ -7791,7 +7791,7 @@ fn ensure_update_operation(
     if matching_online_update {
         return Ok(());
     }
-    if matches!(requested_operation, "install" | "repair")
+    if matches!(requested_operation, "install" | "repair" | "uninstall")
         && optional_update_value(&update_status_path(root))?
             .is_some_and(|status| status["status"] == "complete")
     {
@@ -12568,8 +12568,8 @@ mod tests {
     }
 
     #[test]
-    fn manual_install_releases_completed_update_only_after_existing_safety_checks() {
-        for operation in ["install", "repair"] {
+    fn manual_operations_release_completed_update_only_after_existing_safety_checks() {
+        for operation in ["install", "repair", "uninstall"] {
             let root = create_test_install("1.0.1");
             let id = "00000000-0000-4000-8000-000000000001";
             fs::write(
