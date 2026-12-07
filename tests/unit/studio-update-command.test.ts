@@ -1,15 +1,33 @@
 import { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { runManagerCommand } from "../../src/lib/studio-update";
 
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
   spawn: vi.fn(),
 }));
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return { ...actual, unlink: vi.fn(actual.unlink) };
+});
+beforeEach(async () => {
+  const actual =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(unlink).mockImplementation(actual.unlink);
+});
 const roots: string[] = [];
 afterEach(async () => {
   vi.resetAllMocks();
@@ -26,6 +44,23 @@ it.each([0, 1])(
     await mkdir(path.join(root, "tools"));
     await writeFile(path.join(root, "tools", "NGTManager.exe"), "fixture");
     let resultPath = "";
+    let releaseCleanup!: () => void;
+    let cleanupStarted!: () => void;
+    const cleanupGate = new Promise<void>((resolve) => {
+      releaseCleanup = resolve;
+    });
+    const cleanupReached = new Promise<void>((resolve) => {
+      cleanupStarted = resolve;
+    });
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    vi.mocked(unlink).mockImplementation(async (file) => {
+      cleanupStarted();
+      await cleanupGate;
+      await actual.unlink(file);
+    });
     vi.mocked(spawn).mockImplementation(((...parameters: unknown[]) => {
       const args = parameters[1] as string[];
       resultPath = args[args.length - 1];
@@ -43,6 +78,21 @@ it.each([0, 1])(
       return child;
     }) as typeof spawn);
     const result = runManagerCommand(root, ["start-update", "fixture"]);
+    let settled = false;
+    void result.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await cleanupReached;
+    try {
+      expect(settled).toBe(false);
+    } finally {
+      releaseCleanup();
+    }
     if (code === 0)
       await expect(result).resolves.toBe('{"executorConfirmed":true}');
     else await expect(result).rejects.toThrow("manager_command_failed:");
