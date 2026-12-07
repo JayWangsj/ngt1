@@ -651,6 +651,8 @@ test("release gates require exact candidate install, Rust update, and versioned 
   ]);
 
   assert.ok(release.includes("acceptance: production-update"));
+  assert.ok(release.includes('      - "v*"'));
+  assert.ok(release.includes("  workflow_dispatch:"));
   assert.ok(ready.includes("backup-import-acceptance"));
   assert.ok(
     release.includes("requireReleaseReady") ||
