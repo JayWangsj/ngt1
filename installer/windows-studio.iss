@@ -189,6 +189,7 @@ var
   CurrentStageIcon: String;
 #ifdef DesktopUiTest
   StageIconLoads, DesktopLayoutCount: Integer;
+  CompletedProgressCycles: Integer;
 #endif
 
 const
@@ -693,8 +694,46 @@ begin
     (FillLeft < AvailableWidth) and (FillLeft + FillWidth > 0);
 end;
 
+procedure CompleteBrandProgressCycle;
+var
+  Step, StartLeft, StartWidth, TargetLeft, TargetWidth: Integer;
+begin
+  if (BrandProgressTrack = nil) or (BrandProgressFill = nil) then exit;
+  if (ActiveBrandPage <> wpInstalling) or (not BrandProgressFill.Visible) then exit;
+  StartLeft := BrandProgressFill.Left;
+  StartWidth := BrandProgressFill.Width;
+  TargetLeft := 0;
+  TargetWidth := BrandProgressTrack.ClientWidth;
+  if not BrandProgressDeterminate then
+  begin
+    TargetWidth := StartWidth;
+    TargetLeft := BrandProgressTrack.ClientWidth - TargetWidth;
+  end;
+  if (StartLeft = TargetLeft) and (StartWidth = TargetWidth) then
+  begin
+    RedrawWindow(BrandProgressTrack.Handle, 0, 0, $0181);
+    Sleep(60);
+    exit;
+  end;
+  for Step := 1 to 5 do
+  begin
+    BrandProgressFill.SetBounds(StartLeft + ((TargetLeft - StartLeft) * Step) div 5,
+      0, StartWidth + ((TargetWidth - StartWidth) * Step) div 5, BrandProgressTrack.ClientHeight);
+    ApplyRoundedCard(BrandProgressFill);
+    RedrawWindow(BrandProgressTrack.Handle, 0, 0, $0181);
+    Sleep(10);
+  end;
+  Sleep(60);
+#ifdef DesktopUiTest
+  if BrandProgressFill.Left + BrandProgressFill.Width <> BrandProgressTrack.ClientWidth then
+    RaiseException('Progress reset before reaching the right edge');
+  CompletedProgressCycles := CompletedProgressCycles + 1;
+#endif
+end;
+
 procedure ResetBrandProgress;
 begin
+  CompleteBrandProgressCycle;
   BrandProgressDeterminate := False;
   BrandProgressStopped := False;
   BrandProgressPosition := 0;
@@ -707,6 +746,7 @@ procedure SetBrandProgressActive;
 begin
   if BrandProgressDeterminate or BrandProgressStopped then
   begin
+    CompleteBrandProgressCycle;
     BrandProgressAnimationTick := GetTickCount64;
     BrandProgressEndTick := 0;
   end;
@@ -726,6 +766,7 @@ begin
   end;
   if Value > Total then Value := Total;
   Position := (Value * 1000) div Total;
+  if not BrandProgressDeterminate then CompleteBrandProgressCycle;
   BrandProgressDeterminate := True;
   BrandProgressStopped := False;
   if Position > BrandProgressPosition then BrandProgressPosition := Position;
@@ -734,6 +775,7 @@ end;
 
 procedure StopBrandProgress(Succeeded: Boolean);
 begin
+  CompleteBrandProgressCycle;
   BrandProgressStopped := True;
   if Succeeded then
   begin

@@ -55,7 +55,7 @@ end;
 procedure CheckProgressTransitions;
 var
   Tick: Int64;
-  WidthBefore, PositionBefore, Sample: Integer;
+  WidthBefore, PositionBefore, Sample, CyclesBefore: Integer;
   SavedResultPath: String;
 begin
   SavedResultPath := ResultPath;
@@ -128,6 +128,15 @@ begin
   CurInstallProgressChanged(500, 100);
   CheckUi(BrandProgressPosition = 1000, 'Progress exceeds the end of the track');
   ResetBrandProgress;
+  SetBrandProgress(40, 100);
+  CyclesBefore := CompletedProgressCycles;
+  ResetBrandProgress;
+  CheckUi(CompletedProgressCycles = CyclesBefore + 1,
+    'Short measured phase reset without displaying its endpoint');
+  CyclesBefore := CompletedProgressCycles;
+  ResetBrandProgress;
+  CheckUi(CompletedProgressCycles = CyclesBefore + 1,
+    'Short activity phase reset without displaying its endpoint');
   SetBrandProgress(40, 100);
   WidthBefore := BrandProgressFill.Width;
   PositionBefore := BrandProgressPosition;
