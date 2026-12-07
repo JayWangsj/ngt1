@@ -7792,6 +7792,13 @@ fn ensure_update_operation(
         return Ok(());
     }
     if matches!(requested_operation, "install" | "repair")
+        && optional_update_value(&update_status_path(root))?
+            .is_some_and(|status| status["status"] == "complete")
+    {
+        clear_update_lock(root, update_id, "complete")?;
+        return Ok(());
+    }
+    if matches!(requested_operation, "install" | "repair")
         && read_transaction_if_exists(root)?.is_none_or(|transaction| terminal(&transaction.stage))
         && capture_previous_update(root)?.is_some()
     {
@@ -12558,6 +12565,32 @@ mod tests {
         clear_update_lock(&root, update_id, "complete").unwrap();
         assert!(!update_lock_path(&root).exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn manual_install_releases_completed_update_only_after_existing_safety_checks() {
+        for operation in ["install", "repair"] {
+            let root = create_test_install("1.0.1");
+            let id = "00000000-0000-4000-8000-000000000001";
+            fs::write(
+                update_lock_path(&root),
+                serde_json::json!({"updateId":id}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                update_status_path(&root),
+                serde_json::json!({"updateId":id,"status":"complete","targetVersion":"1.0.1"})
+                    .to_string(),
+            )
+            .unwrap();
+            fs::write(root.join("state/update-maintenance.json"), "{}").unwrap();
+            assert!(ensure_update_operation(&root, operation, None).is_err());
+            assert!(update_lock_path(&root).exists());
+            fs::remove_file(root.join("state/update-maintenance.json")).unwrap();
+            ensure_update_operation(&root, operation, None).unwrap();
+            assert!(!update_lock_path(&root).exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
