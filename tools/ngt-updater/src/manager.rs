@@ -5084,9 +5084,35 @@ fn run_migrations(
         .args(["migrate", "deploy"]);
     configure_runtime_command(&mut command, release, root, &temp);
     hide_console(&mut command);
-    let status = spawn_runtime_process(job, &mut command, root, DiagnosticComponent::Migration)?
-        .wait()
-        .map_err(|error| format!("Unable to wait for database migration: {error}"))?;
+    let mut child =
+        match spawn_runtime_process(job, &mut command, root, DiagnosticComponent::Migration) {
+            Ok(child) => child,
+            Err(error) => {
+                if let Some(logger) = manager_diagnostics(root) {
+                    logger.record(
+                        DiagnosticComponent::Migration,
+                        "error",
+                        "database.migration.process_start_failed",
+                        migration_process_failure_phase(&error),
+                        &failure_code(&error),
+                    );
+                }
+                return Err(error);
+            }
+        };
+    let status = child.wait().map_err(|error| {
+        let message = format!("Unable to wait for database migration: {error}");
+        if let Some(logger) = manager_diagnostics(root) {
+            logger.record(
+                DiagnosticComponent::Migration,
+                "error",
+                "database.migration.process_wait_failed",
+                "process-wait",
+                &failure_code(&message),
+            );
+        }
+        message
+    })?;
     if !status.success() {
         return Err(format!(
             "Database migration failed (exit {}). See the diagnostic export for safe details.",
@@ -5094,6 +5120,30 @@ fn run_migrations(
         ));
     }
     Ok(())
+}
+
+fn migration_process_failure_phase(message: &str) -> &'static str {
+    if message.starts_with("Unable to create runtime state:") {
+        "runtime-state-create"
+    } else if message.starts_with("Unable to create the runtime startup gate:") {
+        "startup-gate-create"
+    } else if message.starts_with("Unable to prepare the runtime startup gate:") {
+        "startup-gate-write"
+    } else if message.starts_with("Unable to start a required process:") {
+        "process-create"
+    } else if message.starts_with("Unable to track the required process tree:") {
+        "process-job-assignment"
+    } else if message.starts_with("Unable to start a runtime output reader.")
+        || message.starts_with("Unable to drain runtime output.")
+    {
+        "process-output-reader"
+    } else if message.starts_with("Unable to release the runtime startup gate:") {
+        "startup-gate-release"
+    } else if message.starts_with("Unable to inspect the runtime startup gate:") {
+        "startup-gate-inspect"
+    } else {
+        "process-start"
+    }
 }
 
 fn startup_poll_interval(elapsed: Duration) -> Duration {
@@ -10568,6 +10618,28 @@ mod tests {
         assert_eq!(
             failure_code("Unable to determine whether the business database is running."),
             "POSTGRES_STATUS_UNKNOWN"
+        );
+    }
+
+    #[test]
+    fn migration_process_start_diagnostics_identify_the_failing_stage() {
+        assert_eq!(
+            migration_process_failure_phase(
+                "Unable to track the required process tree: Access is denied (os error 5)"
+            ),
+            "process-job-assignment"
+        );
+        assert_eq!(
+            migration_process_failure_phase(
+                "Unable to create the runtime startup gate: Access is denied (os error 5)"
+            ),
+            "startup-gate-create"
+        );
+        assert_eq!(
+            migration_process_failure_phase(
+                "Unable to start a required process: Access is denied (os error 5)"
+            ),
+            "process-create"
         );
     }
 
