@@ -706,6 +706,30 @@ describe("Windows persistent startup", () => {
     expect(uninstallRules).not.toContain("\\state");
   });
 
+  it("saves installation failure reports in the same Documents folder as exported diagnostics", async () => {
+    const installer = await readFile("installer/windows-studio.iss", "utf8");
+    const reports = await readFile(
+      "tools/ngt-updater/src/diagnostic_reports.rs",
+      "utf8",
+    );
+    const exporter = installer.slice(
+      installer.indexOf("function ExportFailureDiagnostics("),
+      installer.indexOf("function UpdateReadyMemo("),
+    );
+    expect(exporter).toContain(
+      "{userdocs}\\NGTManager\\diagnostics\\NGTManager-diagnostics-",
+    );
+    expect(reports).toContain(
+      'documents_path()?.join("NGTManager/diagnostics")',
+    );
+    expect(
+      exporter.indexOf("ForceDirectories(ExtractFileDir(DiagnosticPath))"),
+    ).toBeLessThan(exporter.indexOf("Started := Exec("));
+    expect(exporter).toContain(
+      "if not ForceDirectories(ExtractFileDir(DiagnosticPath)) then exit;",
+    );
+  });
+
   it("backs up data, validates a candidate, and installs through the shared manager", async () => {
     const manager = await readFile("tools/ngt-updater/src/manager.rs", "utf8");
     const updater = await readFile("tools/ngt-updater/src/main.rs", "utf8");

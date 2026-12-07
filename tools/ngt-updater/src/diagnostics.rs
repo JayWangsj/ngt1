@@ -1607,6 +1607,7 @@ pub fn export_diagnostics_with_installer_log(
         let mut event_groups: HashMap<u64, Vec<DiagnosticEvent>> = HashMap::new();
         let grouping_hasher = std::collections::hash_map::RandomState::new();
         let mut seen_diagnostic_ids: HashMap<String, (u64, usize)> = HashMap::new();
+        let mut detail_context = Vec::new();
         let mut unavailable_detail_ids = HashSet::new();
         for snapshot in events {
             let source = snapshot.name.clone();
@@ -1653,6 +1654,7 @@ pub fn export_diagnostics_with_installer_log(
                     }
                     return Ok(());
                 }
+                detail_context.push(event.clone());
                 let group_hash = event_group_hash(&event, &grouping_hasher);
                 let group = event_groups.entry(group_hash).or_default();
                 let event_index = if let Some((event_index, first)) = group
@@ -1703,41 +1705,55 @@ pub fn export_diagnostics_with_installer_log(
                 budget.note_omitted_detail(&format!("reference-{}", event.diagnostic_id), 1);
             }
         }
-        let retained_detail_prefixes = grouped_events
-            .iter()
-            .filter(|event| event.details_available)
-            .map(|event| {
-                format!(
-                    "details-{}-",
-                    event.detail_ref.trim_start_matches("details/")
-                )
-            })
-            .collect::<HashSet<_>>();
         grouped_events.sort_by(|a, b| {
             a.utc_time
                 .cmp(&b.utc_time)
                 .then_with(|| a.diagnostic_id.cmp(&b.diagnostic_id))
         });
-        for event in grouped_events {
+        budget.append(
+            b"\nFAILURE EXPLANATIONS (details are redacted; unknown means not recorded)\n",
+        )?;
+        for event in &detail_context {
+            if event.severity != "error" && event.severity != "warning" {
+                continue;
+            }
+            let recovery = grouped_events.iter().rev().find(|candidate| {
+                event.operation_id != "none"
+                    && candidate.operation_id == event.operation_id
+                    && candidate.event_code == "installer.recovery.stage"
+            });
+            let recovery = recovery
+                .map(|event| event.phase.as_str())
+                .unwrap_or("unknown (not recorded for this operation)");
+            let explanation = format!("diagnosticId={} operationId={}\nfailure step: {}\nerror code: {}\nrecovery result: {}\nreason: {}\n\n",
+                event.diagnostic_id, event.operation_id, event.phase, event.error_code, recovery,
+                if event.details_available && !unavailable_detail_ids.contains(&event.diagnostic_id) { "see the matching diagnosticId in FAILURE DETAILS below" } else { "unavailable (detail was not recorded or retained)" });
+            budget.append_detail(&event.diagnostic_id, explanation.as_bytes())?;
+        }
+        for event in &grouped_events {
             let mut safe = serde_json::to_vec(&event)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             safe.push(b'\n');
             budget.append_event(&safe, &event.process_start_id)?;
         }
-        budget.append(b"\nSAFE DETAIL SUMMARY (raw output withheld)\n")?;
+        budget.append(b"\nFAILURE DETAILS (bounded; paths and credentials redacted)\n")?;
         details.sort_by_key(|file| Reverse(file.modified));
         for snapshot in details {
             let source = snapshot.name.clone();
-            if snapshot.name.starts_with("details-")
-                && !retained_detail_prefixes
-                    .iter()
-                    .any(|prefix| snapshot.name.starts_with(prefix))
-            {
-                budget.note_omitted_detail(&source, 1);
-                continue;
-            }
             let mut categories = BTreeSet::new();
+            let mut reasons = String::new();
+            let mut omitted_reason_lines = 0u64;
             let visited = visit_lines(snapshot, |line| {
+                let text = String::from_utf8_lossy(line);
+                let safe = sanitize_failure_detail(&text);
+                if !safe.is_empty() {
+                    if reasons.len() + safe.len() < 32 * 1024 {
+                        reasons.push_str(&safe);
+                        reasons.push('\n');
+                    } else {
+                        omitted_reason_lines += 1;
+                    }
+                }
                 if let Some(category) = safe_detail_category(line) {
                     categories.insert(category.to_owned());
                     if category == "LANGUAGE_RESTART_FAILED" {
@@ -1766,6 +1782,29 @@ pub fn export_diagnostics_with_installer_log(
                 }
             };
             let mut summary = format!("\n[{}]\n", safe_source_label(&source));
+            let mut linked = false;
+            for event in detail_context.iter().filter(|event| {
+                source.starts_with(&format!(
+                    "details-{}-",
+                    event.detail_ref.trim_start_matches("details/")
+                ))
+            }) {
+                linked = true;
+                summary.push_str(&format!(
+                    "diagnosticId={} operationId={} step={} errorCode={}\n",
+                    event.diagnostic_id, event.operation_id, event.phase, event.error_code
+                ));
+            }
+            if !linked {
+                summary.push_str("failure step / error code / recovery result: unknown (no retained matching structured event; see preserved details below)\n");
+            }
+            summary.push_str(&reasons);
+            if omitted_reason_lines > 0 {
+                summary.push_str(&format!(
+                    "detail lines omitted by per-source limit: {omitted_reason_lines}\n"
+                ));
+                budget.note_omitted_detail(&source, omitted_reason_lines);
+            }
             for category in categories {
                 summary.push_str(&format!("safe error category: {category}\n"));
             }
@@ -1773,8 +1812,7 @@ pub fn export_diagnostics_with_installer_log(
                 summary.push_str("snapshot incomplete; unread tail omitted\n");
                 budget.note_omitted_detail(&source, 1);
             }
-            summary.push_str(&format!("raw detail lines withheld: {lines}\n"));
-            budget.note_omitted_detail(&source, lines as u64);
+            summary.push_str(&format!("source lines examined: {lines}\n"));
             budget.append_detail(&source, summary.as_bytes())?;
         }
         if let Some(installer_log) = installer_log {
@@ -1898,6 +1936,40 @@ fn installer_log_excerpt(path: &Path) -> String {
         }
     }
     excerpt
+}
+
+fn sanitize_failure_detail(line: &str) -> String {
+    // Bare runtime error codes may be followed by application data rather than a message.
+    if line.trim_start().starts_with("ENOENT ") {
+        return "ENOENT: required component was not found (context redacted)".to_owned();
+    }
+    let path_redacted = windows_absolute_path_offset(line)
+        .map(|offset| format!("{} [path redacted]", line[..offset].trim_end()));
+    let safe = sanitize_installer_log_line(path_redacted.as_deref().unwrap_or(line));
+    let mut result = String::new();
+    let mut quote = None;
+    for token in safe.split_whitespace() {
+        if token.contains('@') || token.chars().filter(|ch| ch.is_ascii_digit()).count() >= 7 {
+            result.push_str("[identifier redacted] ");
+            continue;
+        }
+        for ch in token.chars() {
+            if let Some(end) = quote {
+                if ch == end {
+                    quote = None;
+                }
+            } else if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+                result.push_str("[quoted value redacted]");
+            } else if !ch.is_control() {
+                result.push(ch);
+            }
+        }
+        if quote.is_none() {
+            result.push(' ');
+        }
+    }
+    result.trim().to_owned()
 }
 
 fn sanitize_installer_log_line(line: &str) -> String {
@@ -2027,6 +2099,7 @@ fn capture_log_snapshot(root: &Path) -> (Vec<SnapshotFile>, Vec<SnapshotFile>, S
                 };
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if name == "installer-language.log"
+                    || name == "install-preflight.log"
                     || name == "manager.log"
                     || name == "database.log"
                     || name == "application.log"
@@ -2850,6 +2923,66 @@ fn append_source_list(output: &mut String, title: &str, sources: &BTreeSet<Strin
 #[cfg(test)]
 mod tests {
     #[test]
+    fn export_preserves_unclassified_legacy_failures_and_marks_unknown_recovery() {
+        let root = temp_root("legacy-failure-report");
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("logs/install-preflight.log"), "Unexpected recovery refusal (os error 87).\nrequest failed for user@example.com password=do-not-export\n").unwrap();
+        let logs =
+            LogSession::start(&root, "current-attempt", "2.0.30", LogOwner::Manager).unwrap();
+        logs.record(
+            Component::Installer,
+            "error",
+            "installer.install.failed",
+            "recovery",
+            "INSTALL_FAILED",
+        );
+        logs.finish();
+        let output = root.join("diagnostic.txt");
+        export_diagnostics(&root, &output).unwrap();
+        let report = fs::read_to_string(output).unwrap();
+        assert!(report.contains("Unexpected recovery refusal (os error 87)."));
+        assert!(report.contains("recovery result: unknown (not recorded for this operation)"));
+        assert!(report.contains("no retained matching structured event"));
+        assert!(!report.contains("user@example.com"));
+        assert!(!report.contains("do-not-export"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_explains_ownership_failure_and_correlates_recovery_by_operation() {
+        let root = temp_root("ownership-failure-report");
+        let output = root.join("diagnostic.txt");
+        let logs = LogSession::start(&root, "failed-attempt", "2.0.30", LogOwner::Manager).unwrap();
+        let id = logs.record(
+            Component::Installer,
+            "error",
+            "installer.install.failed",
+            "recovery",
+            "INSTALL_FAILED",
+        );
+        logs.detail(Component::Installer, b"Another update task owns this installation; wait for it to finish or recover it first.\nUnexpected error (os error 5): C:\\Users\\private-user\\secret.txt\n");
+        logs.record(
+            Component::Installer,
+            "warning",
+            "installer.recovery.stage",
+            "rolled-back",
+            "none",
+        );
+        logs.finish();
+        export_diagnostics(&root, &output).unwrap();
+        let report = fs::read_to_string(output).unwrap();
+        assert!(report.contains(&format!("diagnosticId={id} operationId=failed-attempt")));
+        assert!(report.contains("failure step: recovery"));
+        assert!(report.contains("error code: INSTALL_FAILED"));
+        assert!(report.contains("recovery result: rolled-back"));
+        assert!(report.contains("Another update task owns this installation"));
+        assert!(report.contains("Unexpected error (os error 5)"));
+        assert!(!report.contains("private-user"));
+        assert!(!report.contains("secret.txt"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn export_covers_pre_reservation_failure_without_exposing_private_details() {
         let root =
             std::env::temp_dir().join(format!("ngt-current-diagnostic-{}", std::process::id()));
@@ -3146,7 +3279,8 @@ mod tests {
         assert_eq!(event.occurrences, 2);
         assert!(event.last_utc_time.is_some());
         assert!(contents.contains("DATABASE_UNAVAILABLE"));
-        assert!(!contents.contains("DISK_FULL"));
+        assert!(contents.contains("DISK_FULL"));
+        assert!(contents.contains("disk full"));
 
         let _ = fs::remove_file(output);
         let _ = fs::remove_dir_all(root);

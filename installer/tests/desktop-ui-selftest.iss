@@ -52,11 +52,54 @@ begin
   end;
 end;
 
+procedure CheckExtractionMetrics;
+var
+  SavedAttemptTick, SavedExtractionTick: Int64;
+  SavedCount: Integer;
+  SavedPhase: String;
+begin
+  SavedAttemptTick := AttemptStartTick;
+  SavedExtractionTick := ExtractionStartTick;
+  SavedCount := ExtractedFileCount;
+  SavedPhase := CurrentPhase;
+  ActiveBrandPage := wpInstalling;
+  ResetBrandProgress;
+  AttemptStartTick := GetTickCount64 - 12000;
+  ExtractionStartTick := GetTickCount64 - 7000;
+  ExtractedFileCount := 0;
+  CurrentPhase := 'package_extraction';
+  RecordExtractedFile;
+  RecordExtractedFile;
+  CurInstallProgressChanged(1, 100);
+  CheckUi(InstallFilesValue.Caption = '2', 'Extraction does not count completed files');
+  CheckUi(InstallTotalValue.Caption = '00:12', 'Extraction total elapsed time is frozen');
+  CheckUi(InstallPhaseValue.Caption = '00:07', 'Extraction phase elapsed time is frozen');
+  AttemptStartTick := GetTickCount64 - 15000;
+  ExtractionStartTick := GetTickCount64 - 10000;
+  CurInstallProgressChanged(2, 100);
+  CheckUi(InstallFilesValue.Caption = '2', 'Progress callback invents an extracted file count');
+  CheckUi(InstallTotalValue.Caption = '00:15', 'Extraction callback does not refresh elapsed time');
+  CheckUi(InstallPhaseValue.Caption = '00:10', 'Extraction callback does not refresh phase time');
+  AttemptStartTick := SavedAttemptTick;
+  ExtractionStartTick := SavedExtractionTick;
+  ExtractedFileCount := SavedCount;
+  CurrentPhase := SavedPhase;
+end;
+
 procedure CheckProgressTransitions;
 var
   Tick: Int64;
-  WidthBefore, PositionBefore: Integer;
+  WidthBefore, PositionBefore, Sample, CyclesBefore: Integer;
+  SavedResultPath: String;
 begin
+  SavedResultPath := ResultPath;
+  ResultPath := ExpandConstant('{tmp}\cancel-result-test.txt');
+  SaveStringToFile(ResultPath, 'CANCELLED' + #13#10 + 'Safely stopped', False);
+  CheckUi(ManagerResultCancelled and (not ManagerResultSucceeded), 'Safe cancellation is classified as failure or success');
+  SaveStringToFile(ResultPath, 'ERROR' + #13#10 + 'Recovery failed after cancellation', False);
+  CheckUi(not ManagerResultCancelled, 'Recovery failure is hidden as cancellation');
+  DeleteFile(ResultPath);
+  ResultPath := SavedResultPath;
   ActiveBrandPage := wpReady;
   ResetBrandProgress;
   CheckUi((BrandProgressPosition = 0) and (BrandProgressFill.Width = 0) and
@@ -64,8 +107,8 @@ begin
   CheckProgressPixels(False);
   ActiveBrandPage := wpInstalling;
   ResetBrandProgress;
-  CheckUi(not BrandProgressFill.Visible, 'Installation begins with a fixed progress block');
-  CheckProgressPixels(False);
+  CheckUi(BrandProgressFill.Visible, 'Installation activity begins with a blank track');
+  CheckProgressPixels(True);
   CurInstallProgressChanged(0, 100);
   CheckUi(BrandProgressDeterminate and (BrandProgressPosition = 0) and
     (not BrandProgressFill.Visible), 'First zero callback exposes a progress block');
@@ -75,7 +118,31 @@ begin
   CurInstallProgressChanged(10, 100);
   CheckUi(BrandProgressPosition = 250, 'Extraction moves backwards');
   SetBrandProgressActive;
-  CheckUi(not BrandProgressFill.Visible, 'Mode switch exposes the old determinate fill');
+  CheckUi(BrandProgressFill.Visible and (BrandProgressFill.Width = BrandProgressTrack.ClientWidth div 4),
+    'Mode switch must show the activity segment');
+  for Sample := 0 to 200 do
+  begin
+    BrandProgressAnimationTick := GetTickCount64 - Sample * 60;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Visible and (BrandProgressFill.Left >= 0) and
+      (BrandProgressFill.Left + BrandProgressFill.Width <= BrandProgressTrack.ClientWidth),
+      'Activity segment disappears or leaves the track during repeated cycles');
+  end;
+  for Sample := 1 to 3 do
+  begin
+    BrandProgressEndTick := 0;
+    BrandProgressAnimationTick := GetTickCount64 - 600000;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left + BrandProgressFill.Width = BrandProgressTrack.ClientWidth,
+      'Activity cycle restarts before reaching the right edge');
+    CheckUi(BrandProgressEndTick > 0, 'Activity endpoint was not recorded');
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left + BrandProgressFill.Width = BrandProgressTrack.ClientWidth,
+      'Activity endpoint is not held visibly before restarting');
+    BrandProgressEndTick := GetTickCount64 - 101;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left = 0, 'Next activity cycle does not restart at the left edge');
+  end;
   BrandProgressAnimationTick := GetTickCount64 - 600;
   Tick := BrandProgressAnimationTick;
   AnimateBrandProgress;
@@ -95,6 +162,15 @@ begin
   CurInstallProgressChanged(500, 100);
   CheckUi(BrandProgressPosition = 1000, 'Progress exceeds the end of the track');
   ResetBrandProgress;
+  SetBrandProgress(40, 100);
+  CyclesBefore := CompletedProgressCycles;
+  ResetBrandProgress;
+  CheckUi(CompletedProgressCycles = CyclesBefore + 1,
+    'Short measured phase reset without displaying its endpoint');
+  CyclesBefore := CompletedProgressCycles;
+  ResetBrandProgress;
+  CheckUi(CompletedProgressCycles = CyclesBefore + 1,
+    'Short activity phase reset without displaying its endpoint');
   SetBrandProgress(40, 100);
   WidthBefore := BrandProgressFill.Width;
   PositionBefore := BrandProgressPosition;
@@ -253,6 +329,7 @@ begin
       (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
       'Initial progress exposes an unmeasured fill before the first extraction callback');
     ActiveBrandPage := wpInstalling;
+    CheckExtractionMetrics;
     for Pass := 1 to 3 do CheckProgressTransitions;
     ExpectedLanguage := ExpandConstant('{param:UiExpectedLanguage|}');
     if ExpectedLanguage = '' then

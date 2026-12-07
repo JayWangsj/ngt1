@@ -66,7 +66,7 @@ Source: "{#RailBitmapPath}"; Flags: dontcopy
 Source: "..\assets\ngt-studio-installer-white.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-stage-*.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-metric-*.bmp"; Flags: dontcopy
-Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Excludes: "\studio-release.json"; Flags: deleteafterinstall ignoreversion recursesubdirs createallsubdirs
+Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Excludes: "\studio-release.json"; Flags: deleteafterinstall ignoreversion recursesubdirs createallsubdirs; AfterInstall: RecordExtractedFile
 Source: "{#PackageDirectory}\studio-release.json"; DestDir: "{tmp}\ngt-package"; Flags: deleteafterinstall ignoreversion; AfterInstall: InstallExtractedPackage
 
 [Icons]
@@ -130,6 +130,8 @@ var
   CancelRequested: Boolean;
   PrepareSucceeded: Boolean;
   AttemptStartTick: Int64;
+  ExtractionStartTick: Int64;
+  ExtractedFileCount: Integer;
   PostInstallReached: Boolean;
   CancelWithoutPrompt: Boolean;
   InstallCard: TPanel;
@@ -168,6 +170,7 @@ var
   BrandProgressDeterminate, BrandProgressStopped: Boolean;
   BrandProgressPosition: Integer;
   BrandProgressAnimationTick: Int64;
+  BrandProgressEndTick: Int64;
   DesktopLayoutReady: Boolean;
   ActiveBrandPage: Integer;
   ReadyCard: TPanel;
@@ -188,6 +191,7 @@ var
   CurrentStageIcon: String;
 #ifdef DesktopUiTest
   StageIconLoads, DesktopLayoutCount: Integer;
+  CompletedProgressCycles: Integer;
 #endif
 
 const
@@ -648,7 +652,7 @@ end;
 
 procedure RenderBrandProgress;
 var
-  AvailableWidth, SegmentWidth, FillLeft, FillWidth: Integer;
+  AvailableWidth, SegmentWidth, TravelWidth, FillLeft, FillWidth: Integer;
 begin
   if (BrandProgressTrack = nil) or (BrandProgressFill = nil) then exit;
   AvailableWidth := BrandProgressTrack.ClientWidth;
@@ -664,8 +668,21 @@ begin
       if SegmentWidth < ScaleX(48) then SegmentWidth := ScaleX(48);
       if SegmentWidth > AvailableWidth then SegmentWidth := AvailableWidth;
       FillWidth := SegmentWidth;
-      FillLeft := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod
-        (AvailableWidth + SegmentWidth) - SegmentWidth;
+      TravelWidth := AvailableWidth - SegmentWidth;
+      if TravelWidth > 0 then
+      begin
+        if (BrandProgressEndTick > 0) and (GetTickCount64 - BrandProgressEndTick >= 100) then
+        begin
+          BrandProgressAnimationTick := GetTickCount64;
+          BrandProgressEndTick := 0;
+        end;
+        FillLeft := (GetTickCount64 - BrandProgressAnimationTick) div 6;
+        if FillLeft >= TravelWidth then
+        begin
+          FillLeft := TravelWidth;
+          if BrandProgressEndTick = 0 then BrandProgressEndTick := GetTickCount64;
+        end;
+      end;
     end;
   end;
   if (BrandProgressFill.Width <> FillWidth) or
@@ -679,19 +696,62 @@ begin
     (FillLeft < AvailableWidth) and (FillLeft + FillWidth > 0);
 end;
 
+procedure CompleteBrandProgressCycle;
+var
+  Step, StartLeft, StartWidth, TargetLeft, TargetWidth: Integer;
+begin
+  if (BrandProgressTrack = nil) or (BrandProgressFill = nil) then exit;
+  if (ActiveBrandPage <> wpInstalling) or (not BrandProgressFill.Visible) then exit;
+  StartLeft := BrandProgressFill.Left;
+  StartWidth := BrandProgressFill.Width;
+  TargetLeft := 0;
+  TargetWidth := BrandProgressTrack.ClientWidth;
+  if not BrandProgressDeterminate then
+  begin
+    TargetWidth := StartWidth;
+    TargetLeft := BrandProgressTrack.ClientWidth - TargetWidth;
+  end;
+  if (StartLeft = TargetLeft) and (StartWidth = TargetWidth) then
+  begin
+    RedrawWindow(BrandProgressTrack.Handle, 0, 0, $0181);
+    Sleep(60);
+    exit;
+  end;
+  for Step := 1 to 5 do
+  begin
+    BrandProgressFill.SetBounds(StartLeft + ((TargetLeft - StartLeft) * Step) div 5,
+      0, StartWidth + ((TargetWidth - StartWidth) * Step) div 5, BrandProgressTrack.ClientHeight);
+    ApplyRoundedCard(BrandProgressFill);
+    RedrawWindow(BrandProgressTrack.Handle, 0, 0, $0181);
+    Sleep(10);
+  end;
+  Sleep(60);
+#ifdef DesktopUiTest
+  if BrandProgressFill.Left + BrandProgressFill.Width <> BrandProgressTrack.ClientWidth then
+    RaiseException('Progress reset before reaching the right edge');
+  CompletedProgressCycles := CompletedProgressCycles + 1;
+#endif
+end;
+
 procedure ResetBrandProgress;
 begin
+  CompleteBrandProgressCycle;
   BrandProgressDeterminate := False;
   BrandProgressStopped := False;
   BrandProgressPosition := 0;
   BrandProgressAnimationTick := GetTickCount64;
+  BrandProgressEndTick := 0;
   RenderBrandProgress;
 end;
 
 procedure SetBrandProgressActive;
 begin
   if BrandProgressDeterminate or BrandProgressStopped then
+  begin
+    CompleteBrandProgressCycle;
     BrandProgressAnimationTick := GetTickCount64;
+    BrandProgressEndTick := 0;
+  end;
   BrandProgressDeterminate := False;
   BrandProgressStopped := False;
   RenderBrandProgress;
@@ -708,6 +768,7 @@ begin
   end;
   if Value > Total then Value := Total;
   Position := (Value * 1000) div Total;
+  if not BrandProgressDeterminate then CompleteBrandProgressCycle;
   BrandProgressDeterminate := True;
   BrandProgressStopped := False;
   if Position > BrandProgressPosition then BrandProgressPosition := Position;
@@ -716,6 +777,7 @@ end;
 
 procedure StopBrandProgress(Succeeded: Boolean);
 begin
+  CompleteBrandProgressCycle;
   BrandProgressStopped := True;
   if Succeeded then
   begin
@@ -1251,6 +1313,7 @@ begin
   else if Phase = 'commit_preparation' then Result := UiText('正在检查最终安全状态', 'Verifica dello stato finale', 'Checking the final safe state')
   else if Phase = 'commit_release' then Result := UiText('正在完成安装', 'Completamento dell''installazione', 'Finishing installation')
   else if Phase = 'complete' then Result := UiText('安装已完成', 'Installazione completata', 'Installation completed')
+  else if Phase = 'cancelled' then Result := UiText('安装已取消', 'Installazione annullata', 'Installation cancelled')
   else if Phase = 'failed' then Result := UiText('安装已停止，正在恢复原状态', 'Installazione interrotta; ripristino in corso', 'Installation stopped; restoring the previous state')
   else if Phase = 'recovery_failed' then Result := UiText('恢复需要处理，数据已保留', 'Il ripristino richiede attenzione; dati conservati', 'Recovery needs attention; data has been preserved')
   else Result := UiText('正在准备 NGTManager', 'Preparazione di NGTManager', 'Preparing NGTManager');
@@ -1428,6 +1491,18 @@ begin
   Result := (GetArrayLength(ResultLines) >= 1) and (ResultLines[0] = 'SUCCESS');
 end;
 
+function ManagerResultCancelled: Boolean;
+var
+  ResultSize: Integer;
+  ResultLines: TArrayOfString;
+begin
+  Result := False;
+  if not FileSize(ResultPath, ResultSize) then exit;
+  if (ResultSize < 0) or (ResultSize > 4096) then exit;
+  if not LoadStringsFromFile(ResultPath, ResultLines) then exit;
+  Result := (GetArrayLength(ResultLines) >= 1) and (ResultLines[0] = 'CANCELLED');
+end;
+
 function ExportFailureDiagnostics(ManagerPath: String): String;
 var
   DiagnosticPath: String;
@@ -1435,8 +1510,9 @@ var
   Started: Boolean;
 begin
   Result := '';
-  DiagnosticPath := ExpandConstant('{userdocs}\NGTManager-diagnostics-' + AttemptId + '.txt');
+  DiagnosticPath := ExpandConstant('{userdocs}\NGTManager\diagnostics\NGTManager-diagnostics-' + AttemptId + '.txt');
   if FileExists(DiagnosticPath) or (not FileExists(ManagerPath)) then exit;
+  if not ForceDirectories(ExtractFileDir(DiagnosticPath)) then exit;
   Started := Exec(ManagerPath, 'diagnose-export "' + DiagnosticPath + '" "' +
     ExpandConstant('{log}') + '"',
     ExtractFileDir(ManagerPath), SW_HIDE, ewWaitUntilTerminated, ResultCode);
@@ -1496,6 +1572,20 @@ begin
     ' --package-file-count {#PackageFileCount}';
 end;
 
+procedure UpdateExtractionMetrics;
+begin
+  InstallFilesValue.Caption := IntToStr(ExtractedFileCount);
+  InstallTotalValue.Caption := ElapsedText((GetTickCount64 - AttemptStartTick) div 1000);
+  InstallPhaseValue.Caption := ElapsedText((GetTickCount64 - ExtractionStartTick) div 1000);
+  UpdateCompactDetails;
+end;
+
+procedure RecordExtractedFile;
+begin
+  ExtractedFileCount := ExtractedFileCount + 1;
+  UpdateExtractionMetrics;
+end;
+
 procedure PrepareManagerRun;
 begin
   ResultPath := ExpandConstant('{tmp}\NGTManager-setup-result-' + AttemptId + '.txt');
@@ -1518,7 +1608,7 @@ begin
     'Preparing the files required for installation.');
   InstallWarningLabel.Visible := False;
   InstallFilesValue.Caption := '—';
-  InstallTotalValue.Caption := '00:00';
+  InstallTotalValue.Caption := ElapsedText((GetTickCount64 - AttemptStartTick) div 1000);
   InstallPhaseValue.Caption := '00:00';
   Log('NGTManager transaction started.');
   LastProgressLine := '';
@@ -1552,6 +1642,19 @@ begin
     exit;
   end;
 
+  if ManagerResultCancelled then
+  begin
+    PrepareSucceeded := False;
+    WizardForm.StatusLabel.Caption := UiText('安装已取消', 'Installazione annullata', 'Installation cancelled');
+    Log('NGTManager installation cancelled safely.');
+    if not WizardSilent then
+      MsgBox(UiText('安装已取消，原有数据已保留。',
+        'Installazione annullata; i dati esistenti sono stati conservati.',
+        'Installation cancelled. Existing data was preserved.'), mbInformation, MB_OK);
+    CancelWithoutPrompt := True;
+    WizardForm.Close;
+    exit;
+  end;
   ManagerError := ReadManagerError;
   if ManagerError <> '' then
     MessageText := ManagerError
@@ -1617,14 +1720,24 @@ end;
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
   if (not CoreRunning) and (not BrandProgressStopped) then
+  begin
     SetBrandProgress(CurProgress, MaxProgress);
+    if CurrentPhase = 'package_extraction' then UpdateExtractionMetrics;
+  end;
   ProcessWizardMessages;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
   ActiveBrandPage := CurPageID;
-  if CurPageID = wpInstalling then ResetBrandProgress;
+  if CurPageID = wpInstalling then
+  begin
+    ExtractionStartTick := GetTickCount64;
+    ExtractedFileCount := 0;
+    CurrentPhase := 'package_extraction';
+    UpdateExtractionMetrics;
+    ResetBrandProgress;
+  end;
   if OriginalWizardProc <> 0 then
   begin
     UseBrandButton(WizardForm.NextButton);
@@ -1661,6 +1774,7 @@ var
   WaitResult: DWORD;
   PidDeadline: Int64;
 begin
+  RecordExtractedFile;
   PrepareManagerRun;
   ManagerPath := ExpandConstant('{tmp}\ngt-package\tools\NGTManager.exe');
   ResultCode := -1;

@@ -1608,6 +1608,16 @@ fn ensure_port_available(port: u16) -> Result<(), String> {
 static MANAGER_ENTRY_STARTED: OnceLock<Instant> = OnceLock::new();
 static MANAGER_DIAGNOSTICS: OnceLock<Option<LogSession>> = OnceLock::new();
 static INSTALL_CANCEL_FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+const INSTALL_CANCELLED_MESSAGE: &str =
+    "Installation cancellation was requested; the current safe operation was rolled back.";
+
+fn setup_result_status(result: &Result<String, String>) -> &'static str {
+    match result {
+        Ok(_) => "SUCCESS",
+        Err(message) if message == INSTALL_CANCELLED_MESSAGE => "CANCELLED",
+        Err(_) => "ERROR",
+    }
+}
 static INSTALL_PROGRESS_FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
 static INSTALL_EXTRACTION_METRICS: OnceLock<Option<(u64, u32)>> = OnceLock::new();
 
@@ -6623,7 +6633,7 @@ impl InstallProgress {
 
     fn check_cancel(&self) -> Result<(), String> {
         if self.cancel_requested() {
-            Err("Installation cancellation was requested; the current safe operation was rolled back.".to_owned())
+            Err(INSTALL_CANCELLED_MESSAGE.to_owned())
         } else {
             Ok(())
         }
@@ -6635,12 +6645,16 @@ impl InstallProgress {
             .ok()
             .and_then(|root| manager_diagnostics(&root))
         {
-            if outcome == "complete" {
+            if matches!(outcome, "complete" | "cancelled") {
                 logger.record_with_metrics(
                     DiagnosticComponent::Installer,
                     "info",
-                    "installer.install.completed",
-                    "complete",
+                    if outcome == "cancelled" {
+                        "installer.install.cancelled"
+                    } else {
+                        "installer.install.completed"
+                    },
+                    outcome,
                     "none",
                     diagnostics::EventMetrics {
                         elapsed_ms: Some(self.total_elapsed_ms()),
@@ -7056,7 +7070,11 @@ fn install_package(
             ))
         }
         Err(error) => {
-            progress.set_phase_failure_with_code("recovery", &failure_code(&error));
+            if error == INSTALL_CANCELLED_MESSAGE {
+                progress.set_phase("recovery");
+            } else {
+                progress.set_phase_failure_with_code("recovery", &failure_code(&error));
+            }
             let recovery = rollback_transaction(&root, &mut transaction);
             if let Err(recovery_error) = recovery {
                 progress
@@ -7067,7 +7085,11 @@ fn install_package(
                 let _ = write_transaction(&root, &transaction);
                 return Err(format!("Installation failed: {error}\nRecovery needs attention: {recovery_error}\nData and backups were preserved."));
             }
-            progress.finish("failed");
+            progress.finish(if error == INSTALL_CANCELLED_MESSAGE {
+                "cancelled"
+            } else {
+                "failed"
+            });
             drop(_operation_lock);
             if previous_config.is_some() && restart_runtime {
                 let _ = launch_manager(&root, "run");
@@ -7789,6 +7811,13 @@ fn ensure_update_operation(
             transaction.operation_id != update_id || !terminal(&transaction.stage)
         });
     if matching_online_update {
+        return Ok(());
+    }
+    if matches!(requested_operation, "install" | "repair" | "uninstall")
+        && optional_update_value(&update_status_path(root))?
+            .is_some_and(|status| status["status"] == "complete")
+    {
+        clear_update_lock(root, update_id, "complete")?;
         return Ok(());
     }
     if matches!(requested_operation, "install" | "repair")
@@ -10466,44 +10495,48 @@ pub fn main() -> std::process::ExitCode {
     }
     let result = run(&arguments);
     if let Err(message) = &result {
-        let diagnostic_id = if let Ok(root) = stable_root() {
-            let explicit_install_attempt =
-                arguments.len() >= 3 && matches!(arguments[0].as_str(), "install" | "update");
-            if !explicit_install_attempt {
-                if let Ok(Some(transaction)) = read_transaction_if_exists(&root) {
-                    set_operation_id(&root, &transaction.operation_id);
+        if setup_result_status(&result) != "CANCELLED" {
+            let diagnostic_id = if let Ok(root) = stable_root() {
+                let explicit_install_attempt =
+                    arguments.len() >= 3 && matches!(arguments[0].as_str(), "install" | "update");
+                if !explicit_install_attempt {
+                    if let Ok(Some(transaction)) = read_transaction_if_exists(&root) {
+                        set_operation_id(&root, &transaction.operation_id);
+                    }
                 }
-            }
-            record_command_failure(&root, &arguments, message)
-        } else {
-            None
-        };
-        #[cfg(not(windows))]
-        let _ = diagnostic_id;
-        #[cfg(windows)]
-        if arguments == ["open"] && result_file.is_none() {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-            let message = match diagnostic_id {
-                Some(id) => format!("{message}\nDiagnostic ID: {id}"),
-                None => message.clone(),
+                record_command_failure(&root, &arguments, message)
+            } else {
+                None
             };
-            let body: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-            let title: Vec<u16> = "NGTManager".encode_utf16().chain(Some(0)).collect();
-            unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    body.as_ptr(),
-                    title.as_ptr(),
-                    MB_OK | MB_ICONERROR,
-                );
+            #[cfg(not(windows))]
+            let _ = diagnostic_id;
+            #[cfg(windows)]
+            if arguments == ["open"] && result_file.is_none() {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    MessageBoxW, MB_ICONERROR, MB_OK,
+                };
+                let message = match diagnostic_id {
+                    Some(id) => format!("{message}\nDiagnostic ID: {id}"),
+                    None => message.clone(),
+                };
+                let body: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+                let title: Vec<u16> = "NGTManager".encode_utf16().chain(Some(0)).collect();
+                unsafe {
+                    MessageBoxW(
+                        std::ptr::null_mut(),
+                        body.as_ptr(),
+                        title.as_ptr(),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
             }
         }
     }
     if let Some(path) = result_file {
-        let contents = match &result {
-            Ok(message) => format!("SUCCESS\n{message}"),
-            Err(message) => format!("ERROR\n{message}"),
+        let message = match &result {
+            Ok(message) | Err(message) => message,
         };
+        let contents = format!("{}\n{message}", setup_result_status(&result));
         if let Err(error) = write_setup_result(&path, &contents) {
             eprintln!("Unable to write the install result: {error}");
             if let Ok(root) = stable_root() {
@@ -10541,6 +10574,23 @@ pub fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn setup_cancel_result_does_not_hide_recovery_failure_or_other_errors() {
+        assert_eq!(
+            setup_result_status(&Err(INSTALL_CANCELLED_MESSAGE.to_owned())),
+            "CANCELLED"
+        );
+        assert_eq!(setup_result_status(&Ok("Installed".to_owned())), "SUCCESS");
+        assert_eq!(
+            setup_result_status(&Err(
+                "The running application did not stop safely; installation was cancelled."
+                    .to_owned()
+            )),
+            "ERROR"
+        );
+        assert_eq!(setup_result_status(&Err(format!("Installation failed: {INSTALL_CANCELLED_MESSAGE}\nRecovery needs attention: access denied"))), "ERROR");
+    }
 
     #[test]
     fn online_update_leaves_runtime_restart_to_the_updater() {
@@ -12558,6 +12608,32 @@ mod tests {
         clear_update_lock(&root, update_id, "complete").unwrap();
         assert!(!update_lock_path(&root).exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn manual_operations_release_completed_update_only_after_existing_safety_checks() {
+        for operation in ["install", "repair", "uninstall"] {
+            let root = create_test_install("1.0.1");
+            let id = "00000000-0000-4000-8000-000000000001";
+            fs::write(
+                update_lock_path(&root),
+                serde_json::json!({"updateId":id}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                update_status_path(&root),
+                serde_json::json!({"updateId":id,"status":"complete","targetVersion":"1.0.1"})
+                    .to_string(),
+            )
+            .unwrap();
+            fs::write(root.join("state/update-maintenance.json"), "{}").unwrap();
+            assert!(ensure_update_operation(&root, operation, None).is_err());
+            assert!(update_lock_path(&root).exists());
+            fs::remove_file(root.join("state/update-maintenance.json")).unwrap();
+            ensure_update_operation(&root, operation, None).unwrap();
+            assert!(!update_lock_path(&root).exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
