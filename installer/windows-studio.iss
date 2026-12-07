@@ -1256,6 +1256,7 @@ begin
   else if Phase = 'commit_preparation' then Result := UiText('正在检查最终安全状态', 'Verifica dello stato finale', 'Checking the final safe state')
   else if Phase = 'commit_release' then Result := UiText('正在完成安装', 'Completamento dell''installazione', 'Finishing installation')
   else if Phase = 'complete' then Result := UiText('安装已完成', 'Installazione completata', 'Installation completed')
+  else if Phase = 'cancelled' then Result := UiText('安装已取消', 'Installazione annullata', 'Installation cancelled')
   else if Phase = 'failed' then Result := UiText('安装已停止，正在恢复原状态', 'Installazione interrotta; ripristino in corso', 'Installation stopped; restoring the previous state')
   else if Phase = 'recovery_failed' then Result := UiText('恢复需要处理，数据已保留', 'Il ripristino richiede attenzione; dati conservati', 'Recovery needs attention; data has been preserved')
   else Result := UiText('正在准备 NGTManager', 'Preparazione di NGTManager', 'Preparing NGTManager');
@@ -1433,6 +1434,18 @@ begin
   Result := (GetArrayLength(ResultLines) >= 1) and (ResultLines[0] = 'SUCCESS');
 end;
 
+function ManagerResultCancelled: Boolean;
+var
+  ResultSize: Integer;
+  ResultLines: TArrayOfString;
+begin
+  Result := False;
+  if not FileSize(ResultPath, ResultSize) then exit;
+  if (ResultSize < 0) or (ResultSize > 4096) then exit;
+  if not LoadStringsFromFile(ResultPath, ResultLines) then exit;
+  Result := (GetArrayLength(ResultLines) >= 1) and (ResultLines[0] = 'CANCELLED');
+end;
+
 function ExportFailureDiagnostics(ManagerPath: String): String;
 var
   DiagnosticPath: String;
@@ -1558,6 +1571,19 @@ begin
     exit;
   end;
 
+  if ManagerResultCancelled then
+  begin
+    PrepareSucceeded := False;
+    WizardForm.StatusLabel.Caption := UiText('安装已取消', 'Installazione annullata', 'Installation cancelled');
+    Log('NGTManager installation cancelled safely.');
+    if not WizardSilent then
+      MsgBox(UiText('安装已取消，原有数据已保留。',
+        'Installazione annullata; i dati esistenti sono stati conservati.',
+        'Installation cancelled. Existing data was preserved.'), mbInformation, MB_OK);
+    CancelWithoutPrompt := True;
+    WizardForm.Close;
+    exit;
+  end;
   ManagerError := ReadManagerError;
   if ManagerError <> '' then
     MessageText := ManagerError

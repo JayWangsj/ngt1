@@ -56,7 +56,16 @@ procedure CheckProgressTransitions;
 var
   Tick: Int64;
   WidthBefore, PositionBefore, Sample: Integer;
+  SavedResultPath: String;
 begin
+  SavedResultPath := ResultPath;
+  ResultPath := ExpandConstant('{tmp}\cancel-result-test.txt');
+  SaveStringToFile(ResultPath, 'CANCELLED' + #13#10 + 'Safely stopped', False);
+  CheckUi(ManagerResultCancelled and (not ManagerResultSucceeded), 'Safe cancellation is classified as failure or success');
+  SaveStringToFile(ResultPath, 'ERROR' + #13#10 + 'Recovery failed after cancellation', False);
+  CheckUi(not ManagerResultCancelled, 'Recovery failure is hidden as cancellation');
+  DeleteFile(ResultPath);
+  ResultPath := SavedResultPath;
   ActiveBrandPage := wpReady;
   ResetBrandProgress;
   CheckUi((BrandProgressPosition = 0) and (BrandProgressFill.Width = 0) and
