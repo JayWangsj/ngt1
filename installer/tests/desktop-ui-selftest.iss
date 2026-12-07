@@ -94,6 +94,21 @@ begin
       (BrandProgressFill.Left + BrandProgressFill.Width <= BrandProgressTrack.ClientWidth),
       'Activity segment disappears or leaves the track during repeated cycles');
   end;
+  for Sample := 1 to 3 do
+  begin
+    BrandProgressEndTick := 0;
+    BrandProgressAnimationTick := GetTickCount64 - 600000;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left + BrandProgressFill.Width = BrandProgressTrack.ClientWidth,
+      'Activity cycle restarts before reaching the right edge');
+    CheckUi(BrandProgressEndTick > 0, 'Activity endpoint was not recorded');
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left + BrandProgressFill.Width = BrandProgressTrack.ClientWidth,
+      'Activity endpoint is not held visibly before restarting');
+    BrandProgressEndTick := GetTickCount64 - 101;
+    AnimateBrandProgress;
+    CheckUi(BrandProgressFill.Left = 0, 'Next activity cycle does not restart at the left edge');
+  end;
   BrandProgressAnimationTick := GetTickCount64 - 600;
   Tick := BrandProgressAnimationTick;
   AnimateBrandProgress;

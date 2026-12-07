@@ -168,6 +168,7 @@ var
   BrandProgressDeterminate, BrandProgressStopped: Boolean;
   BrandProgressPosition: Integer;
   BrandProgressAnimationTick: Int64;
+  BrandProgressEndTick: Int64;
   DesktopLayoutReady: Boolean;
   ActiveBrandPage: Integer;
   ReadyCard: TPanel;
@@ -667,9 +668,17 @@ begin
       TravelWidth := AvailableWidth - SegmentWidth;
       if TravelWidth > 0 then
       begin
-        FillLeft := ((GetTickCount64 - BrandProgressAnimationTick) div 6) mod
-          (TravelWidth * 2);
-        if FillLeft > TravelWidth then FillLeft := TravelWidth * 2 - FillLeft;
+        if (BrandProgressEndTick > 0) and (GetTickCount64 - BrandProgressEndTick >= 100) then
+        begin
+          BrandProgressAnimationTick := GetTickCount64;
+          BrandProgressEndTick := 0;
+        end;
+        FillLeft := (GetTickCount64 - BrandProgressAnimationTick) div 6;
+        if FillLeft >= TravelWidth then
+        begin
+          FillLeft := TravelWidth;
+          if BrandProgressEndTick = 0 then BrandProgressEndTick := GetTickCount64;
+        end;
       end;
     end;
   end;
@@ -690,13 +699,17 @@ begin
   BrandProgressStopped := False;
   BrandProgressPosition := 0;
   BrandProgressAnimationTick := GetTickCount64;
+  BrandProgressEndTick := 0;
   RenderBrandProgress;
 end;
 
 procedure SetBrandProgressActive;
 begin
   if BrandProgressDeterminate or BrandProgressStopped then
+  begin
     BrandProgressAnimationTick := GetTickCount64;
+    BrandProgressEndTick := 0;
+  end;
   BrandProgressDeterminate := False;
   BrandProgressStopped := False;
   RenderBrandProgress;
