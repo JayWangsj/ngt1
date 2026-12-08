@@ -1053,6 +1053,14 @@ public static class NgtUninstallUiProbe {
   if ($primaryFailureMessage.Length -gt 400) { $primaryFailureMessage = $primaryFailureMessage.Substring(0, 400) }
   if ($primaryFailureMessage) { $cleanupProblems.Add("primary failure: $primaryFailureMessage") }
   try {
+    $portDiagnosticsPath = Join-Path $env:RUNNER_TEMP "acceptance-ports.log"
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @(3000, 55432, 55433) })
+    $portDetails = @($listeners | Select-Object LocalAddress, LocalPort, OwningProcess | ConvertTo-Json -Depth 3)
+    foreach ($ownerId in @($listeners.OwningProcess | Sort-Object -Unique)) {
+      $portDetails += Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId" -ErrorAction SilentlyContinue | Select-Object ProcessId, Name, ExecutablePath | ConvertTo-Json -Depth 3
+    }
+    $portDetails += & netsh.exe interface ipv4 show excludedportrange protocol=tcp
+    [System.IO.File]::WriteAllText($portDiagnosticsPath, ($portDetails -join "`n"), [System.Text.UTF8Encoding]::new($false))
     $runtimeDiagnosticsPath = Join-Path $env:RUNNER_TEMP "acceptance-runtime-diagnostics.log"
     if (Test-Path -LiteralPath $managerPath -PathType Leaf) {
       $installerLogForDiagnostics = if (Test-Path -LiteralPath $activeManagerInstallerLog -PathType Leaf) {
@@ -1069,6 +1077,7 @@ public static class NgtUninstallUiProbe {
     }
     $diagnosticSources = @(
       $installerLog,
+      $portDiagnosticsPath,
       (Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"),
       (Join-Path $env:RUNNER_TEMP "roundtrip-install.log"),
       $activeManagerInstallerLog,

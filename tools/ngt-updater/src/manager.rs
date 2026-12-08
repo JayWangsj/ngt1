@@ -1602,9 +1602,9 @@ fn check_windows_build() -> Result<(), String> {
 }
 
 fn ensure_port_available(port: u16) -> Result<(), String> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|_| {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|error| {
         format!(
-            "Required local port {port} is occupied by a process that NGTManager cannot verify; it was left running."
+            "Required local port {port} is unavailable; no unverified process was stopped: {error}"
         )
     })?;
     drop(listener);
@@ -12498,6 +12498,19 @@ mod tests {
         assert!(error.contains("file is missing: runtime/node.exe (component runtime,"));
         assert!(error.contains("os error"), "OS error was omitted: {error}");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn occupied_port_reports_the_original_bind_error_without_stopping_its_owner() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let message = ensure_port_available(port).unwrap_err();
+        assert!(message.contains(&format!("Required local port {port} is unavailable")));
+        assert!(
+            message.contains("os error"),
+            "OS error was omitted: {message}"
+        );
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
     }
 
     #[test]

@@ -68,7 +68,7 @@ try {
   if ((Get-Content -LiteralPath (Join-Path $runtimeAcceptanceOutputPath "acceptance-runtime-diagnostics.log") -Raw) -notmatch "runtime startup failure") {
     throw "The installer acceptance did not retain the manager diagnostic export."
   }
-  $lifecycleNames = @("roundtrip-uninstall.log", "roundtrip-install.log", "baseline-uninstall.log", "uninstaller.log", "uninstall-result.json", "update-test.inno.log")
+  $lifecycleNames = @("roundtrip-uninstall.log", "roundtrip-install.log", "baseline-uninstall.log", "uninstaller.log", "uninstall-result.json", "update-test.inno.log", "acceptance-ports.log")
   $lifecyclePaths = @()
   foreach ($name in $lifecycleNames) {
     $path = Join-Path $testRoot $name
