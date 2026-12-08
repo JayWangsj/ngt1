@@ -27,7 +27,13 @@ impl Installation {
 }
 impl Drop for Installation {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            if std::thread::panicking() {
+                eprintln!("Fixture cleanup also failed: {error}");
+            } else {
+                panic!("Fixture cleanup failed: {error}");
+            }
+        }
     }
 }
 
@@ -112,16 +118,41 @@ fn windows_updater_and_manager_share_the_same_cross_process_mutex() {
     while !ready.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(ready.exists(), "updater did not acquire the update mutex");
+    if !ready.exists() {
+        drop(child.stdin.take());
+        let exit = child.wait();
+        panic!("Updater did not publish its mutex lease; child exit: {exit:?}");
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let acquire = std::thread::spawn(move || {
-        let _guard = ngt_updater::update_mutex::WindowsMutex::acquire(&root).unwrap();
-        sender.send(()).unwrap();
+        let guard = ngt_updater::update_mutex::WindowsMutex::acquire(&root);
+        let result = guard.as_ref().map(|_| ()).map_err(Clone::clone);
+        let _ = sender.send(result);
     });
-    assert!(receiver.recv_timeout(Duration::from_millis(150)).is_err());
+    let before_release = receiver.recv_timeout(Duration::from_millis(150));
+    let blocked = matches!(
+        &before_release,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
     drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
-    receiver.recv_timeout(Duration::from_secs(3)).unwrap();
-    acquire.join().unwrap();
+    let exit = child.wait();
+    // The production mutex has a 15-second acquisition budget. Always finish
+    // both owners before assertions so a cleanup panic cannot hide the failure.
+    let after_release = if blocked {
+        receiver.recv_timeout(Duration::from_secs(16))
+    } else {
+        before_release
+    };
+    let joined = acquire.join();
+    assert!(blocked, "The manager did not wait for the updater's lease");
+    assert!(
+        exit.as_ref().is_ok_and(|status| status.success()),
+        "Updater exit: {exit:?}"
+    );
+    assert!(
+        matches!(&after_release, Ok(Ok(()))),
+        "Manager acquire result: {after_release:?}"
+    );
+    assert!(joined.is_ok(), "Manager mutex owner panicked");
     assert!(fs::read_to_string(result).unwrap().starts_with("SUCCESS"));
 }
