@@ -9,7 +9,7 @@ on:
       - ".github/workflows/windows-studio-online-update-acceptance.yml"
       - ".github/workflows/windows-studio-release-ready.yml"
       - ".cargo/config.toml"
-      - "installer/windows-studio.iss"
+      - "installer/**"
       - "package.json"
       - "scripts/build-windows-studio-*.ps1"
       - "scripts/backup-windows-studio.ps1"

@@ -10,6 +10,11 @@ function SetTimer(Wnd: HWND; Id, Interval: LongWord; Callback: LongInt): LongWor
 function KillTimer(Wnd: HWND; Id: LongWord): BOOL;
   external 'KillTimer@user32.dll stdcall';
 
+function NewUninstallOperationId: String;
+begin
+  Result := 'uninstall-' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(GetTickCount64);
+end;
+
 function UninstallPhaseText(const Phase: String): String;
 begin
   if Phase = 'uninstall_recovery' then Result := UiText('检查恢复状态', 'Verifica del ripristino', 'Checking recovery state')
@@ -81,7 +86,7 @@ begin
       'Manager missing. Repair the installation first; business data was preserved.'), mbError, MB_OK);
     Exit;
   end;
-  UninstallId := 'uninstall-' + GetDateTimeString('yyyymmddhhnnss', '', '') + '-' + IntToStr(GetTickCount64);
+  UninstallId := NewUninstallOperationId;
   UninstallHelper := ExpandConstant('{tmp}\NGTManager-uninstall.exe');
   if not FileCopy(ManagerPath, UninstallHelper, False) then Exit;
   if GetSHA256OfFile(ManagerPath) <> GetSHA256OfFile(UninstallHelper) then Exit;

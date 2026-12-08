@@ -838,8 +838,13 @@ describe("Windows persistent startup", () => {
     expect(definition).toContain("Result := Operation +");
     expect(definition).toContain("Operation := 'install'");
     expect(definition).toContain("Operation := 'update'");
-    expect(definition).toContain("function InitializeUninstall()");
-    expect(definition).toContain("Exec(ManagerPath, 'uninstall'");
+    expect(definition).toContain('#include "uninstall-ui.iss"');
+    const uninstall = await readFile("installer/uninstall-ui.iss", "utf8");
+    expect(uninstall).toContain("function InitializeUninstall()");
+    expect(uninstall).toContain("'uninstall ' + UninstallId");
+    expect(uninstall).toContain("ewNoWait");
+    expect(uninstall).toContain("ProcessWizardMessages");
+    expect(uninstall).toContain("record-uninstall-result");
     expect(definition).toContain("SetupLogging=yes");
     expect(definition).toContain("{autodesktop}");
     expect(definition).toContain("{autoprograms}");

@@ -325,6 +325,7 @@ var
 begin
   Output := ExpandConstant('{param:UiTestResult|}');
   try
+    CheckUi(SafeOperationId(NewUninstallOperationId), 'Native uninstall operation identity is invalid');
     CheckUi((BrandProgressFill.Width = 0) or
       (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
       'Initial progress exposes an unmeasured fill before the first extraction callback');
