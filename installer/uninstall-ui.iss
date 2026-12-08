@@ -4,6 +4,7 @@ var
   UninstallStartTick, UninstallPhaseTick: Int64;
   UninstallOriginalProc: LongInt;
   UninstallStage, UninstallElapsed, UninstallDescription: TNewStaticText;
+  UninstallCancelButton: TNewButton;
 
 function SetTimer(Wnd: HWND; Id, Interval: LongWord; Callback: LongInt): LongWord;
   external 'SetTimer@user32.dll stdcall';
@@ -64,9 +65,9 @@ begin
   if Msg = $002B then
   begin
     ReadDrawItem(Item, LParam, SizeOf(Item));
-    if Item.Window = UninstallProgressForm.CancelButton.Handle then
+    if Item.Window = UninstallCancelButton.Handle then
     begin
-      DrawBrandButton(UninstallProgressForm.CancelButton, Item.DC, Item.Bounds, False, Item.State, clWhite);
+      DrawBrandButton(UninstallCancelButton, Item.DC, Item.Bounds, False, Item.State, clWhite);
       Result := 1; Exit;
     end;
   end;
@@ -93,60 +94,83 @@ begin
   Result := True;
 end;
 
-procedure InitializeUninstallProgressForm;
-var Rail: TPanel; Logo, RailImage: TBitmapImage; Product, Version, Eyebrow: TNewStaticText; Asset: String;
+procedure CreateUninstallTheme(Form: TSetupForm; CancelButton: TNewButton; InstallHooks: Boolean);
+var Rail: TPanel; Logo, RailImage: TBitmapImage; Product, Version, Eyebrow: TNewStaticText; Asset: String; Area: TRect;
 begin
-  UninstallProgressForm.ClientWidth := ScaleX(680);
-  UninstallProgressForm.ClientHeight := ScaleY(350);
-  UninstallProgressForm.Color := clWhite;
-  UninstallProgressForm.Font.Name := 'Segoe UI';
-  UninstallProgressForm.Font.Size := 10;
-  UninstallProgressForm.PageNameLabel.Visible := False;
-  UninstallProgressForm.PageDescriptionLabel.Visible := False;
-  UninstallProgressForm.StatusLabel.Visible := False;
-  UninstallProgressForm.ProgressBar.Visible := False;
-  UninstallProgressForm.CancelButton.SetBounds(ScaleX(556), ScaleY(304), ScaleX(104), ScaleY(32));
-  UseBrandButton(UninstallProgressForm.CancelButton);
-  Rail := TPanel.Create(UninstallProgressForm); Rail.Parent := UninstallProgressForm;
-  Rail.SetBounds(0, 0, ScaleX(200), ScaleY(350)); Rail.BevelOuter := bvNone; Rail.Color := $00F7FAFB;
-  RailImage := TBitmapImage.Create(UninstallProgressForm); RailImage.Parent := Rail;
-  RailImage.SetBounds(0, 0, Rail.Width, Rail.Height); RailImage.Stretch := True;
+  Form.ClientWidth := ScaleX(680);
+  Form.ClientHeight := ScaleY(350);
+  Form.Color := clWhite;
+  Form.Font.Name := 'Segoe UI';
+  Form.Font.Size := 10;
+  CancelButton.SetBounds(ScaleX(556), ScaleY(304), ScaleX(104), ScaleY(32));
+  CancelButton.Anchors := [akRight, akBottom];
+  if InstallHooks then UseBrandButton(CancelButton);
+  Rail := TPanel.Create(Form); Rail.Parent := Form;
+  Rail.SetBounds(0, 0, ScaleX(200), ScaleY(350)); Rail.BevelOuter := bvNone; Rail.Color := $00F7FAFB; Rail.Anchors := [akLeft, akTop, akBottom];
+  RailImage := TBitmapImage.Create(Form); RailImage.Parent := Rail;
+  RailImage.SetBounds(0, 0, Rail.Width, Rail.Height); RailImage.Stretch := True; RailImage.Anchors := [akLeft, akTop, akRight, akBottom];
   Asset := ExpandConstant('{localappdata}\NGTManager\assets\uninstall-rail.bmp');
   if FileExists(Asset) then RailImage.Bitmap.LoadFromFile(Asset);
-  Logo := TBitmapImage.Create(UninstallProgressForm); Logo.Parent := Rail;
+  Logo := TBitmapImage.Create(Form); Logo.Parent := Rail;
   Logo.SetBounds(ScaleX(28), ScaleY(38), ScaleX(80), ScaleY(80)); Logo.Stretch := True;
   Asset := ExpandConstant('{localappdata}\NGTManager\assets\uninstall-brand.bmp');
   if FileExists(Asset) then Logo.Bitmap.LoadFromFile(Asset);
-  Product := TNewStaticText.Create(UninstallProgressForm); Product.Parent := Rail;
+  Product := TNewStaticText.Create(Form); Product.Parent := Rail;
   Product.SetBounds(ScaleX(22), ScaleY(144), ScaleX(176), ScaleY(32)); Product.Font.Size := 19; Product.Font.Style := [fsBold]; Product.Caption := 'NGTManager';
-  Version := TNewStaticText.Create(UninstallProgressForm); Version.Parent := Rail;
+  Version := TNewStaticText.Create(Form); Version.Parent := Rail;
   Version.SetBounds(ScaleX(24), ScaleY(184), ScaleX(160), ScaleY(24)); Version.Caption := 'v{#AppVersion}'; Version.Font.Color := $00576D70;
-  Eyebrow := TNewStaticText.Create(UninstallProgressForm); Eyebrow.Parent := UninstallProgressForm;
+  Eyebrow := TNewStaticText.Create(Form); Eyebrow.Parent := Form;
   Eyebrow.SetBounds(ScaleX(228), ScaleY(30), ScaleX(412), ScaleY(24)); Eyebrow.Font.Color := $0000789A;
   Eyebrow.Caption := UiText('卸载 NGTManager', 'Disinstallazione NGTManager', 'Uninstall NGTManager');
-  UninstallStage := TNewStaticText.Create(UninstallProgressForm); UninstallStage.Parent := UninstallProgressForm;
+  UninstallStage := TNewStaticText.Create(Form); UninstallStage.Parent := Form;
   UninstallStage.SetBounds(ScaleX(228), ScaleY(70), ScaleX(412), ScaleY(64)); UninstallStage.AutoSize := False;
   UninstallStage.WordWrap := True; UninstallStage.Font.Size := 19; UninstallStage.Font.Style := [fsBold];
   UninstallStage.Caption := UiText('正在准备卸载', 'Preparazione della disinstallazione', 'Preparing to uninstall');
-  UninstallDescription := TNewStaticText.Create(UninstallProgressForm); UninstallDescription.Parent := UninstallProgressForm;
+  UninstallDescription := TNewStaticText.Create(Form); UninstallDescription.Parent := Form;
   UninstallDescription.SetBounds(ScaleX(228), ScaleY(144), ScaleX(412), ScaleY(54)); UninstallDescription.AutoSize := False; UninstallDescription.WordWrap := True;
   UninstallDescription.Font.Color := $00576D70;
   UninstallDescription.Caption := UiText('仅移除程序文件。业务数据、备份和诊断报告将保留。',
     'Verranno rimossi solo i programmi. Dati, backup e diagnostica saranno conservati.',
     'Program files will be removed. Business data, backups and diagnostics will be retained.');
-  BrandProgressTrack := TPanel.Create(UninstallProgressForm); BrandProgressTrack.Parent := UninstallProgressForm;
+  BrandProgressTrack := TPanel.Create(Form); BrandProgressTrack.Parent := Form;
   BrandProgressTrack.SetBounds(ScaleX(228), ScaleY(220), ScaleX(412), ScaleY(8)); BrandProgressTrack.BevelOuter := bvNone; BrandProgressTrack.Color := $00E9E7E1;
-  BrandProgressFill := TPanel.Create(UninstallProgressForm); BrandProgressFill.Parent := BrandProgressTrack;
+  BrandProgressFill := TPanel.Create(Form); BrandProgressFill.Parent := BrandProgressTrack;
   BrandProgressFill.BevelOuter := bvNone; BrandProgressFill.Color := $002DC6F4;
   ApplyRoundedCard(BrandProgressTrack);
-  UninstallElapsed := TNewStaticText.Create(UninstallProgressForm); UninstallElapsed.Parent := UninstallProgressForm;
+  UninstallElapsed := TNewStaticText.Create(Form); UninstallElapsed.Parent := Form;
   UninstallElapsed.SetBounds(ScaleX(228), ScaleY(242), ScaleX(412), ScaleY(40)); UninstallElapsed.AutoSize := False; UninstallElapsed.WordWrap := True;
   UninstallElapsed.Font.Color := $00576D70;
+  Eyebrow.AutoSize := False; Eyebrow.Anchors := [akLeft, akTop, akRight];
+  UninstallStage.Anchors := [akLeft, akTop, akRight];
+  UninstallDescription.Anchors := [akLeft, akTop, akRight];
+  BrandProgressTrack.Anchors := [akLeft, akRight, akBottom];
+  UninstallElapsed.Anchors := [akLeft, akRight, akBottom];
+  if DesktopWorkArea(Form.Handle, Area) then
+  begin
+    if Form.Width > Area.Right - Area.Left - 24 then Form.Width := Area.Right - Area.Left - 24;
+    if Form.Height > Area.Bottom - Area.Top - 24 then Form.Height := Area.Bottom - Area.Top - 24;
+    Form.Left := Area.Left + (Area.Right - Area.Left - Form.Width) div 2;
+    Form.Top := Area.Top + (Area.Bottom - Area.Top - Form.Height) div 2;
+  end;
+  UninstallDescription.Visible := Form.ClientHeight >= ScaleY(320);
   ActiveBrandPage := wpInstalling;
-  UninstallOriginalProc := GetWindowLong(UninstallProgressForm.Handle, -4);
-  SetWindowLong(UninstallProgressForm.Handle, -4, CreateCallback(@UninstallWindowProc));
-  SetTimer(UninstallProgressForm.Handle, 1, 100, 0);
-  FitDesktopWindow(UninstallProgressForm.Handle);
+  if InstallHooks then
+  begin
+  UninstallCancelButton := CancelButton;
+  UninstallOriginalProc := GetWindowLong(Form.Handle, -4);
+  SetWindowLong(Form.Handle, -4, CreateCallback(@UninstallWindowProc));
+  SetTimer(Form.Handle, 1, 100, 0);
+  end;
+end;
+
+procedure InitializeUninstallProgressForm;
+var I: Integer;
+begin
+  UninstallProgressForm.CancelButton.Parent := UninstallProgressForm;
+  for I := 0 to UninstallProgressForm.ControlCount - 1 do
+    if UninstallProgressForm.Controls[I] <> UninstallProgressForm.CancelButton then
+      UninstallProgressForm.Controls[I].Visible := False;
+  CreateUninstallTheme(UninstallProgressForm, UninstallProgressForm.CancelButton, True);
 end;
 
 procedure RunUninstallPreparation;

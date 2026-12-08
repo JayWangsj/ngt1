@@ -315,6 +315,24 @@ end;
 function TestUserUILanguage: Integer;
   external 'GetUserDefaultUILanguage@kernel32.dll stdcall';
 
+procedure CheckUninstallTheme;
+var Form: TSetupForm; Button: TNewButton; SavedTrack, SavedFill: TPanel;
+begin
+  SavedTrack := BrandProgressTrack; SavedFill := BrandProgressFill;
+  Form := CreateCustomForm(680, 350, False, False);
+  try
+    Button := TNewButton.Create(Form); Button.Parent := Form;
+    CreateUninstallTheme(Form, Button, False);
+    CheckUi(UninstallStage.Left > 0, 'Uninstall stage has no content inset');
+    CheckUi(UninstallStage.Left + UninstallStage.Width <= Form.ClientWidth, 'Uninstall heading exceeds the working area');
+    CheckUi(Button.Top + Button.Height <= Form.ClientHeight, 'Uninstall button is below the working area');
+    CheckUi(BrandProgressTrack.Top + BrandProgressTrack.Height <= Button.Top, 'Uninstall progress overlaps the action area');
+    CheckUi(BrandProgressTrack.Width > 0, 'Uninstall progress has no measurable track');
+  finally
+    Form.Free; BrandProgressTrack := SavedTrack; BrandProgressFill := SavedFill;
+  end;
+end;
+
 procedure RunDesktopUiSelfTests;
 var
   Tick: Int64;
@@ -394,7 +412,8 @@ begin
     CheckUi(not InstallMetrics.Visible, 'Progress redraw revealed hidden metrics');
     InstallMetrics.Visible := True;
     CheckCompactLayouts;
-    SaveStringToFile(Output, 'PASS: empty initial fill and native pixels; three progress sequences; mode handoff, invalid counters, foreign task and failure stop; stable heartbeat; language, 16 normalized DPI layouts and minimize/restore', False);
+    CheckUninstallTheme;
+    SaveStringToFile(Output, 'PASS: empty initial fill and native pixels; three progress sequences; mode handoff, invalid counters, foreign task and failure stop; stable heartbeat; language, 16 normalized DPI layouts and minimize/restore; native uninstall identity and theme bounds', False);
     FinishUiTest(0);
   except
     SaveStringToFile(Output, 'FAIL: ' + GetExceptionMessage, False);
