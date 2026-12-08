@@ -7885,7 +7885,7 @@ fn capture_previous_update(root: &Path) -> Result<Option<PreviousUpdate>, String
     };
     if !matches!(
         status["status"].as_str(),
-        Some("failed" | "interrupted" | "queued" | "starting" | "superseded")
+        Some("complete" | "failed" | "interrupted" | "queued" | "starting" | "superseded")
     ) {
         return Ok(None);
     }

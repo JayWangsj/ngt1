@@ -33,7 +33,12 @@ impl Drop for Installation {
 
 #[test]
 fn windows_manager_accepts_only_a_matching_archived_supersession() {
-    for forged in [false, true] {
+    for (previous_status, forged) in [
+        ("failed", false),
+        ("failed", true),
+        ("complete", false),
+        ("complete", true),
+    ] {
         let fixture = Installation::new();
         let root = fixture.root();
         let release = root.join("releases/v2.0.27");
@@ -43,7 +48,7 @@ fn windows_manager_accepts_only_a_matching_archived_supersession() {
         fs::write(release.join("studio-release.json"), json!({"version":"2.0.27","commit":commit,"files":{"application.bin":format!("{:x}",Sha256::digest(b"release"))}}).to_string()).unwrap();
         fs::write(root.join("state/studio.json"), json!({"formatVersion":1,"installRoot":root,"activeRelease":release,"dataRoot":root.join("data"),"version":"2.0.27","repository":"JayWangsj/ngt1","maintenance":false}).to_string()).unwrap();
         let old = "00000000-0000-4000-8000-000000000001";
-        let snapshot = json!({"status":{"status":"failed","updateId":old,"previousVersion":"2.0.25"},"lock":null});
+        let snapshot = json!({"status":{"status":previous_status,"updateId":old,"previousVersion":"2.0.25"},"lock":null});
         fs::write(root.join("state/transaction.json"),json!({"formatVersion":3,"operationId":"repair","operation":"repair","stage":"committed","candidateRelease":release,"previousUpdate":snapshot}).to_string()).unwrap();
         fs::write(
             root.join("state/update-history/repair.json"),
@@ -52,7 +57,7 @@ fn windows_manager_accepts_only_a_matching_archived_supersession() {
         .unwrap();
         fs::write(root.join("state/update-status.json"),json!({
             "status":"superseded","stage":"complete","operation":"manual-install",
-            "updateId":old,"previousUpdateId":old,"previousStatus":"failed",
+            "updateId":old,"previousUpdateId":old,"previousStatus":previous_status,
             "manualInstallId":if forged {"different-repair"} else {"repair"},
             "previousVersion":"2.0.25","targetVersion":"2.0.27","currentVersion":"2.0.27","actualVersion":"2.0.27","buildCommit":commit,
             "executorAlive":false,"manualReview":false,"createdAt":null,"updatedAt":"2026-12-01T10:00:00Z",

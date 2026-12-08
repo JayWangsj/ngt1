@@ -302,7 +302,7 @@ fn update_history_keeps_legacy_transactions_without_evidence_unchanged() {
 }
 
 #[test]
-fn update_history_captures_same_version_repairs_but_not_completed_online_updates() {
+fn update_history_captures_same_version_repairs_and_completed_online_updates() {
     let fixture = Fixture::new();
     fixture.change_status(|s| {
         s["targetVersion"] = json!("2.0.27");
@@ -323,10 +323,38 @@ fn update_history_captures_same_version_repairs_but_not_completed_online_updates
     fixture.change_status(|s| {
         s["status"] = json!("complete");
     });
-    assert!(capture_previous_update(&fixture.0).unwrap().is_none());
+    let captured = capture_previous_update(&fixture.0).unwrap();
+    assert!(captured.is_some());
+    fixture.change_transaction(|transaction| transaction.previous_update = captured);
     let completed = fixture.status();
-    assert!(fixture.reconcile().is_err());
-    assert_eq!(fixture.status(), completed);
+    fixture.reconcile().unwrap();
+    assert_eq!(fixture.status()["status"], "superseded");
+    assert_eq!(fixture.status()["previousStatus"], "complete");
+    let history =
+        read_update_value(&update_history_path(&fixture.0, &fixture.transaction()).unwrap())
+            .unwrap();
+    assert_eq!(history["status"], completed);
+    reserve_online_update(&fixture.0, NEXT_ID, "2.0.28").unwrap();
+}
+
+#[test]
+fn update_history_preserves_completed_task_when_new_install_health_fails() {
+    let fixture = Fixture::new();
+    fixture.change_status(|s| s["status"] = json!("complete"));
+    let captured = capture_previous_update(&fixture.0).unwrap();
+    assert!(captured.is_some());
+    fixture.change_transaction(|transaction| transaction.previous_update = captured);
+    let previous = fixture.status();
+    assert!(fixture
+        .with_health(json!({"status":"unavailable"}), |url| {
+            reconcile_previous_update_at(&fixture.0, url)
+        })
+        .is_err());
+    assert_eq!(fixture.status(), previous);
+    assert!(update_lock_path(&fixture.0).exists());
+    assert!(!update_history_path(&fixture.0, &fixture.transaction())
+        .unwrap()
+        .exists());
 }
 
 #[cfg(windows)]
