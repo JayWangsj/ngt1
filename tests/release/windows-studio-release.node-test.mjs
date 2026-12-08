@@ -982,3 +982,84 @@ test("public verification hashes all promoted bytes rather than trusting release
     /SHA256/,
   );
 });
+test(
+  "update-entry probe fails promptly only for its own unsuccessful task",
+  { timeout: 1000 },
+  async () => {
+    const source = (
+      await readFile("tests/release/windows-studio-start-update-ui.mjs", "utf8")
+    ).replace('import { chromium } from "@playwright/test";', "");
+    const result = {
+      updateId: "current",
+      executorConfirmed: true,
+      targetVersion: "2.0.32",
+    };
+    const response = (body, method = "GET") => ({
+      request: () => ({ method: () => method }),
+      url: () => "http://127.0.0.1:3000/api/system-update/status",
+      json: async () => body,
+      status: () => (method === "POST" ? 202 : 200),
+    });
+    let closed = false,
+      checks = 0;
+    const panel = {
+      waitFor: async () => {},
+      getAttribute: async () => "false",
+      getByRole: () => ({
+        isVisible: async () => true,
+        waitFor: async () => {},
+        click: async () => {},
+      }),
+      locator: () => ({
+        count: async () => 0,
+        filter: () => ({ waitFor: () => new Promise(() => {}) }),
+      }),
+    };
+    const page = {
+      goto: async () => {},
+      getByRole: () => panel,
+      on: () => {},
+      evaluate: async () => ({ status: "failed", updateId: "current" }),
+      waitForResponse: async (predicate) => {
+        if (checks === 0) {
+          checks++;
+          return response(result, "POST");
+        }
+        for (const body of [
+          { updateId: "old", status: "failed" },
+          { updateId: "current", status: "running" },
+          { updateId: "current", status: "failed" },
+        ]) {
+          checks++;
+          if (await predicate(response(body))) return response(body);
+        }
+        throw new Error("The current failure was ignored.");
+      },
+    };
+    const AsyncFunction = Object.getPrototypeOf(
+      async function () {},
+    ).constructor;
+    const run = new AsyncFunction("chromium", "process", source);
+    await assert.rejects(
+      run(
+        {
+          launch: async () => ({
+            newPage: async () => page,
+            close: async () => {
+              closed = true;
+            },
+          }),
+        },
+        {
+          argv: ["node", "probe", "2.0.32"],
+          env: { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" },
+        },
+      ),
+      (error) =>
+        error.cause?.message ===
+        "The current update reached an unsuccessful terminal state.",
+    );
+    assert.equal(checks, 4);
+    assert.equal(closed, true);
+  },
+);

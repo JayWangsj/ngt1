@@ -68,8 +68,25 @@ try {
   if ((Get-Content -LiteralPath (Join-Path $runtimeAcceptanceOutputPath "acceptance-runtime-diagnostics.log") -Raw) -notmatch "runtime startup failure") {
     throw "The installer acceptance did not retain the manager diagnostic export."
   }
-  Write-Output "Shared-open diagnostic capture and sanitization passed."
+  $lifecycleNames = @("roundtrip-uninstall.log", "roundtrip-install.log", "baseline-uninstall.log", "uninstaller.log", "uninstall-result.json", "update-test.inno.log")
+  $lifecyclePaths = @()
+  foreach ($name in $lifecycleNames) {
+    $path = Join-Path $testRoot $name
+    [System.IO.File]::WriteAllText($path, "failure step=remove error=5 recovery=retained password=fixture-secret")
+    $lifecyclePaths += $path
+  }
+  $privatePath = Join-Path $testRoot "studio.json"
+  [System.IO.File]::WriteAllText($privatePath, '{"password":"must-not-export"}')
+  & (Join-Path $PSScriptRoot "write-windows-studio-diagnostics.ps1") -Stage installer-acceptance -Tag v2.0.16 -Commit ("a" * 40) -SourcePaths ($lifecyclePaths + $privatePath) -OutputDirectory $acceptanceOutputPath
+  foreach ($name in $lifecycleNames) {
+    $text = Get-Content -LiteralPath (Join-Path $acceptanceOutputPath $name) -Raw
+    if ($text -notmatch "step=remove error=5 recovery=retained" -or $text -match "fixture-secret") { throw "Lifecycle diagnostic retention or redaction failed: $name" }
+  }
+  if (Test-Path -LiteralPath (Join-Path $acceptanceOutputPath "studio.json")) { throw "Private installation configuration was exported." }
+  Write-Output "Shared-open diagnostic capture and sanitization passed, including uninstall and online Inno logs."
 } finally {
   if ($writer) { $writer.Dispose() }
+  if ((Split-Path -Leaf $testRoot) -notmatch '^ngt-diagnostics-test-[a-f0-9]{32}$' -or
+      (Resolve-Path -LiteralPath $testRoot).Path -ne [System.IO.Path]::GetFullPath($testRoot)) { throw "Unexpected diagnostic fixture cleanup path." }
   Remove-Item -LiteralPath $testRoot -Recurse -Force
 }

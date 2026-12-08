@@ -1180,6 +1180,11 @@ public static class NgtUninstallUiProbe {
         if ($cleanupMessage.Length -gt 600) { $cleanupMessage = $cleanupMessage.Substring(0, 600) }
         $cleanupProblems.Add("uninstaller: $cleanupMessage")
         Write-Warning ("Installer acceptance cleanup failed: " + $cleanupMessage)
+        try {
+          & (Join-Path $PSScriptRoot "write-windows-studio-diagnostics.ps1") `
+            -Stage "installer-acceptance" -Tag ("v" + $ExpectedVersion) -Commit $env:GITHUB_SHA `
+            -Version $ExpectedVersion -Message $primaryFailureMessage -SourcePaths @($uninstallerLog) -EmitToConsole
+        } catch { Write-Warning "The uninstall cleanup log could not be retained." }
       }
     } elseif ($allowInnoUninstall -and (Test-Path -LiteralPath (Join-Path $installRoot "state\studio.json"))) {
       $cleanupSafe = $false
