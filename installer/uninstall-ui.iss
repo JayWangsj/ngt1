@@ -191,32 +191,55 @@ begin
   CreateUninstallTheme(UninstallProgressForm, UninstallProgressForm.CancelButton, True);
 end;
 
+function RunUninstallManagerCommand(const Command, FileId: String): String;
+var Parameters: String; AnsiResult: AnsiString; Process: THandle; Code, ProcessId: Integer; Deadline: Int64;
+begin
+  ResultPath := ExpandConstant('{tmp}\NGTManager-setup-result-' + FileId + '.txt');
+  ProgressPath := ExpandConstant('{tmp}\NGTManager-setup-progress-' + FileId + '.txt');
+  ProcessIdPath := ExpandConstant('{tmp}\NGTManager-setup-process-' + FileId + '.pid');
+  Parameters := Command + ' --result-file "' + ResultPath + '" --progress-file "' + ProgressPath + '" --process-id-file "' + ProcessIdPath + '"';
+  if not Exec(UninstallHelper, Parameters, ExpandConstant('{tmp}'), SW_HIDE, ewNoWait, Code) then
+    RaiseException('Unable to start the NGTManager uninstall helper. Program files were preserved.');
+  Deadline := GetTickCount64 + 10000;
+  ProcessId := 0;
+  while (ProcessId = 0) and (GetTickCount64 < Deadline) do
+  begin
+    ProcessId := ReadSetupProcessId(ProcessIdPath);
+    if ProcessId = 0 then begin ProcessWizardMessages; Sleep(50); end;
+  end;
+  if ProcessId = 0 then RaiseException('Uninstall manager process identity was not received. Program files were preserved.');
+  Process := OpenProcess($00101000, False, ProcessId);
+  if Process <> 0 then
+  begin
+    try
+      while WaitForSingleObject(Process, 100) = $00000102 do ProcessWizardMessages;
+    finally CloseHandle(Process); end;
+  end
+  else if not FileExists(ResultPath) then RaiseException('Unable to verify uninstall manager process. Program files were preserved.');
+  if not LoadStringFromFile(ResultPath, AnsiResult) then RaiseException('Uninstall result unavailable. Program files were preserved.');
+  Result := AnsiResult;
+end;
+
 procedure RunUninstallPreparation;
-var Parameters, PidText, ResultText: String; AnsiPid, AnsiResult: AnsiString; Process: THandle; Code: Integer; Deadline: Int64;
+var ResultText, RemovalId: String;
 begin
   Log('NGT uninstall: starting asynchronous safe preparation');
   UninstallStarted := True; UninstallPreparing := True;
   UninstallStartTick := GetTickCount64; UninstallPhaseTick := UninstallStartTick;
   UninstallProgressForm.CancelButton.Enabled := False;
-  ResultPath := ExpandConstant('{tmp}\NGTManager-setup-result-' + UninstallId + '.txt');
-  ProgressPath := ExpandConstant('{tmp}\NGTManager-setup-progress-' + UninstallId + '.txt');
-  ProcessIdPath := ExpandConstant('{tmp}\NGTManager-setup-process-' + UninstallId + '.pid');
   ResetBrandProgress;
-  Parameters := 'uninstall ' + UninstallId + ' --result-file "' + ResultPath + '" --progress-file "' + ProgressPath + '" --process-id-file "' + ProcessIdPath + '"';
-  if not Exec(UninstallHelper, Parameters, ExpandConstant('{tmp}'), SW_HIDE, ewNoWait, Code) then
-    RaiseException(UiText('无法启动安全卸载。程序文件尚未删除。', 'Impossibile avviare la disinstallazione sicura.', 'Unable to start safe uninstallation. Program files were not removed.'));
-  Deadline := GetTickCount64 + 10000;
-  while (not FileExists(ProcessIdPath)) and (GetTickCount64 < Deadline) do begin ProcessWizardMessages; Sleep(50); end;
-  if not LoadStringFromFile(ProcessIdPath, AnsiPid) then RaiseException('Uninstall manager process identity was not received. Program files were preserved.');
-  Process := OpenProcess($00101000, False, StrToIntDef(Trim(AnsiPid), 0));
-  if Process = 0 then RaiseException('Unable to verify uninstall manager process. Program files were preserved.');
-  try
-    while WaitForSingleObject(Process, 100) = $00000102 do ProcessWizardMessages;
-  finally CloseHandle(Process); end;
-  if not LoadStringFromFile(ResultPath, AnsiResult) then RaiseException('Uninstall result unavailable. Program files were preserved.');
-  ResultText := AnsiResult;
-  if Copy(ResultText, 1, 8) <> 'SUCCESS' + #10 then RaiseException(UiText('安全停止未完成，程序文件已保留。', 'Arresto sicuro non riuscito; file conservati.', 'Safe shutdown did not finish; program files were preserved.') + #13#10 + ResultText);
-  Log('NGT uninstall: safe preparation completed; starting program removal');
+  ResultText := RunUninstallManagerCommand('uninstall ' + UninstallId, UninstallId);
+  if Copy(ResultText, 1, 8) <> 'SUCCESS' + #10 then
+    RaiseException(UiText('安全停止未完成，程序文件已保留。', 'Arresto sicuro non riuscito; file conservati.', 'Safe shutdown did not finish; program files were preserved.') + #13#10 + ResultText);
+  Log('NGT uninstall: safe preparation completed; starting asynchronous payload removal');
+  RemovalId := UninstallId + '-remove';
+  ResetBrandProgress;
+  ResultText := RunUninstallManagerCommand(
+    'uninstall-remove-program ' + UninstallId + ' ' + RemovalId,
+    RemovalId);
+  if Copy(ResultText, 1, 8) <> 'SUCCESS' + #10 then
+    RaiseException(UiText('程序文件未能安全移除。数据和备份已保留，请检查错误详情。', 'Impossibile rimuovere i programmi in sicurezza. Dati e backup sono stati conservati; controlla i dettagli.', 'Program files could not be safely removed. Data and backups were preserved; review the error details.') + #13#10 + ResultText);
+  Log('NGT uninstall: asynchronous payload removal completed');
   ResetBrandProgress;
   UninstallPreparing := False; CurrentPhase := 'removing_program_files';
   UninstallPhaseTick := GetTickCount64; UninstallStage.Caption := UninstallPhaseText('removing_program_files');

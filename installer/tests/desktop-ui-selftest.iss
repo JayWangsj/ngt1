@@ -339,12 +339,19 @@ var
   Tick: Int64;
   Phases: TArrayOfString;
   I, Loads, Layouts, Pass: Integer;
-  Output, ExpectedLanguage: String;
+  Output, ExpectedLanguage, PidFixture: String;
   LanguageId: Integer;
 begin
   Output := ExpandConstant('{param:UiTestResult|}');
   try
     CheckUi(SafeOperationId(NewUninstallOperationId), 'Native uninstall operation identity is invalid');
+    PidFixture := ExpandConstant('{tmp}\pid-publication-fixture.pid');
+    SaveStringToFile(PidFixture, '', False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 0, 'An empty PID file was treated as ready');
+    SaveStringToFile(PidFixture, '123', False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 123, 'A legacy PID record was not accepted');
+    SaveStringToFile(PidFixture, '123' + #10, False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 123, 'A complete PID record was not accepted');
     CheckUi((BrandProgressFill.Width = 0) or
       (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
       'Initial progress exposes an unmeasured fill before the first extraction callback');

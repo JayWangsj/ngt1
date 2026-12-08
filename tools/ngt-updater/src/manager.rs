@@ -1630,7 +1630,7 @@ static INSTALL_EXTRACTION_METRICS: OnceLock<Option<(u64, u32)>> = OnceLock::new(
 fn command_operation_id(args: &[String]) -> Option<&str> {
     let position = match args.first()?.as_str() {
         "install" | "update" => 2,
-        "uninstall" | "record-uninstall-result" => 1,
+        "uninstall" | "uninstall-remove-program" | "record-uninstall-result" => 1,
         _ => return None,
     };
     args.get(position).map(String::as_str)
@@ -10062,9 +10062,58 @@ fn record_uninstall_result(root: &Path, id: &str, outcome: &str) -> Result<Strin
     Ok("Uninstall result recorded.".to_owned())
 }
 
+fn remove_uninstall_payloads(root: &Path) -> Result<(), String> {
+    for name in ["releases", "assets"] {
+        let path = root.join(name);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Unable to inspect program directory '{name}' (stage=uninstall_remove_program, errorCode={}): {error}",
+                    error.raw_os_error().map_or_else(|| format!("{:?}", error.kind()), |code| code.to_string())
+                ));
+            }
+        };
+        if !metadata.file_type().is_dir() {
+            return Err(format!(
+                "Program directory '{name}' is not a real directory (stage=uninstall_remove_program, errorCode=UNINSTALL_PATH_TYPE_INVALID)."
+            ));
+        }
+        fs::remove_dir_all(&path).map_err(|error| {
+            format!(
+                "Unable to remove program directory '{name}' (stage=uninstall_remove_program, errorCode={}): {error}",
+                error.raw_os_error().map_or_else(|| format!("{:?}", error.kind()), |code| code.to_string())
+            )
+        })?;
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(format!(
+                    "Program directory '{name}' remains after removal (stage=uninstall_remove_program, errorCode=UNINSTALL_PATH_REMAINS)."
+                ));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Unable to verify removal of program directory '{name}' (stage=uninstall_remove_program, errorCode={}): {error}",
+                    error.raw_os_error().map_or_else(|| format!("{:?}", error.kind()), |code| code.to_string())
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn valid_uninstall_operation_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 fn uninstall_core(root: &Path, id: &str) -> Result<String, String> {
-    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    if !valid_uninstall_operation_id(id) {
         return Err("Invalid uninstall operation identity.".to_owned());
     }
     set_operation_id(root, id);
@@ -10104,6 +10153,47 @@ fn uninstall_core(root: &Path, id: &str) -> Result<String, String> {
     drop(_lock);
     record_uninstall_result(root, id, "pending")?;
     Ok("NGTManager stopped safely. Program removal is pending; business data and backups were retained.".to_owned())
+}
+
+fn uninstall_remove_program(root: &Path, id: &str) -> Result<String, String> {
+    if !valid_uninstall_operation_id(id) {
+        return Err("Invalid uninstall operation identity.".to_owned());
+    }
+    set_operation_id(root, id);
+    let _lock = lock_state(root)?;
+    let transaction = read_transaction(root)?;
+    let result = optional_update_value(&root.join("state/uninstall-result.json"))?;
+    if transaction.operation != Operation::Uninstall
+        || transaction.stage != Stage::Committed
+        || transaction.operation_id != id
+        || result.as_ref().is_none_or(|value| {
+            value["operationId"].as_str() != Some(id)
+                || value["outcome"].as_str() != Some("pending")
+        })
+        || !is_uninstalled(root, read_config(root)?.as_ref())?
+    {
+        return Err("Safe uninstall preparation was not confirmed for this operation.".to_owned());
+    }
+    let mut progress = InstallProgress::new(id);
+    progress.uninstall = true;
+    progress.set_phase("uninstall_remove_program");
+    if let Err(error) = remove_uninstall_payloads(root) {
+        progress
+            .set_phase_failure_with_code("uninstall_remove_program", "PROGRAM_FILE_REMOVAL_FAILED");
+        *progress
+            .finished
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        let _ = progress.stop_sender.send(());
+        return Err(error);
+    }
+    progress.set_phase("uninstall_payload_removed");
+    *progress
+        .finished
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = true;
+    let _ = progress.stop_sender.send(());
+    Ok("Program payload removal completed; tools and business data were retained for installer finalization.".to_owned())
 }
 
 fn status_json(root: &Path) -> Result<String, String> {
@@ -10217,6 +10307,12 @@ fn run(args: &[String]) -> Result<String, String> {
         }
         [command] if command == "uninstall" => uninstall_core(&stable_root()?, &unique_id()),
         [command, id] if command == "uninstall" => uninstall_core(&stable_root()?, id),
+        [command, id, removal_id] if command == "uninstall-remove-program" => {
+            if !valid_uninstall_operation_id(id) || removal_id != &format!("{id}-remove") {
+                return Err("Invalid uninstall payload removal identity.".to_owned());
+            }
+            uninstall_remove_program(&stable_root()?, id)
+        }
         [command, id, outcome] if command == "record-uninstall-result" => record_uninstall_result(&stable_root()?, id, outcome),
         [command] if command == "diagnose" => diagnose_json(&stable_root()?),
         #[cfg(windows)]
@@ -10466,17 +10562,21 @@ fn validate_setup_output_path(
 ) -> Result<(), String> {
     if !matches!(
         arguments.first().map(String::as_str),
-        Some("install" | "update" | "uninstall")
+        Some("install" | "update" | "uninstall" | "uninstall-remove-program")
     ) {
         return Err(format!(
             "The {description} path is only valid for setup operations."
         ));
     }
     let operation_id = arguments
-        .get(if arguments.first().is_some_and(|v| v == "uninstall") {
-            1
-        } else {
-            2
+        .get(match arguments.first().map(String::as_str) {
+            Some("uninstall") => 1,
+            Some("install" | "update" | "uninstall-remove-program") => 2,
+            _ => {
+                return Err(format!(
+                    "The {description} path is only valid for setup operations."
+                ))
+            }
         })
         .filter(|value| {
             !value.is_empty()
@@ -10516,8 +10616,48 @@ fn validate_setup_output_path(
 }
 
 fn write_setup_result(path: &Path, contents: &str) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(contents.as_bytes())
+    static NEXT_FILE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "{}-{}.tmp",
+        unique_id(),
+        NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+            let source: Vec<u16> = temporary.as_os_str().encode_wide().chain(Some(0)).collect();
+            let destination: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            if unsafe {
+                MoveFileExW(
+                    source.as_ptr(),
+                    destination.as_ptr(),
+                    MOVEFILE_WRITE_THROUGH,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            fs::hard_link(&temporary, path)?;
+            let _ = fs::remove_file(&temporary);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 pub fn main() -> std::process::ExitCode {
@@ -10634,7 +10774,7 @@ pub fn main() -> std::process::ExitCode {
             eprintln!("{error}");
             return std::process::ExitCode::FAILURE;
         }
-        let process_id = std::process::id().to_string();
+        let process_id = format!("{}\n", std::process::id());
         if let Err(error) = write_setup_result(path, &process_id) {
             eprintln!("Unable to publish the install process ID: {error}");
             return std::process::ExitCode::FAILURE;
@@ -10797,6 +10937,39 @@ mod tests {
         write_transaction(&root, &transaction).unwrap();
         assert!(record_uninstall_result(&root, "uninstall-test", "incomplete").is_err());
         assert!(!is_uninstalled(&root, Some(&config)).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn uninstall_removes_program_payloads_and_preserves_business_data_and_tools() {
+        let root = create_test_install("2.0.32");
+        fs::create_dir_all(root.join("releases/current/nested")).unwrap();
+        fs::write(root.join("releases/current/nested/app.js"), b"release").unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/brand.bmp"), b"asset").unwrap();
+        fs::create_dir_all(root.join("tools")).unwrap();
+        fs::write(root.join("tools/NGTManager.exe"), b"retry helper").unwrap();
+        fs::create_dir_all(root.join("data/postgres")).unwrap();
+        fs::write(root.join("data/postgres/business-data"), b"preserve").unwrap();
+        fs::create_dir_all(root.join("state")).unwrap();
+        fs::write(root.join("state/diagnostics.log"), b"preserve").unwrap();
+
+        remove_uninstall_payloads(&root).unwrap();
+
+        assert!(!root.join("releases").exists());
+        assert!(!root.join("assets").exists());
+        assert_eq!(
+            fs::read(root.join("tools/NGTManager.exe")).unwrap(),
+            b"retry helper"
+        );
+        assert_eq!(
+            fs::read(root.join("data/postgres/business-data")).unwrap(),
+            b"preserve"
+        );
+        assert_eq!(
+            fs::read(root.join("state/diagnostics.log")).unwrap(),
+            b"preserve"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -11127,6 +11300,26 @@ mod tests {
         validate_result_file_path(&result_path, &arguments).unwrap();
         validate_progress_file_path(&progress_path, &arguments).unwrap();
         validate_process_id_file_path(&process_id_path, &arguments).unwrap();
+        let removal_arguments = vec![
+            "uninstall-remove-program".to_owned(),
+            "attempt-1".to_owned(),
+            "attempt-1-remove".to_owned(),
+        ];
+        validate_result_file_path(
+            &directory.join("NGTManager-setup-result-attempt-1-remove.txt"),
+            &removal_arguments,
+        )
+        .unwrap();
+        validate_progress_file_path(
+            &directory.join("NGTManager-setup-progress-attempt-1-remove.txt"),
+            &removal_arguments,
+        )
+        .unwrap();
+        validate_process_id_file_path(
+            &directory.join("NGTManager-setup-process-attempt-1-remove.pid"),
+            &removal_arguments,
+        )
+        .unwrap();
         publish_install_progress(
             Some(&progress_path),
             "NGT_PROGRESS|attempt-1|starting|0|0|0",

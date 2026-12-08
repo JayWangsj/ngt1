@@ -1481,6 +1481,15 @@ begin
     Result := Copy(Result + #13#10 + ResultLines[I], 1, 2048);
 end;
 
+function ReadSetupProcessId(const Path: String): Integer;
+var S: AnsiString;
+begin
+  Result := 0;
+  if not LoadStringFromFile(Path, S) then Exit;
+  if Length(S) = 0 then Exit;
+  Result := StrToIntDef(Trim(S), 0);
+end;
+
 function ManagerResultSucceeded: Boolean;
 var
   ResultSize: Integer;
@@ -1768,7 +1777,6 @@ end;
 procedure InstallExtractedPackage;
 var
   ManagerPath: String;
-  ProcessIdText: AnsiString;
   ProcessId: Integer;
   ProcessHandle: THandle;
   ResultCode: Integer;
@@ -1790,19 +1798,23 @@ begin
   end;
 
   PidDeadline := GetTickCount64 + 10000;
-  while (not FileExists(ProcessIdPath)) and (GetTickCount64 < PidDeadline) do
+  ProcessId := 0;
+  while (ProcessId = 0) and (GetTickCount64 < PidDeadline) do
   begin
-    ProcessWizardMessages;
-    PollManagerProgress;
-    Sleep(50);
+    ProcessId := ReadSetupProcessId(ProcessIdPath);
+    if ProcessId = 0 then
+    begin
+      ProcessWizardMessages;
+      PollManagerProgress;
+      Sleep(50);
+    end;
   end;
-  if (not LoadStringFromFile(ProcessIdPath, ProcessIdText)) then
+  if ProcessId = 0 then
   begin
     Log('NGTManager core did not publish its process ID.');
     FinishManagerRun;
     exit;
   end;
-  ProcessId := StrToIntDef(Trim(ProcessIdText), 0);
   ProcessHandle := OpenProcess($00101000, False, ProcessId);
   if ProcessHandle = 0 then
   begin
