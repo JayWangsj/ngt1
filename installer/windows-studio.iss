@@ -63,6 +63,8 @@ Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 [Files]
 Source: "{#IconBitmapPath}"; Flags: dontcopy
 Source: "{#RailBitmapPath}"; Flags: dontcopy
+Source: "{#IconBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestName: "uninstall-brand.bmp"; Flags: ignoreversion
+Source: "{#RailBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestName: "uninstall-rail.bmp"; Flags: ignoreversion
 Source: "..\assets\ngt-studio-installer-white.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-stage-*.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-metric-*.bmp"; Flags: dontcopy
@@ -1917,32 +1919,7 @@ begin
     ReportInstallerRegistration('incomplete');
 end;
 
-function InitializeUninstall(): Boolean;
-var
-  ManagerPath: String;
-  InstallRoot: String;
-  ResultCode: Integer;
-begin
-  Result := True;
-  InstallRoot := ExpandConstant('{localappdata}\NGTManager');
-  ManagerPath := InstallRoot + '\tools\NGTManager.exe';
-  if not FileExists(ManagerPath) then
-  begin
-    if not UninstallSilent then
-      MsgBox('NGTManager cannot verify a safe shutdown because its manager executable is missing. Preserve the data folder and repair the installation first.', mbError, MB_OK);
-    Result := False;
-    exit;
-  end;
-
-  ResultCode := -1;
-  if (not Exec(ManagerPath, 'uninstall', InstallRoot, SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
-    (ResultCode <> 0) then
-  begin
-    if not UninstallSilent then
-      MsgBox('NGTManager could not stop safely. Close the active operation and retry uninstall.', mbError, MB_OK);
-    Result := False;
-  end;
-end;
+#include "uninstall-ui.iss"
 
 #ifdef DesktopUiTest
 #include "tests/desktop-ui-selftest.iss"

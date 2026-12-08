@@ -163,6 +163,8 @@ struct Transaction {
     #[serde(default)]
     previous_config: Option<ManagerConfig>,
     #[serde(default)]
+    previous_uninstalled: bool,
+    #[serde(default)]
     migration_started: bool,
     #[serde(default)]
     database_was_present: bool,
@@ -6392,12 +6394,14 @@ fn create_transaction(
         failure: None,
         restore_verified: false,
         previous_update: None,
+        previous_uninstalled: false,
     };
     write_transaction(root, &transaction)?;
     Ok(transaction)
 }
 
 struct InstallProgress {
+    uninstall: bool,
     operation_id: String,
     started: Instant,
     setup_elapsed_ms: u64,
@@ -6482,6 +6486,7 @@ impl InstallProgress {
             })
             .ok();
         let progress = Self {
+            uninstall: false,
             operation_id,
             started,
             setup_elapsed_ms,
@@ -6577,7 +6582,11 @@ impl InstallProgress {
                 logger.record_with_metrics(
                     DiagnosticComponent::Installer,
                     severity,
-                    event_code,
+                    &if self.uninstall {
+                        event_code.replace("installer.", "uninstaller.")
+                    } else {
+                        event_code.to_owned()
+                    },
                     &completed_name,
                     error_code,
                     diagnostics::EventMetrics {
@@ -6789,9 +6798,17 @@ impl Drop for InstallProgress {
                 logger.record_with_metrics(
                     DiagnosticComponent::Installer,
                     "error",
-                    "installer.phase.failed",
+                    if self.uninstall {
+                        "uninstaller.phase.failed"
+                    } else {
+                        "installer.phase.failed"
+                    },
                     &current.name,
-                    "INSTALL_PHASE_FAILED",
+                    if self.uninstall {
+                        "UNINSTALL_PHASE_FAILED"
+                    } else {
+                        "INSTALL_PHASE_FAILED"
+                    },
                     diagnostics::EventMetrics {
                         elapsed_ms: Some(
                             current.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
@@ -6803,9 +6820,17 @@ impl Drop for InstallProgress {
                 logger.record_with_metrics(
                     DiagnosticComponent::Installer,
                     "error",
-                    "installer.install.failed",
+                    if self.uninstall {
+                        "uninstaller.preparation.failed"
+                    } else {
+                        "installer.install.failed"
+                    },
                     &current.name,
-                    "INSTALL_FAILED",
+                    if self.uninstall {
+                        "UNINSTALL_FAILED"
+                    } else {
+                        "INSTALL_FAILED"
+                    },
                     diagnostics::EventMetrics {
                         elapsed_ms: Some(self.total_elapsed_ms()),
                         ..Default::default()
@@ -6846,6 +6871,16 @@ fn install_package(
     progress.set_phase("recovery");
     recover_transaction(&root)?;
     let previous_config = read_config(&root)?;
+    let previous_uninstalled = is_uninstalled(&root, previous_config.as_ref())?;
+    if previous_uninstalled {
+        if let Some(config) = &previous_config {
+            if semver::Version::parse(&preflight.manifest.version).unwrap()
+                < semver::Version::parse(&config.version).unwrap()
+            {
+                return Err("Downgrades of retained business data are not supported.".to_owned());
+            }
+        }
+    }
     let database_state = inspect_postgres_directory(&root.join("data/postgres"))?;
     if previous_config.is_some() && database_state != PostgresDirectoryState::Initialized {
         return Err(
@@ -6875,7 +6910,10 @@ fn install_package(
         capture_previous_update(&root)?
     };
     progress.check_cancel()?;
-    if (requested_operation == "install" && previous_update.is_none()) || completed_update_retry {
+    if !previous_uninstalled
+        && ((requested_operation == "install" && previous_update.is_none())
+            || completed_update_retry)
+    {
         if let Some(config) = previous_config
             .as_ref()
             .filter(|config| config.version == preflight.manifest.version)
@@ -6922,6 +6960,10 @@ fn install_package(
         database_state,
     )?;
     transaction.previous_update = previous_update;
+    transaction.previous_uninstalled = previous_uninstalled;
+    if previous_uninstalled {
+        transaction.previous_release = None;
+    }
     write_transaction(&root, &transaction)?;
     let candidate_stage = root.join("releases").join(format!(".candidate-{id}"));
     let restart_runtime = runtime_is_active(&root)?;
@@ -7404,6 +7446,9 @@ fn can_abandon_candidate(root: &Path, transaction: &Transaction) -> Result<bool,
     if database_state != expected {
         return Ok(false);
     }
+    if transaction.previous_uninstalled {
+        return Ok(!runtime_is_active(root)?);
+    }
     if let Some(config) = current {
         if !config.active_release.starts_with(root.join("releases"))
             || config.active_release == candidate
@@ -7489,7 +7534,7 @@ fn rollback_transaction(root: &Path, transaction: &mut Transaction) -> Result<()
     if let Some(previous) = transaction.previous_config.as_ref() {
         let mut restored = previous.clone();
         restored.maintenance = false;
-        if !abandon {
+        if !abandon && !transaction.previous_uninstalled {
             verify_installed_release(&restored.active_release)?;
             for relative in [
                 "tools/NGTManager.exe",
@@ -9930,10 +9975,135 @@ fn read_transaction_if_exists(root: &Path) -> Result<Option<Transaction>, String
     Ok(Some(transaction))
 }
 
+fn is_uninstalled(root: &Path, config: Option<&ManagerConfig>) -> Result<bool, String> {
+    let Some(config) = config else {
+        return Ok(false);
+    };
+    let Some(transaction) = read_transaction_if_exists(root)? else {
+        return Ok(false);
+    };
+    let uninstalled = (transaction.operation == Operation::Uninstall
+        && transaction.stage == Stage::Committed)
+        || (transaction.previous_uninstalled && transaction.stage == Stage::RolledBack);
+    Ok(uninstalled
+        && transaction.previous_config.as_ref() == Some(config)
+        && !config.maintenance
+        && !root.join("state/update-maintenance.json").exists()
+        && !runtime_is_active(root)?)
+}
+
+fn record_uninstall_result(root: &Path, id: &str, outcome: &str) -> Result<String, String> {
+    let _lock = lock_state(root)?;
+    let transaction = read_transaction(root)?;
+    if transaction.operation != Operation::Uninstall
+        || transaction.stage != Stage::Committed
+        || transaction.operation_id != id
+        || !matches!(outcome, "complete" | "incomplete" | "pending")
+    {
+        return Err("The uninstall result does not match the current operation.".to_owned());
+    }
+    set_operation_id(root, id);
+    let existing = optional_update_value(&root.join("state/uninstall-result.json"))?;
+    if existing
+        .as_ref()
+        .is_some_and(|v| v["operationId"] == id && v["outcome"] == "complete")
+    {
+        return Ok("Uninstallation was already confirmed.".to_owned());
+    }
+    let remaining = ["releases", "tools", "assets"].iter().any(|name| {
+        !matches!(fs::symlink_metadata(root.join(name)), Err(error) if error.kind() == io::ErrorKind::NotFound)
+    });
+    let failed = outcome == "complete" && remaining;
+    let actual = if failed { "incomplete" } else { outcome };
+    let code = if failed {
+        "PROGRAM_FILES_REMAIN"
+    } else if actual == "incomplete" {
+        "UNINSTALL_INCOMPLETE"
+    } else {
+        "none"
+    };
+    atomic_write(&root.join("state/uninstall-result.json"), &serde_json::to_vec(&serde_json::json!({
+        "operationId": id, "outcome": actual, "failedStage": if actual == "incomplete" { "removing_program_files" } else { "none" },
+        "errorCode": code, "recoveryStatus": "not-started", "updatedAt": iso_timestamp()
+    })).map_err(|error| error.to_string())?)?;
+    if let Some(logger) = manager_diagnostics(root) {
+        logger.detail(DiagnosticComponent::Manager, if actual == "incomplete" {
+            b"Program removal did not finish. Business data and backups were retained; rerun the installer to repair the program.\n"
+        } else { b"Business data and backups were retained.\n" });
+        logger.record(
+            DiagnosticComponent::Manager,
+            if actual == "incomplete" {
+                "error"
+            } else {
+                "info"
+            },
+            if actual == "complete" {
+                "uninstaller.removal.completed"
+            } else if actual == "pending" {
+                "uninstaller.removal.pending"
+            } else {
+                "uninstaller.removal.failed"
+            },
+            "removing_program_files",
+            code,
+        );
+    }
+    if failed {
+        return Err(
+            "Program files remain after uninstallation. Business data was preserved.".to_owned(),
+        );
+    }
+    Ok("Uninstall result recorded.".to_owned())
+}
+
+fn uninstall_core(root: &Path, id: &str) -> Result<String, String> {
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("Invalid uninstall operation identity.".to_owned());
+    }
+    set_operation_id(root, id);
+    let mut progress = InstallProgress::new(id);
+    progress.uninstall = true;
+    progress.set_phase("uninstall_recovery");
+    let _lock = lock_state(root)?;
+    recover_transaction(root)?;
+    progress.set_phase("uninstall_check_updates");
+    ensure_update_operation(root, "uninstall", None)?;
+    progress.set_phase("uninstall_close_window");
+    if !close_managed_browser_window(root) {
+        return Err(
+            "The NGTManager application window did not close; the runtime was left running."
+                .to_owned(),
+        );
+    }
+    progress.set_phase("uninstall_stop_runtime");
+    stop_supervisor(root)?;
+    let mut transaction = create_transaction(
+        root,
+        Operation::Uninstall,
+        id.to_owned(),
+        read_config(root)?,
+        inspect_postgres_directory(&root.join("data/postgres"))?,
+    )?;
+    advance_transaction(root, &mut transaction, Stage::Uninstalling)?;
+    progress.set_phase("uninstall_remove_registration");
+    remove_legacy_autostart(root)?;
+    advance_transaction(root, &mut transaction, Stage::Committed)?;
+    progress.set_phase("uninstall_prepared");
+    *progress
+        .finished
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = true;
+    let _ = progress.stop_sender.send(());
+    drop(_lock);
+    record_uninstall_result(root, id, "pending")?;
+    Ok("NGTManager stopped safely. Program removal is pending; business data and backups were retained.".to_owned())
+}
+
 fn status_json(root: &Path) -> Result<String, String> {
     let config = read_config(root)?;
     let transaction = read_transaction_if_exists(root)?;
-    let installed = config.is_some();
+    let installed = config.is_some() && !is_uninstalled(root, config.as_ref())?;
     let maintenance_path = root.join("state").join("update-maintenance.json");
     let marker_exists = match fs::metadata(maintenance_path) {
         Ok(_) => true,
@@ -9969,7 +10139,7 @@ fn diagnose_json(root: &Path) -> Result<String, String> {
     };
     serde_json::to_string(&serde_json::json!({
         "formatVersion": 1,
-        "installed": config.is_some(),
+        "installed": config.is_some() && !is_uninstalled(root, config.as_ref())?,
         "version": config.as_ref().map(|config| config.version.as_str()),
         "maintenance": maintenance_marker || config.as_ref().is_some_and(|config| config.maintenance),
         "runtimeActive": runtime_is_active(root)?,
@@ -10039,30 +10209,9 @@ fn run(args: &[String]) -> Result<String, String> {
             let _lock = lock_state(&root)?;
             recover_transaction(&root)
         }
-        [command] if command == "uninstall" => {
-            let root = stable_root()?;
-            let _lock = lock_state(&root)?;
-            recover_transaction(&root)?;
-            ensure_update_operation(&root, command, None)?;
-            if !close_managed_browser_window(&root) {
-                return Err(
-                    "The NGTManager application window did not close; the runtime was left running."
-                        .to_owned(),
-                );
-            }
-            stop_supervisor(&root)?;
-            let mut transaction = create_transaction(
-                &root,
-                Operation::Uninstall,
-                unique_id(),
-                read_config(&root)?,
-                inspect_postgres_directory(&root.join("data/postgres"))?,
-            )?;
-            advance_transaction(&root, &mut transaction, Stage::Uninstalling)?;
-            remove_legacy_autostart(&root)?;
-            advance_transaction(&root, &mut transaction, Stage::Committed)?;
-            Ok("NGTManager was stopped. Business data and backups were retained.".to_owned())
-        }
+        [command] if command == "uninstall" => uninstall_core(&stable_root()?, &unique_id()),
+        [command, id] if command == "uninstall" => uninstall_core(&stable_root()?, id),
+        [command, id, outcome] if command == "record-uninstall-result" => record_uninstall_result(&stable_root()?, id, outcome),
         [command] if command == "diagnose" => diagnose_json(&stable_root()?),
         #[cfg(windows)]
         [command, id] if command == "diagnose-save" => crate::diagnostic_reports::save(&stable_root()?, id),
@@ -10311,14 +10460,18 @@ fn validate_setup_output_path(
 ) -> Result<(), String> {
     if !matches!(
         arguments.first().map(String::as_str),
-        Some("install" | "update")
+        Some("install" | "update" | "uninstall")
     ) {
         return Err(format!(
             "The {description} path is only valid for setup operations."
         ));
     }
     let operation_id = arguments
-        .get(2)
+        .get(if arguments.first().is_some_and(|v| v == "uninstall") {
+            1
+        } else {
+            2
+        })
         .filter(|value| {
             !value.is_empty()
                 && value.len() <= 64
@@ -10574,6 +10727,77 @@ pub fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn uninstall_results_verify_removal_and_cannot_override_a_new_install() {
+        let root = create_test_install("2.0.32");
+        let config = read_config(&root).unwrap().unwrap();
+        let mut transaction = create_transaction(
+            &root,
+            Operation::Uninstall,
+            "uninstall-test".into(),
+            Some(config.clone()),
+            PostgresDirectoryState::Initialized,
+        )
+        .unwrap();
+        transaction.stage = Stage::Committed;
+        write_transaction(&root, &transaction).unwrap();
+        assert!(is_uninstalled(&root, Some(&config)).unwrap());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&status_json(&root).unwrap()).unwrap()
+                ["installed"],
+            false
+        );
+        record_uninstall_result(&root, "uninstall-test", "pending").unwrap();
+        assert!(record_uninstall_result(&root, "foreign-task", "complete").is_err());
+        assert!(record_uninstall_result(&root, "uninstall-test", "complete").is_err());
+        let receipt = root.join("state/uninstall-result.json");
+        assert_eq!(
+            read_update_value(&receipt).unwrap()["errorCode"],
+            "PROGRAM_FILES_REMAIN"
+        );
+        fs::remove_dir_all(root.join("releases")).unwrap();
+        record_uninstall_result(&root, "uninstall-test", "complete").unwrap();
+        record_uninstall_result(&root, "uninstall-test", "incomplete").unwrap();
+        assert_eq!(read_update_value(&receipt).unwrap()["outcome"], "complete");
+        transaction.operation = Operation::Install;
+        transaction.operation_id = "new-install".into();
+        write_transaction(&root, &transaction).unwrap();
+        assert!(record_uninstall_result(&root, "uninstall-test", "incomplete").is_err());
+        assert!(!is_uninstalled(&root, Some(&config)).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reinstall_rollback_preserves_data_without_loading_a_deleted_previous_release() {
+        let root = create_test_install("2.0.32");
+        let config = read_config(&root).unwrap().unwrap();
+        let data = root.join("data/postgres");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), b"17").unwrap();
+        fs::write(data.join("business-data"), b"retain these records").unwrap();
+        fs::remove_dir_all(root.join("releases")).unwrap();
+        let mut transaction = create_transaction(
+            &root,
+            Operation::Update,
+            "reinstall-test".into(),
+            Some(config.clone()),
+            PostgresDirectoryState::Initialized,
+        )
+        .unwrap();
+        transaction.previous_uninstalled = true;
+        transaction.previous_release = None;
+        write_transaction(&root, &transaction).unwrap();
+        rollback_transaction(&root, &mut transaction).unwrap();
+        assert_eq!(transaction.stage, Stage::RolledBack);
+        assert!(is_uninstalled(&root, Some(&config)).unwrap());
+        assert_eq!(
+            fs::read(data.join("business-data")).unwrap(),
+            b"retain these records"
+        );
+        assert_eq!(read_config(&root).unwrap(), Some(config));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn setup_cancel_result_does_not_hide_recovery_failure_or_other_errors() {
@@ -12319,6 +12543,7 @@ mod tests {
             failure: None,
             restore_verified: false,
             previous_update: None,
+            previous_uninstalled: false,
         };
         cleanup_initial_database(&root, &transaction).unwrap();
         assert!(data.join("postgres").is_dir());
@@ -12379,6 +12604,7 @@ mod tests {
             failure: None,
             restore_verified: false,
             previous_update: None,
+            previous_uninstalled: false,
         };
         cleanup_initial_database(&root, &transaction).unwrap();
         assert_eq!(fs::read_dir(&database).unwrap().count(), 0);
@@ -12425,6 +12651,7 @@ mod tests {
             failure: None,
             restore_verified: false,
             previous_update: None,
+            previous_uninstalled: false,
         };
         assert!(should_initialize_database(&transaction));
         transaction.database_directory_was_empty = true;
@@ -12456,6 +12683,7 @@ mod tests {
             failure: None,
             restore_verified: false,
             previous_update: None,
+            previous_uninstalled: false,
         };
         assert!(should_remove_initial_database(&transaction));
         transaction.database_was_present = true;

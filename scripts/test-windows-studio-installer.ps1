@@ -39,11 +39,29 @@ function Wait-NgtInstallerProcess(
   [System.Diagnostics.Process]$Process,
   [string]$Description,
   [int]$TimeoutMinutes,
-  [string[]]$ProgressPaths
+  [string[]]$ProgressPaths,
+  [switch]$VerifyResponsiveWindow
 ) {
   $deadline = [DateTime]::UtcNow.AddMinutes($TimeoutMinutes)
   $lastProgress = @{}
-  while (-not $Process.WaitForExit(15000)) {
+  $responsiveSamples = 0
+  $pollMilliseconds = if ($VerifyResponsiveWindow) { 200 } else { 15000 }
+  while (-not $Process.WaitForExit($pollMilliseconds)) {
+    if ($VerifyResponsiveWindow) {
+      foreach ($windowProcess in [Diagnostics.Process]::GetProcesses()) {
+        try {
+          if ($windowProcess.MainWindowHandle -eq [IntPtr]::Zero -or
+              $windowProcess.SessionId -ne $Process.SessionId -or
+              $windowProcess.MainWindowTitle -notlike '*NGTManager*' -or
+              -not $windowProcess.MainModule.FileName.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $reply = [IntPtr]::Zero
+          if ([NgtUninstallUiProbe]::SendMessageTimeout($windowProcess.MainWindowHandle, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply) -eq [IntPtr]::Zero) {
+            throw 'The uninstall window stopped responding for more than two seconds.'
+          }
+          $responsiveSamples++
+        } catch [System.ComponentModel.Win32Exception] { }
+      }
+    }
     foreach ($path in $ProgressPaths) {
       if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
       $lines = @(Get-Content -LiteralPath $path -Tail 3 -ErrorAction SilentlyContinue)
@@ -70,6 +88,7 @@ function Wait-NgtInstallerProcess(
     throw "$Description exceeded its $TimeoutMinutes-minute acceptance limit."
   }
   $Process.Refresh()
+  if ($VerifyResponsiveWindow -and $responsiveSamples -eq 0) { throw 'No responsive uninstall progress window was observed.' }
 }
 
 function Invoke-NgtManagerCommand {
@@ -935,6 +954,17 @@ try {
   & (Join-Path $PSScriptRoot "verify-windows-studio-runtime.ps1") `
     -ReleaseRoot $releaseRoot -ExpectedVersion ([string]$metadata.version) `
     -ExpectedCommit $env:GITHUB_SHA
+  if ($businessCode) {
+    $reinstallBusinessCode = $businessCode
+    $reinstallSnapshot = $businessSnapshotPath
+  } elseif ($baselineBusinessCode) {
+    $reinstallBusinessCode = $baselineBusinessCode
+    $reinstallSnapshot = $baselineBusinessSnapshot
+  } else {
+    $reinstallBusinessCode = "CI-REINSTALL-" + [guid]::NewGuid().ToString("N")
+    $reinstallSnapshot = Join-Path $env:RUNNER_TEMP "reinstall-business.json"
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "seed" -Code $reinstallBusinessCode -SnapshotPath $reinstallSnapshot
+  }
   # Native shutdown has a 90-second safety budget; the harness must allow its final result.
   $managerUninstall = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("uninstall") -WorkingDirectory $installRoot -TimeoutSeconds 120
   if ($managerUninstall.ExitCode -ne 0) {
@@ -951,6 +981,54 @@ try {
   }
 
   Write-Output "NGTManager safe-uninstall command passed."
+  $roundTripUninstaller = Join-Path $installRoot "uninstall\unins000.exe"
+  $roundTripLog = Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"
+  if (-not ('NgtUninstallUiProbe' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NgtUninstallUiProbe {
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+}
+'@
+  }
+  $roundTrip = Start-Process -FilePath $roundTripUninstaller -ArgumentList @("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$roundTripLog") -WindowStyle Hidden -PassThru
+  Wait-NgtInstallerProcess -Process $roundTrip -Description "Round-trip uninstaller" -TimeoutMinutes 10 -ProgressPaths @($roundTripLog) -VerifyResponsiveWindow
+  if ($roundTrip.ExitCode -ne 0) { throw "Round-trip uninstall failed: $($roundTrip.ExitCode)." }
+  $removalResult = Get-Content -LiteralPath (Join-Path $installRoot "state\uninstall-result.json") -Raw | ConvertFrom-Json
+  if ($removalResult.outcome -ne "complete") { throw "Uninstall did not confirm program removal." }
+  foreach ($programDirectory in @("releases", "tools", "assets")) {
+    if (Test-Path -LiteralPath (Join-Path $installRoot $programDirectory)) { throw "Uninstall left program files: $programDirectory." }
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $installRoot "data\postgres\PG_VERSION"))) { throw "Uninstall removed the retained business database." }
+  $roundTripInstallLog = Join-Path $env:RUNNER_TEMP "roundtrip-install.log"
+  $roundTripInstall = Start-Process -FilePath $installerPath -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$roundTripInstallLog") -WindowStyle Hidden -PassThru
+  Wait-NgtInstallerProcess -Process $roundTripInstall -Description "Reinstall after program removal" -TimeoutMinutes 30 -ProgressPaths @($roundTripInstallLog)
+  if ($roundTripInstall.ExitCode -ne 0) { throw "Reinstall after program removal failed: $($roundTripInstall.ExitCode)." }
+  $configuration = Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
+  $releaseRoot = [string]$configuration.activeRelease
+  $previousHeadlessAcceptance = $env:NGT_MANAGER_ACCEPTANCE_HEADLESS
+  try {
+    $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
+    $managerRunProcess = Start-Process -FilePath $managerPath -ArgumentList "run" -WorkingDirectory $installRoot -WindowStyle Hidden -PassThru
+    $roundTripDeadline = [DateTime]::UtcNow.AddMinutes(3)
+    $roundTripReady = $false
+    do {
+      try {
+        $roundTripHealth = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/health" -TimeoutSec 2
+        if ($roundTripHealth.status -eq "ok" -and $roundTripHealth.currentVersion -eq $ExpectedVersion -and $roundTripHealth.buildCommit -ieq $env:GITHUB_SHA) { $roundTripReady = $true; break }
+      } catch { }
+      if ($managerRunProcess.HasExited) { throw "Reinstalled runtime exited before health verification." }
+      Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $roundTripDeadline)
+    if (-not $roundTripReady) { throw "Reinstalled runtime failed exact-SHA health verification." }
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $reinstallBusinessCode -SnapshotPath $reinstallSnapshot
+  } finally {
+    if ($null -eq $previousHeadlessAcceptance) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
+    else { $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousHeadlessAcceptance }
+  }
+  Write-Output "Uninstall and same-version reinstall preserved the business snapshot."
   Write-Output "Windows installer acceptance passed for v$($metadata.version)."
 } catch {
   $primaryFailureMessage = Protect-NgtAcceptanceDiagnosticText -Text $_.Exception.Message -Secrets $diagnosticSecrets
