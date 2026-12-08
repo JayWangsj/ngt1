@@ -959,6 +959,7 @@ export const zh: typeof it = {
   noDevices: "暂无设备记录",
   copyPhone: "复制电话",
   copiedPhone: "已复制",
+  copyPhoneFailed: "复制失败，请选择号码手动复制。",
   copyFailed: "复制失败，请选中号码手动复制。",
   actionsLabel: "操作",
   customerSearch: "姓名或电话",

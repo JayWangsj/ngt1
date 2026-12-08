@@ -1124,6 +1124,7 @@ export const it = {
   noDevices: "Nessun dispositivo registrato",
   copyPhone: "Copia telefono",
   copiedPhone: "Copiato",
+  copyPhoneFailed:
     "Copia non riuscita. Seleziona il numero e copialo manualmente.",
   copyFailed: "Copia non riuscita. Seleziona il numero e copialo manualmente.",
   actionsLabel: "Azioni",

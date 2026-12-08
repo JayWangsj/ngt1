@@ -120,6 +120,43 @@
   min-width: 0;
   padding: 4px;
   scroll-padding-bottom: 16px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.body::-webkit-scrollbar {
+  width: 6px;
+}
+.body::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 6px;
+}
+.body::-webkit-scrollbar-button {
+  display: none;
+}
+.detail :global(.button-add-device) {
+  min-height: 44px;
+  padding-block: 8px;
+}
+:global(dialog:has(> [data-customer-detail])) {
+  overflow-y: hidden;
+}
+.copyPhone {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: text;
+  text-align: left;
+}
+.copyPhone:hover {
+  color: var(--brand-ink);
+}
+.copyPhone:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 .fields {
   display: grid;

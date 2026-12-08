@@ -21,7 +21,7 @@ import {
 export { customerListUrl } from "@/lib/customer-initials";
 import { useCustomerWorkspace } from "./customer-workspace";
 import workspaceStyles from "./customer-workspace.module.css";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import {
@@ -55,13 +55,60 @@ export type CustomerDevice = {
 };
 
 export function PhoneList({ customer }: { customer: Customer }) {
+  return <CustomerPhones key={customer.id} customer={customer} />;
+}
+
+function CustomerPhones({ customer }: { customer: Customer }) {
+  const it = useMessages();
+  const [feedback, setFeedback] = useState<{
+    phone: string;
+    failed: boolean;
+  } | null>(null);
+  const sequence = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      sequence.current++;
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  async function copy(phone: string) {
+    const request = ++sequence.current;
+    if (timer.current) clearTimeout(timer.current);
+    let failed = false;
+    try {
+      await navigator.clipboard.writeText(phone);
+    } catch {
+      failed = true;
+    }
+    if (request !== sequence.current) return;
+    setFeedback({ phone, failed });
+    timer.current = setTimeout(() => setFeedback(null), 1500);
+  }
   return (
     <div className="customer-phones">
       {[
         ...new Set([customer.phone, ...customer.phones.map((p) => p.phone)]),
       ].map((phone) => (
         <div className="customer-phone" key={phone}>
-          <a href={`tel:${phone.replace(/[^+\d]/g, "")}`}>{phone}</a>
+          <button
+            type="button"
+            className={workspaceStyles.copyPhone}
+            aria-label={`${it.copyPhone} ${phone}`}
+            title={it.copyPhone}
+            onClick={(event) => {
+              event.stopPropagation();
+              void copy(phone);
+            }}
+          >
+            {phone}
+          </button>
+          {feedback?.phone === phone && (
+            <small role="status">
+              {feedback.failed ? it.copyPhoneFailed : it.copiedPhone}
+            </small>
+          )}
         </div>
       ))}
     </div>
