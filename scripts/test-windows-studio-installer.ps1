@@ -10,7 +10,8 @@
   [string]$AcceptanceProgressPath = "",
   [string]$BaselineVersion = "",
   [string]$BaselineInstallerPath = "",
-  [string]$BaselineSha256 = ""
+  [string]$BaselineSha256 = "",
+  [switch]$UninstallBaselineFirst
 )
 $ErrorActionPreference = "Stop"
 
@@ -412,6 +413,13 @@ try {
     Invoke-NgtBusinessDataProbe -ReleaseRoot $baselineConfiguration.activeRelease -Action "seed" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
     $baselineStop = Invoke-NgtManagerCommand -ManagerPath $baselineManager -Arguments @("stop") -WorkingDirectory $installRoot
     if ($baselineStop.ExitCode -ne 0 -or -not $baselineProcess.WaitForExit(30000)) { throw "Published baseline runtime did not stop safely after seeding." }
+    if ($UninstallBaselineFirst) {
+      $baselineUninstall = Start-Process -FilePath (Join-Path $installRoot "uninstall\unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -WindowStyle Hidden -PassThru
+      Wait-NgtInstallerProcess -Process $baselineUninstall -Description "Published baseline uninstall before reinstall" -TimeoutMinutes 10 -ProgressPaths @()
+      if ($baselineUninstall.ExitCode -ne 0) { throw "Published baseline uninstall failed." }
+      if (-not (Test-Path -LiteralPath (Join-Path $installRoot "data\postgres\PG_VERSION"))) { throw "Published baseline uninstall removed the business database." }
+      if (Test-Path -LiteralPath $baselineConfiguration.activeRelease) { throw "Published baseline uninstall left the old active release." }
+    }
     # Exercise the legacy path which previously spent the shutdown budget hashing files.
     $baselineRunState = Join-Path $installRoot "state\runtime\run-state.json"
     if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
