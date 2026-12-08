@@ -3,6 +3,7 @@ var
   UninstallStarted, UninstallFinished, UninstallPreparing: Boolean;
   UninstallStartTick, UninstallPhaseTick: Int64;
   UninstallOriginalProc: LongInt;
+  UninstallWindow: HWND;
   UninstallStage, UninstallElapsed, UninstallDescription: TNewStaticText;
   UninstallCancelButton: TNewButton;
 
@@ -57,9 +58,25 @@ begin
   AnimateBrandProgress;
 end;
 
-function UninstallWindowProc(Wnd: HWND; Msg: UINT; WParam: LongWord; LParam: LongInt): LongInt;
-var Item: TButtonDrawItem;
+procedure DetachUninstallWindow;
 begin
+  if UninstallOriginalProc = 0 then Exit;
+  KillTimer(UninstallWindow, 1);
+  SetWindowLong(UninstallWindow, -4, UninstallOriginalProc);
+  UninstallOriginalProc := 0;
+  UninstallWindow := 0;
+end;
+
+function UninstallWindowProc(Wnd: HWND; Msg: UINT; WParam: LongWord; LParam: LongInt): LongInt;
+var Item: TButtonDrawItem; OriginalProc: LongInt;
+begin
+  if Msg = $0002 then
+  begin
+    OriginalProc := UninstallOriginalProc;
+    DetachUninstallWindow;
+    Result := CallWindowProc(OriginalProc, Wnd, Msg, WParam, LParam);
+    Exit;
+  end;
   if (Msg = $0010) and UninstallStarted and not UninstallFinished then begin Result := 0; Exit; end;
   if Msg = $0113 then UpdateUninstallDisplay;
   if Msg = $002B then
@@ -157,6 +174,7 @@ begin
   if InstallHooks then
   begin
   UninstallCancelButton := CancelButton;
+  UninstallWindow := Form.Handle;
   UninstallOriginalProc := GetWindowLong(Form.Handle, -4);
   SetWindowLong(Form.Handle, -4, CreateCallback(@UninstallWindowProc));
   SetTimer(Form.Handle, 1, 100, 0);
@@ -217,7 +235,7 @@ begin
       RaiseException(UiText('卸载收尾未完成，数据和备份已保留。请重新运行安装器修复程序。',
         'Disinstallazione incompleta; dati e backup conservati. Esegui nuovamente il programma di installazione.',
         'Uninstallation is incomplete. Data and backups were preserved. Rerun the installer to repair the program.'));
-    UninstallFinished := True; StopBrandProgress(True);
+    UninstallFinished := True;
     Log('NGT uninstall: completion verified');
   end;
 end;
@@ -227,10 +245,5 @@ var Code: Integer;
 begin
   if UninstallStarted and not UninstallFinished and FileExists(UninstallHelper) then
     ExecAndLogOutput(UninstallHelper, 'record-uninstall-result ' + UninstallId + ' incomplete', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code, nil);
-  if UninstallOriginalProc <> 0 then
-  begin
-    KillTimer(UninstallProgressForm.Handle, 1);
-    SetWindowLong(UninstallProgressForm.Handle, -4, UninstallOriginalProc);
-    UninstallOriginalProc := 0;
-  end;
+  DetachUninstallWindow;
 end;

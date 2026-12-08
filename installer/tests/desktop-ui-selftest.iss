@@ -322,7 +322,7 @@ begin
   Form := CreateCustomForm(680, 350, False, False);
   try
     Button := TNewButton.Create(Form); Button.Parent := Form;
-    CreateUninstallTheme(Form, Button, False);
+    CreateUninstallTheme(Form, Button, True);
     CheckUi(UninstallStage.Left > 0, 'Uninstall stage has no content inset');
     CheckUi(UninstallStage.Left + UninstallStage.Width <= Form.ClientWidth, 'Uninstall heading exceeds the working area');
     CheckUi(Button.Top + Button.Height <= Form.ClientHeight, 'Uninstall button is below the working area');
@@ -331,6 +331,7 @@ begin
   finally
     Form.Free; BrandProgressTrack := SavedTrack; BrandProgressFill := SavedFill;
   end;
+  CheckUi(UninstallOriginalProc = 0, 'Uninstall callback remains attached after the progress form is destroyed');
 end;
 
 procedure RunDesktopUiSelfTests;
