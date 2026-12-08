@@ -74,6 +74,11 @@ async function fits(page: Page) {
 test("desktop dashboard keeps all sections in view and adapts recent rows to height", async ({
   page,
 }) => {
+  const keyWarnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes('unique "key"'))
+      keyWarnings.push(message.text());
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, height] of [
     [1920, 1080],
@@ -108,6 +113,7 @@ test("desktop dashboard keeps all sections in view and adapts recent rows to hei
     path: ".local/dashboard-unified-desktop.png",
     animations: "disabled",
   });
+  expect(keyWarnings).toEqual([]);
 });
 
 test("desktop dashboard keeps every section visible as the sidebar is widened or collapsed", async ({

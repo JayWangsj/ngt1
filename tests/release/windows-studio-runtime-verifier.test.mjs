@@ -20,7 +20,7 @@ const expectedCommit = "0".repeat(40);
 const html = (heading) =>
   `<!doctype html><html><head><link rel="stylesheet" href="/_next/static/css/app.css"></head><body><main><h1>${heading}</h1>${heading === "Vendita rapida" ? '<button id="sales-button">Vendite</button><dialog id="sales-dialog"><h2>Storico vendite</h2></dialog>' : ""}</main><script src="/_next/static/chunks/app.js"></script></body></html>`;
 const headings = new Map([
-  ["/", "Oggi in laboratorio"],
+  ["/", "Panoramica"],
   ["/orders", "Schede di servizio"],
   ["/retail", "Vendita rapida"],
   ["/inventory", "Magazzino"],

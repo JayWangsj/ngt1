@@ -17,7 +17,7 @@ if ([string]$manifest.version -ne $ExpectedVersion -or
 
 $baseUri = [uri]"http://127.0.0.1:3000"
 $routes = @(
-  [pscustomobject]@{ url = "/"; path = "/"; query = ""; heading = "Oggi in laboratorio" },
+  [pscustomobject]@{ url = "/"; path = "/"; query = ""; heading = "Panoramica" },
   [pscustomobject]@{ url = "/orders"; path = "/orders"; query = ""; heading = "Schede di servizio" },
   [pscustomobject]@{ url = "/retail"; path = "/retail"; query = ""; heading = "Vendita rapida" },
   [pscustomobject]@{ url = "/retail?view=sales"; path = "/retail"; query = "?view=sales"; heading = "Vendita rapida" },
