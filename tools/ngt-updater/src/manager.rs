@@ -1623,19 +1623,21 @@ fn setup_result_status(result: &Result<String, String>) -> &'static str {
 static INSTALL_PROGRESS_FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
 static INSTALL_EXTRACTION_METRICS: OnceLock<Option<(u64, u32)>> = OnceLock::new();
 
+fn command_operation_id(args: &[String]) -> Option<&str> {
+    let position = match args.first()?.as_str() {
+        "install" | "update" => 2,
+        "uninstall" | "record-uninstall-result" => 1,
+        _ => return None,
+    };
+    args.get(position).map(String::as_str)
+}
+
 fn initialize_manager_diagnostics(args: &[String]) {
     let Some(root) = stable_root().ok() else {
         return;
     };
-    let initial_operation = args
-        .windows(3)
-        .find(|window| window[0] == "install")
-        .map(|window| window[2].clone())
-        .or_else(|| {
-            args.windows(3)
-                .find(|window| window[0] == "update")
-                .map(|window| window[2].clone())
-        })
+    let initial_operation = command_operation_id(args)
+        .map(str::to_owned)
         .or_else(|| {
             read_transaction_if_exists(&root)
                 .ok()
@@ -10650,9 +10652,11 @@ pub fn main() -> std::process::ExitCode {
     if let Err(message) = &result {
         if setup_result_status(&result) != "CANCELLED" {
             let diagnostic_id = if let Ok(root) = stable_root() {
-                let explicit_install_attempt =
-                    arguments.len() >= 3 && matches!(arguments[0].as_str(), "install" | "update");
-                if !explicit_install_attempt {
+                if command_operation_id(&arguments).is_none()
+                    && arguments
+                        .first()
+                        .is_none_or(|command| command != "uninstall")
+                {
                     if let Ok(Some(transaction)) = read_transaction_if_exists(&root) {
                         set_operation_id(&root, &transaction.operation_id);
                     }
@@ -10727,6 +10731,30 @@ pub fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn uninstall_diagnostics_keep_the_current_command_identity() {
+        for (command, args, expected) in [
+            ("uninstall", vec!["new-uninstall"], Some("new-uninstall")),
+            (
+                "record-uninstall-result",
+                vec!["old-uninstall", "incomplete"],
+                Some("old-uninstall"),
+            ),
+            (
+                "install",
+                vec!["package", "new-install"],
+                Some("new-install"),
+            ),
+            ("status", vec!["install", "unrelated"], None),
+        ] {
+            let args = std::iter::once(command)
+                .chain(args)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert_eq!(command_operation_id(&args), expected);
+        }
+    }
 
     #[test]
     fn uninstall_results_verify_removal_and_cannot_override_a_new_install() {
