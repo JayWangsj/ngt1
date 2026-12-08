@@ -473,8 +473,12 @@ fn verify_path_components(root: &Path, relative: &Path, display: &str) -> Result
             return Err(format!("Release contains an unsafe path: {display}"));
         };
         current.push(part);
-        let metadata = fs::symlink_metadata(&current)
-            .map_err(|_| format!("Release file is missing: {display}"))?;
+        let metadata = fs::symlink_metadata(&current).map_err(|error| {
+            format!(
+                "Release file is missing: {display} (component {}, {error})",
+                current.strip_prefix(root).unwrap_or(&current).display()
+            )
+        })?;
         if is_reparse(&metadata)
             || (index + 1 < components.len() && !metadata.is_dir())
             || (index + 1 == components.len() && !metadata.is_file())
@@ -12490,9 +12494,9 @@ mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        assert!(verify_release(&root)
-            .unwrap_err()
-            .contains("file is missing"));
+        let error = verify_release(&root).unwrap_err();
+        assert!(error.contains("file is missing: runtime/node.exe (component runtime,"));
+        assert!(error.contains("os error"), "OS error was omitted: {error}");
         fs::remove_dir_all(root).unwrap();
     }
 
