@@ -46,9 +46,10 @@ function Wait-NgtInstallerProcess(
   $deadline = [DateTime]::UtcNow.AddMinutes($TimeoutMinutes)
   $lastProgress = @{}
   $responsiveSamples = 0
+  $windowFailure = $null
   $pollMilliseconds = if ($VerifyResponsiveWindow) { 200 } else { 15000 }
   while (-not $Process.WaitForExit($pollMilliseconds)) {
-    if ($VerifyResponsiveWindow) {
+    if ($VerifyResponsiveWindow -and -not $windowFailure) {
       foreach ($windowProcess in [Diagnostics.Process]::GetProcesses()) {
         try {
           if ($windowProcess.MainWindowHandle -eq [IntPtr]::Zero -or
@@ -57,7 +58,11 @@ function Wait-NgtInstallerProcess(
               -not $windowProcess.MainModule.FileName.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { continue }
           $reply = [IntPtr]::Zero
           if ([NgtUninstallUiProbe]::SendMessageTimeout($windowProcess.MainWindowHandle, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply) -eq [IntPtr]::Zero) {
-            throw 'The uninstall window stopped responding for more than two seconds.'
+            $windowError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            if (-not [NgtUninstallUiProbe]::IsWindow($windowProcess.MainWindowHandle)) { continue }
+            $windowFailure = "The uninstall window stopped responding for more than two seconds (process $($windowProcess.Id), title '$($windowProcess.MainWindowTitle)', Win32 error $windowError, prior responsive samples $responsiveSamples)."
+            Write-Warning $windowFailure
+            break
           }
           $responsiveSamples++
         } catch [System.ComponentModel.Win32Exception] { }
@@ -89,6 +94,7 @@ function Wait-NgtInstallerProcess(
     throw "$Description exceeded its $TimeoutMinutes-minute acceptance limit."
   }
   $Process.Refresh()
+  if ($windowFailure) { throw $windowFailure }
   if ($VerifyResponsiveWindow -and $responsiveSamples -eq 0) { throw 'No responsive uninstall progress window was observed.' }
 }
 
@@ -996,6 +1002,9 @@ try {
 using System;
 using System.Runtime.InteropServices;
 public static class NgtUninstallUiProbe {
+  [DllImport("user32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  public static extern bool IsWindow(IntPtr hwnd);
   [DllImport("user32.dll", SetLastError=true)]
   public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
 }
@@ -1060,6 +1069,8 @@ public static class NgtUninstallUiProbe {
     }
     $diagnosticSources = @(
       $installerLog,
+      (Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"),
+      (Join-Path $env:RUNNER_TEMP "roundtrip-install.log"),
       $activeManagerInstallerLog,
       $managerLog,
       $managerRunStdout,
@@ -1071,6 +1082,7 @@ public static class NgtUninstallUiProbe {
       (Join-Path $installRoot "logs\application.log")
     )
     $diagnosticSources += Join-Path $installRoot "state\update-status.json"
+    $diagnosticSources += Join-Path $installRoot "state\uninstall-result.json"
     $diagnosticSources += Join-Path $installRoot "state\runtime\candidate-run.json"
     $diagnosticSources += Join-Path $installRoot "state\runtime\run-state.json"
     $diagnosticSources += @(Get-ChildItem -LiteralPath (Join-Path $installRoot "logs") -File -Filter "update-*.log" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)

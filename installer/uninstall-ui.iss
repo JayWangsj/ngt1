@@ -176,6 +176,7 @@ end;
 procedure RunUninstallPreparation;
 var Parameters, PidText, ResultText: String; AnsiPid, AnsiResult: AnsiString; Process: THandle; Code: Integer; Deadline: Int64;
 begin
+  Log('NGT uninstall: starting asynchronous safe preparation');
   UninstallStarted := True; UninstallPreparing := True;
   UninstallStartTick := GetTickCount64; UninstallPhaseTick := UninstallStartTick;
   UninstallProgressForm.CancelButton.Enabled := False;
@@ -197,6 +198,7 @@ begin
   if not LoadStringFromFile(ResultPath, AnsiResult) then RaiseException('Uninstall result unavailable. Program files were preserved.');
   ResultText := AnsiResult;
   if Copy(ResultText, 1, 8) <> 'SUCCESS' + #10 then RaiseException(UiText('安全停止未完成，程序文件已保留。', 'Arresto sicuro non riuscito; file conservati.', 'Safe shutdown did not finish; program files were preserved.') + #13#10 + ResultText);
+  Log('NGT uninstall: safe preparation completed; starting program removal');
   ResetBrandProgress;
   UninstallPreparing := False; CurrentPhase := 'removing_program_files';
   UninstallPhaseTick := GetTickCount64; UninstallStage.Caption := UninstallPhaseText('removing_program_files');
@@ -208,6 +210,7 @@ begin
   if CurUninstallStep = usUninstall then RunUninstallPreparation;
   if CurUninstallStep = usPostUninstall then
   begin
+    Log('NGT uninstall: program removal returned; verifying completion');
     Outcome := 'complete';
     if not ExecAndLogOutput(UninstallHelper, 'record-uninstall-result ' + UninstallId + ' ' + Outcome,
       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code, nil) or (Code <> 0) then
@@ -215,6 +218,7 @@ begin
         'Disinstallazione incompleta; dati e backup conservati. Esegui nuovamente il programma di installazione.',
         'Uninstallation is incomplete. Data and backups were preserved. Rerun the installer to repair the program.'));
     UninstallFinished := True; StopBrandProgress(True);
+    Log('NGT uninstall: completion verified');
   end;
 end;
 
