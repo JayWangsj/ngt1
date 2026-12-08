@@ -3980,6 +3980,7 @@ fn wait_for_runtime_stop(
     root: &Path,
     probe_release: Option<&Path>,
     allow_verified_legacy_recovery: bool,
+    previous_runtime_uninstalled: bool,
     recovery_operation_id: Option<&str>,
     progress: Option<&InstallProgress>,
 ) -> Result<File, String> {
@@ -4012,6 +4013,7 @@ fn wait_for_runtime_stop(
                         Instant::now() + Duration::from_secs(120),
                         probe_release,
                         allow_verified_legacy_recovery,
+                        previous_runtime_uninstalled,
                         recovery_operation_id,
                         progress,
                     )?;
@@ -4042,6 +4044,7 @@ fn ensure_previous_runtime_confirmed(root: &Path) -> Result<(), String> {
         root,
         Instant::now() + Duration::from_secs(30),
         None,
+        false,
         false,
         None,
         None,
@@ -4092,9 +4095,13 @@ fn ensure_previous_runtime_confirmed_until(
     deadline: Instant,
     probe_release: Option<&Path>,
     allow_verified_legacy_recovery: bool,
+    previous_runtime_uninstalled: bool,
     recovery_operation_id: Option<&str>,
     progress: Option<&InstallProgress>,
 ) -> Result<(), String> {
+    if previous_runtime_uninstalled {
+        return Ok(());
+    }
     let path = root.join("state/runtime/run-state.json");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && !is_reparse(&metadata) => Some(metadata),
@@ -7008,6 +7015,7 @@ fn install_package(
             &root,
             Some(&candidate_stage),
             true,
+            previous_uninstalled,
             Some(&id),
             Some(&progress),
         )?;
@@ -7510,7 +7518,7 @@ fn rollback_transaction(root: &Path, transaction: &mut Transaction) -> Result<()
     let _runtime_lock = if abandon {
         None
     } else {
-        Some(wait_for_runtime_stop(root, None, false, None, None)?)
+        Some(wait_for_runtime_stop(root, None, false, false, None, None)?)
     };
     if transaction.migration_started {
         if let Some(backup_root) = transaction.backup_root.clone() {
@@ -12565,6 +12573,52 @@ mod tests {
         assert!(write_maintenance(&root, "different-task", false).is_err());
         assert!(write_maintenance(&root, "different-task", true).is_err());
         write_maintenance(&root, "candidate-test", false).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verified_uninstall_does_not_revalidate_its_deleted_release() {
+        let root = create_test_install("2.0.26");
+        let config = read_config(&root).unwrap().unwrap();
+        fs::create_dir_all(&config.data_root).unwrap();
+        let mut transaction = create_transaction(
+            &root,
+            Operation::Uninstall,
+            "uninstall-test".into(),
+            Some(config.clone()),
+            PostgresDirectoryState::Initialized,
+        )
+        .unwrap();
+        transaction.stage = Stage::Committed;
+        write_transaction(&root, &transaction).unwrap();
+        fs::remove_dir_all(root.join("releases")).unwrap();
+
+        let previous_uninstalled = is_uninstalled(&root, Some(&config)).unwrap();
+        assert!(previous_uninstalled);
+        assert!(ensure_previous_runtime_confirmed_until(
+            &root,
+            Instant::now() + Duration::from_secs(30),
+            None,
+            true,
+            previous_uninstalled,
+            None,
+            None,
+        )
+        .is_ok());
+        assert_eq!(
+            ensure_previous_runtime_confirmed_until(
+                &root,
+                Instant::now() + Duration::from_secs(30),
+                None,
+                true,
+                false,
+                None,
+                None,
+            )
+            .unwrap_err(),
+            "The legacy runtime location cannot be verified; installation was cancelled."
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
