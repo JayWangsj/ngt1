@@ -93,12 +93,22 @@ test("desktop dashboard keeps all sections in view and adapts recent rows to hei
   ]) {
     await page.setViewportSize({ width, height });
     await page.goto("/?day=2026-10-03");
-    if (height >= 720)
-      await expect(page.locator(".dashboard-list-row")).toHaveCount(5);
-    else
-      expect(
-        await page.locator(".dashboard-list-row").count(),
-      ).toBeLessThanOrEqual(5);
+    await expect
+      .poll(() =>
+        page.locator(".dashboard-list-row").evaluateAll((rows) => {
+          if (!rows.length || rows.length > 5) return false;
+          const last = rows.at(-1)!;
+          if (!last.parentElement) return false;
+          const bounds = last.getBoundingClientRect();
+          const container = last.parentElement!.getBoundingClientRect();
+          return (
+            bounds.bottom <= container.bottom + 1 &&
+            (rows.length === 5 ||
+              bounds.bottom + bounds.height > container.bottom)
+          );
+        }),
+      )
+      .toBe(true);
     await expect(page.locator(".dashboard .metric")).toHaveCount(4);
     await expect(page.locator(".dashboard [role=tablist]")).toHaveCount(0);
     const metrics = (await page.locator(".dashboard-kpis").boundingBox())!;
