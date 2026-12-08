@@ -5,18 +5,26 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Installation(PathBuf);
+static NEXT_INSTALLATION: AtomicU64 = AtomicU64::new(0);
 impl Installation {
     fn new() -> Self {
-        let parent = std::env::temp_dir().join(format!(
-            "ngt update history {}-{}",
-            std::process::id(),
+        Self::at_timestamp(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+        )
+    }
+    fn at_timestamp(timestamp: u128) -> Self {
+        let parent = std::env::temp_dir().join(format!(
+            "ngt update history {}-{}-{}",
+            std::process::id(),
+            timestamp,
+            NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(parent.join("NGTManager/state/update-history")).unwrap();
         Self(parent)
@@ -24,6 +32,15 @@ impl Installation {
     fn root(&self) -> PathBuf {
         self.0.join("NGTManager")
     }
+}
+
+#[test]
+fn installation_fixtures_remain_isolated_when_the_clock_matches() {
+    let first = Installation::at_timestamp(0);
+    let second = Installation::at_timestamp(0);
+    assert_ne!(first.root(), second.root());
+    drop(first);
+    assert!(second.root().exists());
 }
 impl Drop for Installation {
     fn drop(&mut self) {
