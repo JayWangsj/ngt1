@@ -159,6 +159,10 @@
   scroll-padding-block: 8px;
 }
 
+.compact .header {
+  padding-inline: 0;
+}
+
 .compact :global(.system-update-compact-content)::-webkit-scrollbar {
   display: none;
 }
@@ -169,10 +173,8 @@
 }
 
 .compact :global(.update-primary-actions) {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 8px;
   padding: 0;
   border: 0;
@@ -183,6 +185,26 @@
   max-width: 100%;
   padding: 7px 12px;
   scroll-margin-block: 8px;
+  width: 100%;
+}
+
+.compact :global(.update-support-actions) {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.compact :global(.update-support-actions .button) {
+  width: 100%;
+}
+
+.compact :global(.update-support-actions > a) {
+  justify-self: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 @media (max-width: 900px) {
