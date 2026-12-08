@@ -576,6 +576,29 @@ exit [int]$config.exitCode
   $installerAst = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot "test-windows-studio-installer.ps1"), [ref]$parseTokens, [ref]$parseErrors)
   Assert-NgtAcceptanceTest ($parseErrors.Count -eq 0) "Installer acceptance parsing failed."
+  $uninstallerResolver = $installerAst.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Resolve-NgtUninstallerPath"
+  }, $true)
+  $registeredUninstallerResolver = $installerAst.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Get-NgtRegisteredUninstallerPath"
+  }, $true)
+  Assert-NgtAcceptanceTest ($null -ne $uninstallerResolver -and $null -ne $registeredUninstallerResolver) "The installer acceptance did not resolve its current registered uninstaller."
+  Assert-NgtAcceptanceTest (-not $installerAst.Extent.Text.Contains('uninstall\unins000.exe')) "The installer acceptance still assumes Inno's initial uninstaller filename."
+  $registeredUninstallerCalls = [regex]::Matches($installerAst.Extent.Text, '(?m)Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot \$installRoot').Count
+  Assert-NgtAcceptanceTest ($registeredUninstallerCalls -eq 3) "A baseline, round-trip, or cleanup uninstall still bypasses the current registration."
+  Invoke-Expression $uninstallerResolver.Extent.Text
+  $uninstallerTestRoot = Join-Path $testRoot "installed app with spaces"
+  $uninstallerTestDirectory = Join-Path $uninstallerTestRoot "uninstall"
+  New-Item -ItemType Directory -Path $uninstallerTestDirectory -Force | Out-Null
+  $currentUninstaller = Join-Path $uninstallerTestDirectory "unins001.exe"
+  [System.IO.File]::WriteAllText($currentUninstaller, "test")
+  $uninstallerCommand = '"{0}" /VERYSILENT' -f $currentUninstaller
+  $resolvedUninstaller = Resolve-NgtUninstallerPath -UninstallCommand $uninstallerCommand -ExpectedInstallRoot $uninstallerTestRoot
+  Assert-NgtAcceptanceTest ([System.IO.Path]::GetFullPath($resolvedUninstaller) -eq [System.IO.Path]::GetFullPath($currentUninstaller)) "The registered uninstaller path did not follow Inno's rotated executable name."
+  Assert-NgtAcceptanceFailure { Resolve-NgtUninstallerPath -UninstallCommand ('"{0}" /VERYSILENT' -f (Join-Path $uninstallerTestDirectory "unins000.exe")) -ExpectedInstallRoot $uninstallerTestRoot } "does not exist"
+  $outsideUninstaller = Join-Path $testRoot "unins002.exe"
+  [System.IO.File]::WriteAllText($outsideUninstaller, "test")
+  Assert-NgtAcceptanceFailure { Resolve-NgtUninstallerPath -UninstallCommand ('"{0}" /VERYSILENT' -f $outsideUninstaller) -ExpectedInstallRoot $uninstallerTestRoot } "outside the expected install directory"
   $commandFunction = $installerAst.Find({ param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Invoke-NgtManagerCommand"
   }, $true)

@@ -243,6 +243,47 @@ if ($checksum -notmatch '^([A-Fa-f0-9]{64})\s+(.+)$' -or
 }
 
 $installRoot = Join-Path $env:LOCALAPPDATA "NGTManager"
+
+function Resolve-NgtUninstallerPath {
+  param(
+    [Parameter(Mandatory = $true)][string]$UninstallCommand,
+    [Parameter(Mandatory = $true)][string]$ExpectedInstallRoot
+  )
+
+  $match = [regex]::Match($UninstallCommand, '^\s*"(?<path>[^"]+\.exe)"(?:\s|$)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if (-not $match.Success) {
+    $match = [regex]::Match($UninstallCommand, '^\s*(?<path>.+?\.exe)(?:\s|$)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  }
+  if (-not $match.Success) {
+    throw "The NGTManager uninstall registration does not contain a valid executable path."
+  }
+
+  $uninstallerPath = [System.IO.Path]::GetFullPath($match.Groups["path"].Value)
+  $expectedUninstallDirectory = [System.IO.Path]::GetFullPath((Join-Path $ExpectedInstallRoot "uninstall"))
+  $actualUninstallDirectory = [System.IO.Path]::GetDirectoryName($uninstallerPath)
+  if (-not [string]::Equals($actualUninstallDirectory, $expectedUninstallDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "The registered NGTManager uninstaller resolves outside the expected install directory."
+  }
+  if (-not (Test-Path -LiteralPath $uninstallerPath -PathType Leaf)) {
+    throw "The registered NGTManager uninstaller does not exist: $uninstallerPath"
+  }
+
+  return $uninstallerPath
+}
+
+function Get-NgtRegisteredUninstallerPath {
+  param([Parameter(Mandatory = $true)][string]$ExpectedInstallRoot)
+
+  # Keep this key in sync with AppId in installer/windows-studio.iss.
+  $registrationPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E7B1C553-4F5A-4239-A4C2-7DCA1DC27121}_is1"
+  $registration = Get-ItemProperty -LiteralPath $registrationPath -ErrorAction Stop
+  if ([string]$registration.DisplayName -ne "NGTManager") {
+    throw "The current NGTManager uninstall registration does not match the installed application."
+  }
+
+  return Resolve-NgtUninstallerPath -UninstallCommand ([string]$registration.UninstallString) -ExpectedInstallRoot $ExpectedInstallRoot
+}
+
 $startupNames = @("NGTManager", "NGT Management System")
 $startupRegistryPaths = @(
   "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -420,7 +461,8 @@ try {
     $baselineStop = Invoke-NgtManagerCommand -ManagerPath $baselineManager -Arguments @("stop") -WorkingDirectory $installRoot
     if ($baselineStop.ExitCode -ne 0 -or -not $baselineProcess.WaitForExit(30000)) { throw "Published baseline runtime did not stop safely after seeding." }
     if ($UninstallBaselineFirst) {
-      $baselineUninstall = Start-Process -FilePath (Join-Path $installRoot "uninstall\unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -WindowStyle Hidden -PassThru
+      $baselineUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+      $baselineUninstall = Start-Process -FilePath $baselineUninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -WindowStyle Hidden -PassThru
       Wait-NgtInstallerProcess -Process $baselineUninstall -Description "Published baseline uninstall before reinstall" -TimeoutMinutes 10 -ProgressPaths @()
       if ($baselineUninstall.ExitCode -ne 0) { throw "Published baseline uninstall failed." }
       if (-not (Test-Path -LiteralPath (Join-Path $installRoot "data\postgres\PG_VERSION"))) { throw "Published baseline uninstall removed the business database." }
@@ -1001,7 +1043,7 @@ try {
     throw "NGTManager safe-uninstall did not write a pending program-removal receipt."
   }
   $preparedUninstallId = [string]$preparedUninstallResult.operationId
-  $roundTripUninstaller = Join-Path $installRoot "uninstall\unins000.exe"
+  $roundTripUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
   $roundTripLog = Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"
   if (-not ('NgtUninstallUiProbe' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -1182,8 +1224,16 @@ public static class NgtUninstallUiProbe {
         Write-Warning "Installer acceptance could not confirm a safe runtime stop; the installation was retained."
       }
     }
-    $uninstaller = Join-Path $installRoot "uninstall\unins000.exe"
-    if ($allowInnoUninstall -and (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+    $uninstaller = $null
+    $uninstallerResolutionFailure = $null
+    if ($allowInnoUninstall) {
+      try {
+        $uninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+      } catch {
+        $uninstallerResolutionFailure = [regex]::Replace([string]$_.Exception.Message, "[\r\n]+", " ")
+      }
+    }
+    if ($allowInnoUninstall -and $uninstaller) {
       try {
         $uninstallerLog = Join-Path $env:RUNNER_TEMP "uninstaller.log"
         $uninstallProcess = Start-Process -FilePath $uninstaller `
@@ -1224,7 +1274,12 @@ public static class NgtUninstallUiProbe {
       }
     } elseif ($allowInnoUninstall -and (Test-Path -LiteralPath (Join-Path $installRoot "state\studio.json"))) {
       $cleanupSafe = $false
-      $cleanupProblems.Add("missing-uninstaller")
+      $missingUninstallerReason = "missing-uninstaller"
+      if ($uninstallerResolutionFailure) {
+        if ($uninstallerResolutionFailure.Length -gt 400) { $uninstallerResolutionFailure = $uninstallerResolutionFailure.Substring(0, 400) }
+        $missingUninstallerReason += ": $uninstallerResolutionFailure"
+      }
+      $cleanupProblems.Add($missingUninstallerReason)
       Write-Warning "Installer acceptance could not find its uninstaller; retained the isolated installation."
     }
   }
