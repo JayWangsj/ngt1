@@ -165,14 +165,25 @@ pub fn save(root: &Path, id: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 pub fn reveal(name: &str) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let directory = crate::memory_sample::documents_path()?.join("NGTManager/diagnostics");
-    let path = report_path(&directory, name)?;
-    std::process::Command::new("explorer.exe")
-        .arg(format!("/select,\"{}\"", path.display()))
-        .creation_flags(0x08000000)
-        .spawn()
-        .map_err(|_| "REPORT_REVEAL_FAILED")?;
+    report_path(&directory, name)?;
+    let directory: Vec<u16> = directory.as_os_str().encode_wide().chain(Some(0)).collect();
+    let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            directory.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize <= 32 {
+        return Err("REPORT_REVEAL_FAILED".into());
+    }
     Ok("Report folder opened.".into())
 }
 
@@ -290,7 +301,7 @@ mod tests {
     #[test]
     fn saves_bounded_report_and_only_reveals_owned_names() {
         let root = std::env::temp_dir().join(format!("ngt-report-{}", std::process::id()));
-        let directory = root.join("Documents with spaces/NGTManager/diagnostics");
+        let directory = root.join("Documents with spaces 文档/NGTManager/diagnostics");
         let id = "00000000-0000-4000-8000-000000000001";
         let result: serde_json::Value =
             serde_json::from_str(&save_in(&root, &directory, id).unwrap()).unwrap();
@@ -301,6 +312,11 @@ mod tests {
         );
         assert!(report_path(&directory, "../../secrets.txt").is_err());
         assert!(save_in(&root, &directory, "invalid/id").is_err());
+        fs::remove_file(directory.join(result["reportId"].as_str().unwrap())).unwrap();
+        assert_eq!(
+            report_path(&directory, result["reportId"].as_str().unwrap()).unwrap_err(),
+            "REPORT_UNAVAILABLE"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

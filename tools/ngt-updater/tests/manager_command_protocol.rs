@@ -6,6 +6,26 @@ use std::{
 };
 
 #[test]
+fn setup_pid_is_published_as_a_complete_line_before_a_preflight_failure() {
+    let root = std::env::temp_dir().join(format!("ngt-native-pid-protocol-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("NGTManager-setup-process-pid-protocol.pid");
+    let output = Command::new(env!("CARGO_BIN_EXE_NGTManager"))
+        .env("LOCALAPPDATA", &root)
+        .arg("install")
+        .arg(root.join("missing-package"))
+        .args(["pid-protocol", "--process-id-file"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let record = fs::read_to_string(path).unwrap();
+    assert!(record.ends_with('\n'), "Incomplete PID record: {record:?}");
+    assert!(record.trim().parse::<u32>().unwrap() > 0);
+    assert!(!output.status.success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn diagnostic_commands_return_native_errors_through_the_web_protocol() {
     let root = std::env::temp_dir().join(format!("ngt-native-diagnostic-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();

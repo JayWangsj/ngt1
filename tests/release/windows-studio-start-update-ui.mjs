@@ -86,12 +86,34 @@ try {
   // Keep the original page alive across the runtime restart. An API-only or
   // direct manager cleanup would miss a web status mutex deadlock.
   try {
-    await panel
+    const completion = panel
       .locator(".system-update-compact-status")
       .filter({
         hasText: /更新完成|更新成功|Aggiornamento completato|Update completed/i,
       })
       .waitFor({ state: "visible", timeout: 20 * 60_000 });
+    const failure = page
+      .waitForResponse(
+        async (response) => {
+          if (
+            response.request().method() !== "GET" ||
+            new URL(response.url()).pathname !== "/api/system-update/status"
+          )
+            return false;
+          const status = await response.json().catch(() => null);
+          return (
+            status?.updateId === result.updateId &&
+            ["failed", "interrupted", "superseded"].includes(status.status)
+          );
+        },
+        { timeout: 20 * 60_000 },
+      )
+      .then(() => {
+        throw new Error(
+          "The current update reached an unsuccessful terminal state.",
+        );
+      });
+    await Promise.race([completion, failure]);
   } catch (cause) {
     const browserState = await page.evaluate(async () => {
       const response = await fetch("/api/system-update/status", {

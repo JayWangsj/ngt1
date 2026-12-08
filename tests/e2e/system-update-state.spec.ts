@@ -68,6 +68,68 @@ async function mockIdleTask(page: Page) {
   );
 }
 
+test("interrupted update popover shows one warning and aligned actions", async ({
+  page,
+}) => {
+  await page.route("**/api/system-update", (route) =>
+    route.fulfill({
+      json: {
+        ...availableRelease(),
+        currentVersion: "2.0.32",
+        latestVersion: "2.0.32",
+        releaseUrl: "https://github.com/JayWangsj/ngt1/releases/tag/v2.0.32",
+        updateAvailable: false,
+      },
+    }),
+  );
+  await page.route("**/api/system-update/status", (route) =>
+    route.fulfill({
+      json: {
+        status: "interrupted",
+        currentVersion: "2.0.32",
+        manualReview: true,
+      },
+    }),
+  );
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    document.cookie = "ngt-locale=zh; Path=/; SameSite=Lax";
+  });
+  await page.reload();
+  await page.locator(".sidebar-update-entry").click();
+  const dialog = page.getByRole("dialog");
+  const warning = "更新任务已中断。请先核实详情，再决定是否重试。";
+  await expect(dialog.getByText(warning, { exact: true })).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  for (const viewport of [
+    { width: 1366, height: 768 },
+    { width: 1920, height: 1080 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const status = await dialog
+      .locator(".system-update-compact-status")
+      .boundingBox();
+    const heading = await dialog.locator("header h2").boundingBox();
+    const check = await dialog
+      .getByRole("button", { name: "检查更新", exact: true })
+      .boundingBox();
+    const diagnostics = await dialog
+      .getByRole("button", { name: "导出诊断报告", exact: true })
+      .boundingBox();
+    expect(Math.abs(heading!.x - status!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(check!.x - diagnostics!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(check!.width - diagnostics!.width)).toBeLessThanOrEqual(1);
+    const box = await dialog.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+    await dialog.screenshot({
+      path: path.join(screenshotDirectory, `interrupted-${viewport.width}.png`),
+    });
+  }
+});
+
 test("persists a reservation failure across refresh and exports its diagnostic report", async ({
   page,
 }) => {

@@ -63,6 +63,8 @@ Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 [Files]
 Source: "{#IconBitmapPath}"; Flags: dontcopy
 Source: "{#RailBitmapPath}"; Flags: dontcopy
+Source: "{#IconBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestName: "uninstall-brand.bmp"; Flags: ignoreversion
+Source: "{#RailBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestName: "uninstall-rail.bmp"; Flags: ignoreversion
 Source: "..\assets\ngt-studio-installer-white.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-stage-*.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-metric-*.bmp"; Flags: dontcopy
@@ -1479,6 +1481,15 @@ begin
     Result := Copy(Result + #13#10 + ResultLines[I], 1, 2048);
 end;
 
+function ReadSetupProcessId(const Path: String): Integer;
+var S: AnsiString;
+begin
+  Result := 0;
+  if not LoadStringFromFile(Path, S) then Exit;
+  if Length(S) = 0 then Exit;
+  Result := StrToIntDef(Trim(S), 0);
+end;
+
 function ManagerResultSucceeded: Boolean;
 var
   ResultSize: Integer;
@@ -1766,7 +1777,6 @@ end;
 procedure InstallExtractedPackage;
 var
   ManagerPath: String;
-  ProcessIdText: AnsiString;
   ProcessId: Integer;
   ProcessHandle: THandle;
   ResultCode: Integer;
@@ -1788,19 +1798,23 @@ begin
   end;
 
   PidDeadline := GetTickCount64 + 10000;
-  while (not FileExists(ProcessIdPath)) and (GetTickCount64 < PidDeadline) do
+  ProcessId := 0;
+  while (ProcessId = 0) and (GetTickCount64 < PidDeadline) do
   begin
-    ProcessWizardMessages;
-    PollManagerProgress;
-    Sleep(50);
+    ProcessId := ReadSetupProcessId(ProcessIdPath);
+    if ProcessId = 0 then
+    begin
+      ProcessWizardMessages;
+      PollManagerProgress;
+      Sleep(50);
+    end;
   end;
-  if (not LoadStringFromFile(ProcessIdPath, ProcessIdText)) then
+  if ProcessId = 0 then
   begin
     Log('NGTManager core did not publish its process ID.');
     FinishManagerRun;
     exit;
   end;
-  ProcessId := StrToIntDef(Trim(ProcessIdText), 0);
   ProcessHandle := OpenProcess($00101000, False, ProcessId);
   if ProcessHandle = 0 then
   begin
@@ -1917,32 +1931,7 @@ begin
     ReportInstallerRegistration('incomplete');
 end;
 
-function InitializeUninstall(): Boolean;
-var
-  ManagerPath: String;
-  InstallRoot: String;
-  ResultCode: Integer;
-begin
-  Result := True;
-  InstallRoot := ExpandConstant('{localappdata}\NGTManager');
-  ManagerPath := InstallRoot + '\tools\NGTManager.exe';
-  if not FileExists(ManagerPath) then
-  begin
-    if not UninstallSilent then
-      MsgBox('NGTManager cannot verify a safe shutdown because its manager executable is missing. Preserve the data folder and repair the installation first.', mbError, MB_OK);
-    Result := False;
-    exit;
-  end;
-
-  ResultCode := -1;
-  if (not Exec(ManagerPath, 'uninstall', InstallRoot, SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
-    (ResultCode <> 0) then
-  begin
-    if not UninstallSilent then
-      MsgBox('NGTManager could not stop safely. Close the active operation and retry uninstall.', mbError, MB_OK);
-    Result := False;
-  end;
-end;
+#include "uninstall-ui.iss"
 
 #ifdef DesktopUiTest
 #include "tests/desktop-ui-selftest.iss"

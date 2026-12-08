@@ -315,16 +315,43 @@ end;
 function TestUserUILanguage: Integer;
   external 'GetUserDefaultUILanguage@kernel32.dll stdcall';
 
+procedure CheckUninstallTheme;
+var Form: TSetupForm; Button: TNewButton; SavedTrack, SavedFill: TPanel;
+begin
+  SavedTrack := BrandProgressTrack; SavedFill := BrandProgressFill;
+  Form := CreateCustomForm(680, 350, False, False);
+  try
+    Button := TNewButton.Create(Form); Button.Parent := Form;
+    CreateUninstallTheme(Form, Button, True);
+    CheckUi(UninstallStage.Left > 0, 'Uninstall stage has no content inset');
+    CheckUi(UninstallStage.Left + UninstallStage.Width <= Form.ClientWidth, 'Uninstall heading exceeds the working area');
+    CheckUi(Button.Top + Button.Height <= Form.ClientHeight, 'Uninstall button is below the working area');
+    CheckUi(BrandProgressTrack.Top + BrandProgressTrack.Height <= Button.Top, 'Uninstall progress overlaps the action area');
+    CheckUi(BrandProgressTrack.Width > 0, 'Uninstall progress has no measurable track');
+  finally
+    Form.Free; BrandProgressTrack := SavedTrack; BrandProgressFill := SavedFill;
+  end;
+  CheckUi(UninstallOriginalProc = 0, 'Uninstall callback remains attached after the progress form is destroyed');
+end;
+
 procedure RunDesktopUiSelfTests;
 var
   Tick: Int64;
   Phases: TArrayOfString;
   I, Loads, Layouts, Pass: Integer;
-  Output, ExpectedLanguage: String;
+  Output, ExpectedLanguage, PidFixture: String;
   LanguageId: Integer;
 begin
   Output := ExpandConstant('{param:UiTestResult|}');
   try
+    CheckUi(SafeOperationId(NewUninstallOperationId), 'Native uninstall operation identity is invalid');
+    PidFixture := ExpandConstant('{tmp}\pid-publication-fixture.pid');
+    SaveStringToFile(PidFixture, '', False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 0, 'An empty PID file was treated as ready');
+    SaveStringToFile(PidFixture, '123', False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 123, 'A legacy PID record was not accepted');
+    SaveStringToFile(PidFixture, '123' + #10, False);
+    CheckUi(ReadSetupProcessId(PidFixture) = 123, 'A complete PID record was not accepted');
     CheckUi((BrandProgressFill.Width = 0) or
       (BrandProgressFill.Left + BrandProgressFill.Width <= 0),
       'Initial progress exposes an unmeasured fill before the first extraction callback');
@@ -393,7 +420,8 @@ begin
     CheckUi(not InstallMetrics.Visible, 'Progress redraw revealed hidden metrics');
     InstallMetrics.Visible := True;
     CheckCompactLayouts;
-    SaveStringToFile(Output, 'PASS: empty initial fill and native pixels; three progress sequences; mode handoff, invalid counters, foreign task and failure stop; stable heartbeat; language, 16 normalized DPI layouts and minimize/restore', False);
+    CheckUninstallTheme;
+    SaveStringToFile(Output, 'PASS: empty initial fill and native pixels; three progress sequences; mode handoff, invalid counters, foreign task and failure stop; stable heartbeat; language, 16 normalized DPI layouts and minimize/restore; native uninstall identity and theme bounds', False);
     FinishUiTest(0);
   except
     SaveStringToFile(Output, 'FAIL: ' + GetExceptionMessage, False);

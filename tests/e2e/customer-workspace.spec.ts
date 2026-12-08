@@ -23,6 +23,64 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+test("customer phones copy without selecting rows and compact details keep one scroll owner", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/customers");
+  const phone = page.getByRole("button", { name: /Copia telefono/ }).first();
+  const text = await phone.innerText();
+  await phone.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  await expect(
+    page
+      .getByRole("status", { name: "" })
+      .filter({ hasText: "Copiato" })
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator(".customer-detail")).not.toBeVisible();
+  await phone.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
+    .click();
+  const detail = page.locator(".customer-detail");
+  for (const name of ["Aggiungi telefono", "Aggiungi dispositivo"]) {
+    const button = detail.getByRole("button", { name, exact: true });
+    await expect(button).toHaveCSS("min-height", "44px");
+  }
+  await detail.locator('input[name="name"]').fill("Bozza conservata");
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await expect(detail.locator('input[name="name"]')).toHaveValue(
+    "Bozza conservata",
+  );
+  const owners = await detail.evaluate((element) => {
+    const body = element.querySelector("#customer-base-form")!.parentElement!;
+    return {
+      body: getComputedStyle(body).overflowY,
+      outer: getComputedStyle(element.parentElement!).overflowY,
+    };
+  });
+  expect(owners).toEqual({ body: "auto", outer: "hidden" });
+  await detail.getByRole("button", { name: "Annulla", exact: true }).click();
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new Error("denied");
+        },
+      },
+    }),
+  );
+  await phone.click();
+  await expect(
+    page.getByText(
+      "Copia non riuscita. Seleziona il numero e copialo manualmente.",
+    ),
+  ).toBeVisible();
+});
+
 test("customer device forms omit IMEI without clearing existing serial data", async ({
   page,
 }) => {

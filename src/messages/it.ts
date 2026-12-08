@@ -466,6 +466,8 @@ export const it = {
     unavailable: "Cliente non disponibile.",
   },
   dashboard: {
+    title: "Panoramica",
+    selectedDayComposition: "Composizione incassi del giorno",
     receiptsTitle: "Incassi",
     monthToDate: "Incassi del mese",
     monthlyReceipts: "Incassi mensili",
@@ -1122,6 +1124,8 @@ export const it = {
   noDevices: "Nessun dispositivo registrato",
   copyPhone: "Copia telefono",
   copiedPhone: "Copiato",
+  copyPhoneFailed:
+    "Copia non riuscita. Seleziona il numero e copialo manualmente.",
   copyFailed: "Copia non riuscita. Seleziona il numero e copialo manualmente.",
   actionsLabel: "Azioni",
   customerSearch: "Nome o telefono",

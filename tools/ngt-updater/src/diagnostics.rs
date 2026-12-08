@@ -1435,6 +1435,7 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
         "diagnostic-runtime.json",
         "update-attempt.json",
         "update-status.json",
+        "uninstall-result.json",
         "update.lock",
         "update-maintenance.json",
         "runtime/run-state.json",

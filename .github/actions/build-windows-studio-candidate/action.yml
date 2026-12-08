@@ -6,6 +6,9 @@ runs:
     - name: Test standard-user acceptance coordinator failure handling
       shell: powershell
       run: ./scripts/test-windows-studio-acceptance-coordinator.ps1
+    - name: Verify acceptance diagnostic retention
+      shell: powershell
+      run: ./scripts/test-windows-studio-diagnostics.ps1
     - uses: pnpm/action-setup@v4
       with:
         version: 11.19.0
@@ -37,7 +40,7 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw "Rust updater Clippy check failed." }
         cargo fmt --manifest-path tools/ngt-updater/Cargo.toml -- --check
         if ($LASTEXITCODE -ne 0) { throw "Rust updater formatting check failed." }
-        cargo test --manifest-path tools/ngt-updater/Cargo.toml
+        cargo test --manifest-path tools/ngt-updater/Cargo.toml -- --nocapture
         if ($LASTEXITCODE -ne 0) { throw "Rust updater tests failed." }
         $acceptanceTarget = Join-Path $env:RUNNER_TEMP "ngt-updater-acceptance-cargo"
         cargo build --release --features acceptance-api --manifest-path tools/ngt-updater/Cargo.toml --target-dir $acceptanceTarget

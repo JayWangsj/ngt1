@@ -402,11 +402,13 @@ export function SystemUpdate({
   return (
     <div className="system-update-compact-content">
       <p
-        className="system-update-compact-status"
-        role="status"
+        className={`system-update-compact-status${failed ? " message error" : ""}`}
+        role={failed ? "alert" : "status"}
         aria-live="polite"
       >
-        {summary}
+        {failed && task.message?.startsWith("manager_command_failed:")
+          ? errorMessage(task.message, summary)
+          : summary}
       </p>
       {task.error && <p role="alert">{it.updateStatusCheckFailed}</p>}
       {(task.phase === "reconnecting" ||
@@ -476,14 +478,9 @@ export function SystemUpdate({
             {it.diagnosticIdLabel}: {taskStatus.latestAttempt.diagnosticId}
           </small>
         )}
-      {(startError || authError || failed) && (
+      {(startError || authError) && (
         <p role="alert" className="message error">
-          {startError ||
-            (authError
-              ? it.updateLoginFailed
-              : task.message?.startsWith("manager_command_failed:")
-                ? errorMessage(task.message, summary)
-                : summary)}
+          {startError || it.updateLoginFailed}
         </p>
       )}
       {!busy && (
@@ -562,14 +559,14 @@ export function SystemUpdate({
         </div>
       )}
       {(failed || startError || task.phase === "superseded") && (
-        <>
+        <div className="update-support-actions">
           <DiagnosticReportButton />
           {installerUrl && (
             <a href={installerUrl} target="_blank" rel="noreferrer">
               {it.updateManualInstaller}
             </a>
           )}
-        </>
+        </div>
       )}
     </div>
   );

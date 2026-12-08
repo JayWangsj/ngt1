@@ -368,6 +368,8 @@ export const zh: typeof it = {
     unavailable: "客户不存在或已删除。",
   },
   dashboard: {
+    title: "今日总览",
+    selectedDayComposition: "当日收入构成",
     receiptsTitle: "收款",
     monthToDate: "本月累计",
     monthlyReceipts: "月度收款",
@@ -957,6 +959,7 @@ export const zh: typeof it = {
   noDevices: "暂无设备记录",
   copyPhone: "复制电话",
   copiedPhone: "已复制",
+  copyPhoneFailed: "复制失败，请选择号码手动复制。",
   copyFailed: "复制失败，请选中号码手动复制。",
   actionsLabel: "操作",
   customerSearch: "姓名或电话",

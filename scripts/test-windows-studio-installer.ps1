@@ -10,7 +10,8 @@
   [string]$AcceptanceProgressPath = "",
   [string]$BaselineVersion = "",
   [string]$BaselineInstallerPath = "",
-  [string]$BaselineSha256 = ""
+  [string]$BaselineSha256 = "",
+  [switch]$UninstallBaselineFirst
 )
 $ErrorActionPreference = "Stop"
 
@@ -39,11 +40,34 @@ function Wait-NgtInstallerProcess(
   [System.Diagnostics.Process]$Process,
   [string]$Description,
   [int]$TimeoutMinutes,
-  [string[]]$ProgressPaths
+  [string[]]$ProgressPaths,
+  [switch]$VerifyResponsiveWindow
 ) {
   $deadline = [DateTime]::UtcNow.AddMinutes($TimeoutMinutes)
   $lastProgress = @{}
-  while (-not $Process.WaitForExit(15000)) {
+  $responsiveSamples = 0
+  $windowFailure = $null
+  $pollMilliseconds = if ($VerifyResponsiveWindow) { 200 } else { 15000 }
+  while (-not $Process.WaitForExit($pollMilliseconds)) {
+    if ($VerifyResponsiveWindow -and -not $windowFailure) {
+      foreach ($windowProcess in [Diagnostics.Process]::GetProcesses()) {
+        try {
+          if ($windowProcess.MainWindowHandle -eq [IntPtr]::Zero -or
+              $windowProcess.SessionId -ne $Process.SessionId -or
+              $windowProcess.MainWindowTitle -notlike '*NGTManager*' -or
+              -not $windowProcess.MainModule.FileName.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $reply = [IntPtr]::Zero
+          if ([NgtUninstallUiProbe]::SendMessageTimeout($windowProcess.MainWindowHandle, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 2000, [ref]$reply) -eq [IntPtr]::Zero) {
+            $windowError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            if (-not [NgtUninstallUiProbe]::IsWindow($windowProcess.MainWindowHandle)) { continue }
+            $windowFailure = "The uninstall window stopped responding for more than two seconds (process $($windowProcess.Id), title '$($windowProcess.MainWindowTitle)', Win32 error $windowError, prior responsive samples $responsiveSamples)."
+            Write-Warning $windowFailure
+            break
+          }
+          $responsiveSamples++
+        } catch [System.ComponentModel.Win32Exception] { }
+      }
+    }
     foreach ($path in $ProgressPaths) {
       if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
       $lines = @(Get-Content -LiteralPath $path -Tail 3 -ErrorAction SilentlyContinue)
@@ -70,6 +94,8 @@ function Wait-NgtInstallerProcess(
     throw "$Description exceeded its $TimeoutMinutes-minute acceptance limit."
   }
   $Process.Refresh()
+  if ($windowFailure) { throw $windowFailure }
+  if ($VerifyResponsiveWindow -and $responsiveSamples -eq 0) { throw 'No responsive uninstall progress window was observed.' }
 }
 
 function Invoke-NgtManagerCommand {
@@ -217,6 +243,47 @@ if ($checksum -notmatch '^([A-Fa-f0-9]{64})\s+(.+)$' -or
 }
 
 $installRoot = Join-Path $env:LOCALAPPDATA "NGTManager"
+
+function Resolve-NgtUninstallerPath {
+  param(
+    [Parameter(Mandatory = $true)][string]$UninstallCommand,
+    [Parameter(Mandatory = $true)][string]$ExpectedInstallRoot
+  )
+
+  $match = [regex]::Match($UninstallCommand, '^\s*"(?<path>[^"]+\.exe)"(?:\s|$)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  if (-not $match.Success) {
+    $match = [regex]::Match($UninstallCommand, '^\s*(?<path>.+?\.exe)(?:\s|$)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+  }
+  if (-not $match.Success) {
+    throw "The NGTManager uninstall registration does not contain a valid executable path."
+  }
+
+  $uninstallerPath = [System.IO.Path]::GetFullPath($match.Groups["path"].Value)
+  $expectedUninstallDirectory = [System.IO.Path]::GetFullPath((Join-Path $ExpectedInstallRoot "uninstall"))
+  $actualUninstallDirectory = [System.IO.Path]::GetDirectoryName($uninstallerPath)
+  if (-not [string]::Equals($actualUninstallDirectory, $expectedUninstallDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "The registered NGTManager uninstaller resolves outside the expected install directory."
+  }
+  if (-not (Test-Path -LiteralPath $uninstallerPath -PathType Leaf)) {
+    throw "The registered NGTManager uninstaller does not exist: $uninstallerPath"
+  }
+
+  return $uninstallerPath
+}
+
+function Get-NgtRegisteredUninstallerPath {
+  param([Parameter(Mandatory = $true)][string]$ExpectedInstallRoot)
+
+  # Keep this key in sync with AppId in installer/windows-studio.iss.
+  $registrationPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E7B1C553-4F5A-4239-A4C2-7DCA1DC27121}_is1"
+  $registration = Get-ItemProperty -LiteralPath $registrationPath -ErrorAction Stop
+  if ([string]$registration.DisplayName -ne "NGTManager") {
+    throw "The current NGTManager uninstall registration does not match the installed application."
+  }
+
+  return Resolve-NgtUninstallerPath -UninstallCommand ([string]$registration.UninstallString) -ExpectedInstallRoot $ExpectedInstallRoot
+}
+
 $startupNames = @("NGTManager", "NGT Management System")
 $startupRegistryPaths = @(
   "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -393,6 +460,14 @@ try {
     Invoke-NgtBusinessDataProbe -ReleaseRoot $baselineConfiguration.activeRelease -Action "seed" -Code $baselineBusinessCode -SnapshotPath $baselineBusinessSnapshot
     $baselineStop = Invoke-NgtManagerCommand -ManagerPath $baselineManager -Arguments @("stop") -WorkingDirectory $installRoot
     if ($baselineStop.ExitCode -ne 0 -or -not $baselineProcess.WaitForExit(30000)) { throw "Published baseline runtime did not stop safely after seeding." }
+    if ($UninstallBaselineFirst) {
+      $baselineUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+      $baselineUninstall = Start-Process -FilePath $baselineUninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -WindowStyle Hidden -PassThru
+      Wait-NgtInstallerProcess -Process $baselineUninstall -Description "Published baseline uninstall before reinstall" -TimeoutMinutes 10 -ProgressPaths @()
+      if ($baselineUninstall.ExitCode -ne 0) { throw "Published baseline uninstall failed." }
+      if (-not (Test-Path -LiteralPath (Join-Path $installRoot "data\postgres\PG_VERSION"))) { throw "Published baseline uninstall removed the business database." }
+      if (Test-Path -LiteralPath $baselineConfiguration.activeRelease) { throw "Published baseline uninstall left the old active release." }
+    }
     # Exercise the legacy path which previously spent the shutdown budget hashing files.
     $baselineRunState = Join-Path $installRoot "state\runtime\run-state.json"
     if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
@@ -935,6 +1010,17 @@ try {
   & (Join-Path $PSScriptRoot "verify-windows-studio-runtime.ps1") `
     -ReleaseRoot $releaseRoot -ExpectedVersion ([string]$metadata.version) `
     -ExpectedCommit $env:GITHUB_SHA
+  if ($businessCode) {
+    $reinstallBusinessCode = $businessCode
+    $reinstallSnapshot = $businessSnapshotPath
+  } elseif ($baselineBusinessCode) {
+    $reinstallBusinessCode = $baselineBusinessCode
+    $reinstallSnapshot = $baselineBusinessSnapshot
+  } else {
+    $reinstallBusinessCode = "CI-REINSTALL-" + [guid]::NewGuid().ToString("N")
+    $reinstallSnapshot = Join-Path $env:RUNNER_TEMP "reinstall-business.json"
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "seed" -Code $reinstallBusinessCode -SnapshotPath $reinstallSnapshot
+  }
   # Native shutdown has a 90-second safety budget; the harness must allow its final result.
   $managerUninstall = Invoke-NgtManagerCommand -ManagerPath $managerPath -Arguments @("uninstall") -WorkingDirectory $installRoot -TimeoutSeconds 120
   if ($managerUninstall.ExitCode -ne 0) {
@@ -951,6 +1037,84 @@ try {
   }
 
   Write-Output "NGTManager safe-uninstall command passed."
+  $uninstallResultPath = Join-Path $installRoot "state\uninstall-result.json"
+  $preparedUninstallResult = Get-Content -LiteralPath $uninstallResultPath -Raw | ConvertFrom-Json
+  if ($preparedUninstallResult.outcome -ne "pending" -or [string]::IsNullOrWhiteSpace([string]$preparedUninstallResult.operationId)) {
+    throw "NGTManager safe-uninstall did not write a pending program-removal receipt."
+  }
+  $preparedUninstallId = [string]$preparedUninstallResult.operationId
+  $roundTripUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+  $roundTripLog = Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"
+  if (-not ('NgtUninstallUiProbe' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NgtUninstallUiProbe {
+  [DllImport("user32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  public static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+}
+'@
+  }
+  $roundTrip = Start-Process -FilePath $roundTripUninstaller -ArgumentList @("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$roundTripLog") -WindowStyle Hidden -PassThru
+  Wait-NgtInstallerProcess -Process $roundTrip -Description "Round-trip uninstaller" -TimeoutMinutes 10 -ProgressPaths @($roundTripLog) -VerifyResponsiveWindow
+  if ($roundTrip.ExitCode -ne 0) { throw "Round-trip uninstall failed: $($roundTrip.ExitCode)." }
+  $removalResult = $null
+  $removalStatus = "receipt-missing"
+  $removalDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    if (Test-Path -LiteralPath $uninstallResultPath -PathType Leaf) {
+      try {
+        $candidateRemovalResult = Get-Content -LiteralPath $uninstallResultPath -Raw | ConvertFrom-Json
+        $removalStatus = "operation=$([string]$candidateRemovalResult.operationId); outcome=$([string]$candidateRemovalResult.outcome)"
+        if ([string]$candidateRemovalResult.operationId -ne $preparedUninstallId -and
+            [string]$candidateRemovalResult.outcome -eq "complete") {
+          $removalResult = $candidateRemovalResult
+          break
+        }
+      } catch {
+        $removalStatus = "receipt-invalid"
+      }
+    }
+    if ([DateTime]::UtcNow -ge $removalDeadline) { break }
+    Start-Sleep -Milliseconds 100
+  } while ($true)
+  if ($null -eq $removalResult) {
+    throw "Uninstall did not confirm program removal within 10 seconds (last receipt: $removalStatus)."
+  }
+  foreach ($programDirectory in @("releases", "tools", "assets")) {
+    if (Test-Path -LiteralPath (Join-Path $installRoot $programDirectory)) { throw "Uninstall left program files: $programDirectory." }
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $installRoot "data\postgres\PG_VERSION"))) { throw "Uninstall removed the retained business database." }
+  $roundTripInstallLog = Join-Path $env:RUNNER_TEMP "roundtrip-install.log"
+  $roundTripInstall = Start-Process -FilePath $installerPath -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$roundTripInstallLog") -WindowStyle Hidden -PassThru
+  Wait-NgtInstallerProcess -Process $roundTripInstall -Description "Reinstall after program removal" -TimeoutMinutes 30 -ProgressPaths @($roundTripInstallLog)
+  if ($roundTripInstall.ExitCode -ne 0) { throw "Reinstall after program removal failed: $($roundTripInstall.ExitCode)." }
+  $configuration = Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
+  $releaseRoot = [string]$configuration.activeRelease
+  $previousHeadlessAcceptance = $env:NGT_MANAGER_ACCEPTANCE_HEADLESS
+  try {
+    $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = "1"
+    $managerRunProcess = Start-Process -FilePath $managerPath -ArgumentList "run" -WorkingDirectory $installRoot -WindowStyle Hidden -PassThru
+    $roundTripDeadline = [DateTime]::UtcNow.AddMinutes(3)
+    $roundTripReady = $false
+    do {
+      try {
+        $roundTripHealth = Invoke-RestMethod -Uri "http://127.0.0.1:3000/api/health" -TimeoutSec 2
+        if ($roundTripHealth.status -eq "ok" -and $roundTripHealth.currentVersion -eq $ExpectedVersion -and $roundTripHealth.buildCommit -ieq $env:GITHUB_SHA) { $roundTripReady = $true; break }
+      } catch { }
+      if ($managerRunProcess.HasExited) { throw "Reinstalled runtime exited before health verification." }
+      Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $roundTripDeadline)
+    if (-not $roundTripReady) { throw "Reinstalled runtime failed exact-SHA health verification." }
+    Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $reinstallBusinessCode -SnapshotPath $reinstallSnapshot
+  } finally {
+    if ($null -eq $previousHeadlessAcceptance) { Remove-Item Env:\NGT_MANAGER_ACCEPTANCE_HEADLESS -ErrorAction SilentlyContinue }
+    else { $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousHeadlessAcceptance }
+  }
+  Write-Output "Uninstall and same-version reinstall preserved the business snapshot."
   Write-Output "Windows installer acceptance passed for v$($metadata.version)."
 } catch {
   $primaryFailureMessage = Protect-NgtAcceptanceDiagnosticText -Text $_.Exception.Message -Secrets $diagnosticSecrets
@@ -958,6 +1122,14 @@ try {
   if ($primaryFailureMessage.Length -gt 400) { $primaryFailureMessage = $primaryFailureMessage.Substring(0, 400) }
   if ($primaryFailureMessage) { $cleanupProblems.Add("primary failure: $primaryFailureMessage") }
   try {
+    $portDiagnosticsPath = Join-Path $env:RUNNER_TEMP "acceptance-ports.log"
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @(3000, 55432, 55433) })
+    $portDetails = @($listeners | Select-Object LocalAddress, LocalPort, OwningProcess | ConvertTo-Json -Depth 3)
+    foreach ($ownerId in @($listeners.OwningProcess | Sort-Object -Unique)) {
+      $portDetails += Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId" -ErrorAction SilentlyContinue | Select-Object ProcessId, Name, ExecutablePath | ConvertTo-Json -Depth 3
+    }
+    $portDetails += & netsh.exe interface ipv4 show excludedportrange protocol=tcp
+    [System.IO.File]::WriteAllText($portDiagnosticsPath, ($portDetails -join "`n"), [System.Text.UTF8Encoding]::new($false))
     $runtimeDiagnosticsPath = Join-Path $env:RUNNER_TEMP "acceptance-runtime-diagnostics.log"
     if (Test-Path -LiteralPath $managerPath -PathType Leaf) {
       $installerLogForDiagnostics = if (Test-Path -LiteralPath $activeManagerInstallerLog -PathType Leaf) {
@@ -974,6 +1146,9 @@ try {
     }
     $diagnosticSources = @(
       $installerLog,
+      $portDiagnosticsPath,
+      (Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"),
+      (Join-Path $env:RUNNER_TEMP "roundtrip-install.log"),
       $activeManagerInstallerLog,
       $managerLog,
       $managerRunStdout,
@@ -985,6 +1160,7 @@ try {
       (Join-Path $installRoot "logs\application.log")
     )
     $diagnosticSources += Join-Path $installRoot "state\update-status.json"
+    $diagnosticSources += Join-Path $installRoot "state\uninstall-result.json"
     $diagnosticSources += Join-Path $installRoot "state\runtime\candidate-run.json"
     $diagnosticSources += Join-Path $installRoot "state\runtime\run-state.json"
     $diagnosticSources += @(Get-ChildItem -LiteralPath (Join-Path $installRoot "logs") -File -Filter "update-*.log" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
@@ -1048,8 +1224,16 @@ try {
         Write-Warning "Installer acceptance could not confirm a safe runtime stop; the installation was retained."
       }
     }
-    $uninstaller = Join-Path $installRoot "uninstall\unins000.exe"
-    if ($allowInnoUninstall -and (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+    $uninstaller = $null
+    $uninstallerResolutionFailure = $null
+    if ($allowInnoUninstall) {
+      try {
+        $uninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+      } catch {
+        $uninstallerResolutionFailure = [regex]::Replace([string]$_.Exception.Message, "[\r\n]+", " ")
+      }
+    }
+    if ($allowInnoUninstall -and $uninstaller) {
       try {
         $uninstallerLog = Join-Path $env:RUNNER_TEMP "uninstaller.log"
         $uninstallProcess = Start-Process -FilePath $uninstaller `
@@ -1082,10 +1266,20 @@ try {
         if ($cleanupMessage.Length -gt 600) { $cleanupMessage = $cleanupMessage.Substring(0, 600) }
         $cleanupProblems.Add("uninstaller: $cleanupMessage")
         Write-Warning ("Installer acceptance cleanup failed: " + $cleanupMessage)
+        try {
+          & (Join-Path $PSScriptRoot "write-windows-studio-diagnostics.ps1") `
+            -Stage "installer-acceptance" -Tag ("v" + $ExpectedVersion) -Commit $env:GITHUB_SHA `
+            -Version $ExpectedVersion -Message $primaryFailureMessage -SourcePaths @($uninstallerLog) -EmitToConsole
+        } catch { Write-Warning "The uninstall cleanup log could not be retained." }
       }
     } elseif ($allowInnoUninstall -and (Test-Path -LiteralPath (Join-Path $installRoot "state\studio.json"))) {
       $cleanupSafe = $false
-      $cleanupProblems.Add("missing-uninstaller")
+      $missingUninstallerReason = "missing-uninstaller"
+      if ($uninstallerResolutionFailure) {
+        if ($uninstallerResolutionFailure.Length -gt 400) { $uninstallerResolutionFailure = $uninstallerResolutionFailure.Substring(0, 400) }
+        $missingUninstallerReason += ": $uninstallerResolutionFailure"
+      }
+      $cleanupProblems.Add($missingUninstallerReason)
       Write-Warning "Installer acceptance could not find its uninstaller; retained the isolated installation."
     }
   }

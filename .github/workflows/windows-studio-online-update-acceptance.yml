@@ -9,7 +9,7 @@ on:
       - ".github/workflows/windows-studio-online-update-acceptance.yml"
       - ".github/workflows/windows-studio-release-ready.yml"
       - ".cargo/config.toml"
-      - "installer/windows-studio.iss"
+      - "installer/**"
       - "package.json"
       - "scripts/build-windows-studio-*.ps1"
       - "scripts/backup-windows-studio.ps1"
@@ -94,6 +94,13 @@ jobs:
           New-Item -ItemType Directory -Path $destination -Force | Out-Null
           Get-ChildItem -LiteralPath $candidate -Force | Copy-Item -Destination $destination -Recurse -Force
           ./scripts/run-windows-studio-acceptance-as-standard-user.ps1 -Acceptance online-update
+      - name: Reinstall retained business data after uninstalling the published baseline
+        shell: powershell
+        env:
+          NGT_RELEASE_READY: "true"
+          NGT_INSTALLER_BASELINE_VERSION: "2.0.26"
+          NGT_UNINSTALL_BASELINE_FIRST: "true"
+        run: ./scripts/run-windows-studio-acceptance-as-standard-user.ps1 -Acceptance installer
       - name: Summarize sanitized Windows acceptance failure
         if: failure()
         shell: powershell

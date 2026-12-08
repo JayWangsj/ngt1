@@ -156,7 +156,7 @@ test("row focus and hover animate the name, history reuses link effects and long
     await expect.poll(underline).toBe("matrix(1, 0, 0, 1, 0, 0)");
   }
   await page.locator("h1").hover();
-  await row.locator('a[href^="tel:"]').focus();
+  await row.getByRole("button", { name: /^Copia telefono / }).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await expect(link.locator("svg")).toHaveCSS(
@@ -191,7 +191,7 @@ test("row focus and hover animate the name, history reuses link effects and long
     await expect(button).toHaveCSS("background-color", "rgb(255, 248, 217)");
     await expect(button).toHaveCSS("border-top-color", color);
     await expect(button).toHaveCSS("border-top-style", "dashed");
-    await expect(button).toHaveCSS("height", "58px");
+    await expect(button).toHaveCSS("height", "44px");
   }
   expect((await device.boundingBox())!.y).toBeGreaterThan(
     (await detail.locator(".customer-device-row").boundingBox())!.y,

@@ -42,7 +42,7 @@ if (
 }
 
 const routes = [
-  { url: "/", headings: ["Oggi in laboratorio", "今日工作台"] },
+  { url: "/", headings: ["Panoramica", "今日总览"] },
   { url: "/orders", headings: ["Schede di servizio", "服务单"] },
   {
     url: "/retail",
