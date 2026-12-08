@@ -995,6 +995,12 @@ try {
   }
 
   Write-Output "NGTManager safe-uninstall command passed."
+  $uninstallResultPath = Join-Path $installRoot "state\uninstall-result.json"
+  $preparedUninstallResult = Get-Content -LiteralPath $uninstallResultPath -Raw | ConvertFrom-Json
+  if ($preparedUninstallResult.outcome -ne "pending" -or [string]::IsNullOrWhiteSpace([string]$preparedUninstallResult.operationId)) {
+    throw "NGTManager safe-uninstall did not write a pending program-removal receipt."
+  }
+  $preparedUninstallId = [string]$preparedUninstallResult.operationId
   $roundTripUninstaller = Join-Path $installRoot "uninstall\unins000.exe"
   $roundTripLog = Join-Path $env:RUNNER_TEMP "roundtrip-uninstall.log"
   if (-not ('NgtUninstallUiProbe' -as [type])) {
@@ -1013,8 +1019,29 @@ public static class NgtUninstallUiProbe {
   $roundTrip = Start-Process -FilePath $roundTripUninstaller -ArgumentList @("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$roundTripLog") -WindowStyle Hidden -PassThru
   Wait-NgtInstallerProcess -Process $roundTrip -Description "Round-trip uninstaller" -TimeoutMinutes 10 -ProgressPaths @($roundTripLog) -VerifyResponsiveWindow
   if ($roundTrip.ExitCode -ne 0) { throw "Round-trip uninstall failed: $($roundTrip.ExitCode)." }
-  $removalResult = Get-Content -LiteralPath (Join-Path $installRoot "state\uninstall-result.json") -Raw | ConvertFrom-Json
-  if ($removalResult.outcome -ne "complete") { throw "Uninstall did not confirm program removal." }
+  $removalResult = $null
+  $removalStatus = "receipt-missing"
+  $removalDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  do {
+    if (Test-Path -LiteralPath $uninstallResultPath -PathType Leaf) {
+      try {
+        $candidateRemovalResult = Get-Content -LiteralPath $uninstallResultPath -Raw | ConvertFrom-Json
+        $removalStatus = "operation=$([string]$candidateRemovalResult.operationId); outcome=$([string]$candidateRemovalResult.outcome)"
+        if ([string]$candidateRemovalResult.operationId -ne $preparedUninstallId -and
+            [string]$candidateRemovalResult.outcome -eq "complete") {
+          $removalResult = $candidateRemovalResult
+          break
+        }
+      } catch {
+        $removalStatus = "receipt-invalid"
+      }
+    }
+    if ([DateTime]::UtcNow -ge $removalDeadline) { break }
+    Start-Sleep -Milliseconds 100
+  } while ($true)
+  if ($null -eq $removalResult) {
+    throw "Uninstall did not confirm program removal within 10 seconds (last receipt: $removalStatus)."
+  }
   foreach ($programDirectory in @("releases", "tools", "assets")) {
     if (Test-Path -LiteralPath (Join-Path $installRoot $programDirectory)) { throw "Uninstall left program files: $programDirectory." }
   }
