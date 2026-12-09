@@ -1701,13 +1701,13 @@ begin
     LayoutDesktopWizard(WizardForm);
     ProcessWizardMessages;
     if WizardSilent then
-      RaiseException(Failure)
+      Log(Failure)
     else
-    begin
       MsgBox(Failure, mbCriticalError, MB_OK);
-      CancelWithoutPrompt := True;
-      WizardForm.Close;
-    end;
+    { File AfterInstall exceptions are handled by Setup and may let it continue.
+      Request a real installation cancellation before uninstall registration. }
+    CancelWithoutPrompt := True;
+    WizardForm.Close;
   end;
 end;
 
@@ -1929,6 +1929,12 @@ begin
   end;
   if PrepareSucceeded and not PostInstallReached then
     ReportInstallerRegistration('incomplete');
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if PrepareSucceeded and PostInstallReached then Result := 0
+  else Result := 1;
 end;
 
 #include "uninstall-ui.iss"

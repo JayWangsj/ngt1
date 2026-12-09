@@ -450,6 +450,8 @@ try {
     Wait-NgtInstallerProcess -Process $baselineInstaller -Description "Published baseline installer" -TimeoutMinutes 15 -ProgressPaths @($baselineLog)
     if ($baselineInstaller.ExitCode -ne 0) { throw "Published baseline installation failed." }
     $baselineConfiguration = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
+    $baselineRegisteredUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+    $baselineUninstallerHash = (Get-FileHash -LiteralPath $baselineRegisteredUninstaller -Algorithm SHA256).Hash
     if ($baselineConfiguration.version -cne $BaselineVersion) { throw "Published baseline version mismatch." }
     $baselineBusinessCode = "CI-BASELINE-" + [guid]::NewGuid().ToString("N")
     $baselineManager = Join-Path $installRoot "tools\NGTManager.exe"
@@ -522,6 +524,11 @@ try {
     -TimeoutMinutes 30 -ProgressPaths @($installerLog, $managerLog)
   if ($BaselineRuntimeState -eq "unrecoverable") {
     if ($installer.ExitCode -eq 0) { throw "The installer accepted an unrecoverable database." }
+    $retainedUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+    if ($retainedUninstaller -cne $baselineRegisteredUninstaller -or
+        (Get-FileHash -LiteralPath $retainedUninstaller -Algorithm SHA256).Hash -cne $baselineUninstallerHash) {
+      throw "Failed installation replaced the previous registered uninstaller."
+    }
     $failedTransaction = Get-Content -LiteralPath (Join-Path $installRoot "state\transaction.json") -Raw | ConvertFrom-Json
     $retainedConfig = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
     if ($failedTransaction.migrationStarted -or -not $failedTransaction.failure -or
