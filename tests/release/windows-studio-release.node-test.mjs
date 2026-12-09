@@ -476,6 +476,8 @@ test("Release Ready rejects missing, stale, and incomplete exact-SHA Windows run
     "Release Ready installer acceptance (2.0.26)",
     "Release Ready online-update acceptance",
     "Release Ready versioned backup import acceptance",
+    "Release Ready runtime recovery (interrupted)",
+    "Release Ready runtime recovery (unrecoverable)",
     "Release Ready",
   ];
   const run = {
@@ -499,6 +501,23 @@ test("Release Ready rejects missing, stale, and incomplete exact-SHA Windows run
   await assert.rejects(requireReleaseReady(api, sourceSha), /has not passed/);
   api.listReadyRuns = async () => ({ workflow_runs: [run] });
   assert.equal((await requireReleaseReady(api, sourceSha)).id, run.id);
+  for (const recoveryGate of [
+    "Release Ready runtime recovery (interrupted)",
+    "Release Ready runtime recovery (unrecoverable)",
+  ]) {
+    for (const conclusion of ["failure", "cancelled", "skipped"]) {
+      api.listRunJobs = async () => ({
+        jobs: required.map((name) => ({
+          name,
+          conclusion: name === recoveryGate ? conclusion : "success",
+        })),
+      });
+      await assert.rejects(
+        requireReleaseReady(api, sourceSha),
+        /missing a successful/,
+      );
+    }
+  }
   api.listRunJobs = async () => ({
     jobs: required
       .filter((name) => name !== "Release Ready online-update acceptance")

@@ -1037,6 +1037,8 @@ export async function requireReleaseReady(api, sha) {
     "Release Ready installer acceptance (2.0.26)",
     "Release Ready online-update acceptance",
     "Release Ready versioned backup import acceptance",
+    "Release Ready runtime recovery (interrupted)",
+    "Release Ready runtime recovery (unrecoverable)",
     "Release Ready",
   ];
   if (

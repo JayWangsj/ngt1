@@ -1700,6 +1700,9 @@ fn set_operation_id(root: &Path, operation_id: &str) {
 }
 
 fn failure_code(message: &str) -> String {
+    if message.starts_with("Database backup verification failed") {
+        return "DATABASE_BACKUP_VERIFICATION_FAILED".to_owned();
+    }
     if message.starts_with("Release file inventory differs from its manifest") {
         return "RELEASE_INVENTORY_MISMATCH".to_owned();
     }
@@ -4221,7 +4224,11 @@ fn known_runtime_phase(phase: &str) -> bool {
             | "database-started"
             | "running"
             | "application-stop-requested"
+            | "application-stopped"
+            | "application-stop-unconfirmed"
             | "database-stop-requested"
+            | "database-stopped"
+            | "database-stop-unconfirmed"
             | "failed"
             | "unconfirmed"
             | "startup-failed"
@@ -6157,6 +6164,21 @@ fn verify_database_directory(
         .map_err(|error| format!("Unable to verify the database backup: {error}"))?
         .ok_or_else(|| "Backup database startup timed out.".to_owned())?;
     if !start_status.success() {
+        if let Some(logger) = manager_diagnostics(root) {
+            logger.record(
+                DiagnosticComponent::Database,
+                "error",
+                "database.backup_verification.failed",
+                "backup-verifying",
+                "DATABASE_BACKUP_VERIFICATION_FAILED",
+            );
+            if let Ok(file) = File::open(log) {
+                let mut details = Vec::new();
+                if file.take(8192).read_to_end(&mut details).is_ok() {
+                    logger.detail(DiagnosticComponent::Database, &details);
+                }
+            }
+        }
         return Err(format!(
             "Database backup verification failed (exit {}).",
             status_code(&start_status)
@@ -7130,6 +7152,7 @@ fn install_package(
                 progress.set_phase("recovery");
             } else {
                 progress.set_phase_failure_with_code("recovery", &failure_code(&error));
+                transaction.failure = Some(failure_code(&error).to_ascii_lowercase());
             }
             let recovery = rollback_transaction(&root, &mut transaction);
             if let Err(recovery_error) = recovery {
@@ -11079,6 +11102,10 @@ mod tests {
     #[test]
     fn startup_coordination_failures_keep_specific_codes() {
         assert_eq!(
+            failure_code("Database backup verification failed (exit 1)."),
+            "DATABASE_BACKUP_VERIFICATION_FAILED"
+        );
+        assert_eq!(
             failure_code("Another NGTManager operation is already running."),
             "OPERATION_IN_PROGRESS"
         );
@@ -11170,6 +11197,10 @@ mod tests {
             "running",
             "application-stop-requested",
             "database-stop-requested",
+            "application-stopped",
+            "application-stop-unconfirmed",
+            "database-stopped",
+            "database-stop-unconfirmed",
             "failed",
             "unconfirmed",
             "startup-failed",
@@ -11179,6 +11210,58 @@ mod tests {
         }
         assert!(!known_runtime_phase("recovered-stopped"));
         assert!(!known_runtime_phase("future-phase"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn interrupted_shutdown_records_require_a_real_legacy_probe() {
+        let root = std::env::temp_dir().join(format!("ngt-interrupted-state-{}", unique_id()));
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
+        let config = ManagerConfig {
+            format_version: 1,
+            install_root: root.clone(),
+            active_release: root.join("releases/old"),
+            data_root: root.join("data"),
+            version: "2.0.27".to_owned(),
+            repository: "JayWangsj/ngt1".to_owned(),
+            maintenance: false,
+        };
+        write_config(&root, &config).unwrap();
+        for phase in [
+            "application-stopped",
+            "application-stop-unconfirmed",
+            "database-stopped",
+            "database-stop-unconfirmed",
+        ] {
+            let mut record = RuntimeRunRecord::new("legacy-run".to_owned(), "supervised-runtime");
+            record.phase = phase.to_owned();
+            record.ended_at_utc = Some(iso_timestamp());
+            write_runtime_run(&root, &record).unwrap();
+            let path = root.join("state/runtime/run-state.json");
+            let original = fs::read(&path).unwrap();
+            assert!(
+                ensure_previous_runtime_confirmed(&root)
+                    .unwrap_err()
+                    .contains("shutdown is unconfirmed"),
+                "phase {phase}"
+            );
+            let error = ensure_previous_runtime_confirmed_until(
+                &root,
+                Instant::now() + Duration::from_secs(5),
+                None,
+                true,
+                false,
+                Some("attempt-1"),
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                error.contains("database location cannot be verified"),
+                "phase {phase}: {error}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(windows)]
@@ -13277,6 +13360,8 @@ mod tests {
         };
         record_startup_database_stop(&root, &mut record, &outcome, false);
         assert_eq!(record.phase, "database-stop-unconfirmed");
+        let error = ensure_previous_runtime_confirmed(&root).unwrap_err();
+        assert!(error.contains("shutdown is unconfirmed"), "{error}");
         fs::remove_dir_all(root).unwrap();
     }
 
