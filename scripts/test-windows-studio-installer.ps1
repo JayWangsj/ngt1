@@ -1275,6 +1275,8 @@ public static class NgtUninstallUiProbe {
     # Restore only this fixture's deliberate damage, after proving its database is stopped.
     & $baselinePgCtl -D $databasePath status
     if ($LASTEXITCODE -ne 3) { throw "Cannot safely restore the disposable corruption fixture." }
+    # pg_ctl status=3 is the expected successful proof that this fixture is stopped.
+    $global:LASTEXITCODE = 0
     [IO.File]::WriteAllBytes($baselineControlPath, $baselineControlBytes)
     [IO.File]::WriteAllBytes($baselineRunState, $baselineStateBytes)
   }
