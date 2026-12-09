@@ -421,7 +421,8 @@ try {
   $baselineBusinessCode = $null
   $baselineBusinessSnapshot = Join-Path $env:RUNNER_TEMP "baseline-business.json"
   if ($BaselineVersion) {
-    if ($BaselineVersion -notin @("2.0.25", "2.0.26")) { throw "Unsupported published compatibility baseline." }
+    $publishedBaselines = @("2.0.26", "2.0.27")
+    if ($BaselineVersion -ne "2.0.25" -and $BaselineVersion -notin $publishedBaselines) { throw "Unsupported published compatibility baseline." }
     $baselineDirectory = Join-Path $env:RUNNER_TEMP "baseline-assets"
     New-Item -ItemType Directory -Path $baselineDirectory -Force | Out-Null
     $baselineName = "ngt-studio-windows-setup-v$BaselineVersion.exe"
@@ -432,7 +433,7 @@ try {
       }
       Copy-Item -LiteralPath $BaselineInstallerPath -Destination $baselinePath
     } else {
-      if ($BaselineVersion -ne "2.0.26") { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
+      if ($BaselineVersion -notin $publishedBaselines) { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
       $baselineUrl = "https://github.com/JayWangsj/ngt1/releases/download/v$BaselineVersion/$baselineName"
       Invoke-WebRequest -Uri $baselineUrl -OutFile $baselinePath -UseBasicParsing
       $checksumPath = $baselinePath + ".sha256"
