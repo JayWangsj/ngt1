@@ -584,8 +584,10 @@ exit [int]$config.exitCode
   }, $true)
   Assert-NgtAcceptanceTest ($null -ne $uninstallerResolver -and $null -ne $registeredUninstallerResolver) "The installer acceptance did not resolve its current registered uninstaller."
   Assert-NgtAcceptanceTest (-not $installerAst.Extent.Text.Contains('uninstall\unins000.exe')) "The installer acceptance still assumes Inno's initial uninstaller filename."
-  $registeredUninstallerCalls = [regex]::Matches($installerAst.Extent.Text, '(?m)Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot \$installRoot').Count
-  Assert-NgtAcceptanceTest ($registeredUninstallerCalls -eq 3) "A baseline, round-trip, or cleanup uninstall still bypasses the current registration."
+  foreach ($uninstallVariable in @('baselineUninstaller', 'roundTripUninstaller', 'uninstaller')) {
+    $resolverAssignment = '$' + $uninstallVariable + ' = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot'
+    Assert-NgtAcceptanceTest ($installerAst.Extent.Text.Contains($resolverAssignment)) "The $uninstallVariable operation bypasses the current registration."
+  }
   Invoke-Expression $uninstallerResolver.Extent.Text
   $uninstallerTestRoot = Join-Path $testRoot "installed app with spaces"
   $uninstallerTestDirectory = Join-Path $uninstallerTestRoot "uninstall"
