@@ -783,7 +783,7 @@ describe("Windows persistent startup", () => {
       "function PrepareToInstall(var NeedsRestart: Boolean): String",
     );
     expect(installer).toContain("if WizardSilent then");
-    expect(installer).toContain("RaiseException(Failure)");
+    expect(installer).toContain("function GetCustomSetupExitCode: Integer;");
     expect(installer).toContain("WizardForm.Close");
     expect(packager).toContain("cargo build --release --bins");
     expect(packager).toContain('"NGTManager.exe"');
@@ -882,7 +882,17 @@ describe("Windows persistent startup", () => {
     expect(installer).toContain("Result := Copy(ResultLines[1], 1, 1024)");
     expect(installer).toContain("if ManagerResultSucceeded then");
     expect(installer).toContain("if WizardSilent then");
-    expect(installer).toContain("RaiseException(Failure)");
+    expect(installer).not.toContain("RaiseException(Failure)");
+    const failureExit = installer.slice(
+      installer.indexOf("Log('NGTManager core failed"),
+      installer.indexOf(
+        "procedure ProcessWizardMessages;",
+        installer.indexOf("Log('NGTManager core failed"),
+      ),
+    );
+    expect(failureExit).toContain("Log(Failure)");
+    expect(failureExit).toContain("CancelWithoutPrompt := True;");
+    expect(failureExit).toContain("WizardForm.Close;");
     expect(installer).toContain("MsgBox(Failure, mbCriticalError, MB_OK)");
   });
 
