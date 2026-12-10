@@ -52,7 +52,7 @@ function Invoke-NgtGhAuthToken([string]$GhPath, [string]$ConfigDirectory, [strin
     [void]$ghProcess.Start()
     $stdoutTask = $ghProcess.StandardOutput.ReadToEndAsync()
     $stderrTask = $ghProcess.StandardError.ReadToEndAsync()
-    if (-not $ghProcess.WaitForExit(15000)) {
+    if (-not $ghProcess.WaitForExit(60000)) {
       $ghProcess.Kill()
       [void]$ghProcess.WaitForExit(5000)
       throw "GitHub CLI authentication probe timed out."
