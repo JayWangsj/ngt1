@@ -136,7 +136,7 @@ describe.skipIf(process.platform !== "win32")(
       );
       await writeFile(
         join(root, "refuse.cjs"),
-        `const Module=require('node:module');const original=Module._load;const start=performance.now();if(process.env.STARTUP_TEST_MODE==='always'){let tick=0;Date.now=()=>++tick%2?0:9000000000000;}Module._load=function(name,...args){const result=original.call(this,name,...args);if(name==='pg'){const Base=result.Client;return {...result,Client:class extends Base{async connect(){if(process.env.STARTUP_TEST_MODE==='fatal'||process.env.STARTUP_TEST_MODE==='always'||performance.now()-start<25000){const e=new Error('injected startup refusal');e.code=process.env.STARTUP_TEST_MODE==='fatal'?'28P01':'57P03';throw e;}return super.connect();}}};}return result;};`,
+        `const Module=require('node:module');const original=Module._load;const start=performance.now();if(process.env.STARTUP_TEST_MODE==='always'){let tick=0;Date.now=()=>++tick%2?0:9000000000000;}Module._load=function(name,...args){const result=original.call(this,name,...args);if(name==='pg'){const Base=result.Client;return {...result,Client:class extends Base{async connect(){const mode=process.env.STARTUP_TEST_MODE;if(mode==='fatal'||mode==='always'||mode==='unknown-temporary'&&performance.now()-start<1500||performance.now()-start<25000&&mode==='temporary'){const e=new Error('injected startup refusal');if(mode!=='unknown-temporary')e.code=mode==='fatal'?'28P01':'57P03';throw e;}return super.connect();}}};}return result;};`,
       );
       await writeFile(
         join(root, "studio-release.json"),
@@ -177,6 +177,22 @@ describe.skipIf(process.platform !== "win32")(
         await stop();
       }
     }, 60000);
+
+    it("retries a temporary database refusal without an error code", async () => {
+      const started = performance.now();
+      try {
+        await start("unknown-temporary");
+        await ready();
+        expect(performance.now() - started).toBeGreaterThanOrEqual(1500);
+        expect(child!.exitCode).toBeNull();
+        expect(output).not.toContain('"eventCode":"database.readiness.failed"');
+        expect(
+          (await probe("SELECT value FROM startup_probe WHERE id=1")).rows,
+        ).toEqual([{ value: "preserved" }]);
+      } finally {
+        await stop();
+      }
+    }, 15000);
 
     it("fails authentication promptly and preserves the original database", async () => {
       const started = performance.now();
