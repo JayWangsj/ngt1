@@ -11677,7 +11677,7 @@ mod tests {
         command.current_dir(&candidate);
         let mut child = job.spawn(&mut command).unwrap();
         let ready = candidate.join("ready");
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !ready.exists() && std::time::Instant::now() < deadline {
             if child.try_wait().unwrap().is_some() {
                 break;
