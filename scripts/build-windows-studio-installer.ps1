@@ -85,6 +85,7 @@ try {
   }
 } finally {
   & subst.exe $packageDrive /D
+  Remove-Item -LiteralPath (Join-Path $outputRoot 'ngt-extraction-files.txt') -Force
 }
 
 $installer = Join-Path $outputRoot ("ngt-studio-windows-setup-v" + $version + ".exe")
