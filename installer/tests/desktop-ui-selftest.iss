@@ -86,6 +86,21 @@ begin
   CurrentPhase := SavedPhase;
 end;
 
+procedure CheckTemporaryPackageExtraction;
+var
+  Files: TArrayOfString;
+  Index: Integer;
+begin
+  ExtractTemporaryFile('ngt-extraction-files.txt');
+  CheckUi(LoadStringsFromFile(ExpandConstant('{tmp}\ngt-extraction-files.txt'), Files), 'Cannot read extraction inventory');
+  CheckUi(GetArrayLength(Files) = 2, 'Unexpected fixture extraction inventory');
+  for Index := 0 to GetArrayLength(Files) - 1 do
+  begin
+    CheckUi(ExtractTemporaryFiles('{tmp}\ngt-package\' + Files[Index]) = 1, 'Package extraction did not match exactly one file');
+    CheckUi(FileExists(ExpandConstant('{tmp}\ngt-package\') + Files[Index]), 'Extracted package file is missing');
+  end;
+end;
+
 procedure CheckProgressTransitions;
 var
   Tick: Int64;
@@ -93,6 +108,15 @@ var
   SavedResultPath: String;
 begin
   SavedResultPath := ResultPath;
+  PrepareSucceeded := False;
+  PostInstallReached := False;
+  CheckUi(GetCustomSetupExitCode <> 0, 'Uncommitted core reports setup success');
+  PrepareSucceeded := True;
+  CheckUi(GetCustomSetupExitCode <> 0, 'Incomplete registration reports setup success');
+  PostInstallReached := True;
+  CheckUi(GetCustomSetupExitCode = 0, 'Committed and registered setup reports failure');
+  PrepareSucceeded := False;
+  PostInstallReached := False;
   ResultPath := ExpandConstant('{tmp}\cancel-result-test.txt');
   SaveStringToFile(ResultPath, 'CANCELLED' + #13#10 + 'Safely stopped', False);
   CheckUi(ManagerResultCancelled and (not ManagerResultSucceeded), 'Safe cancellation is classified as failure or success');
@@ -357,6 +381,7 @@ begin
       'Initial progress exposes an unmeasured fill before the first extraction callback');
     ActiveBrandPage := wpInstalling;
     CheckExtractionMetrics;
+    CheckTemporaryPackageExtraction;
     for Pass := 1 to 3 do CheckProgressTransitions;
     ExpectedLanguage := ExpandConstant('{param:UiExpectedLanguage|}');
     if ExpectedLanguage = '' then

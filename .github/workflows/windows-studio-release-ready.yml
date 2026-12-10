@@ -92,6 +92,27 @@ jobs:
           mode: ready
           acceptance: online-update
 
+  runtime-recovery-acceptance:
+    name: Release Ready runtime recovery (${{ matrix.state }})
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [interrupted, unrecoverable]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: ./.github/actions/windows-studio-acceptance
+        env:
+          NGT_INSTALLER_BASELINE_VERSION: "2.0.27"
+          NGT_INSTALLER_BASELINE_RUNTIME_STATE: ${{ matrix.state }}
+        with:
+          mode: ready
+          acceptance: installer
+
   backup-import-acceptance:
     name: Release Ready versioned backup import acceptance
     needs: qualify
@@ -140,6 +161,7 @@ jobs:
         installer-acceptance,
         online-update-acceptance,
         backup-import-acceptance,
+        runtime-recovery-acceptance,
       ]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -152,8 +174,9 @@ jobs:
           INSTALLER: ${{ needs.installer-acceptance.result }}
           ONLINE: ${{ needs.online-update-acceptance.result }}
           BACKUP_IMPORT: ${{ needs.backup-import-acceptance.result }}
+          RUNTIME_RECOVERY: ${{ needs.runtime-recovery-acceptance.result }}
         run: |
-          for result in "$QUALIFY" "$BUILD" "$INSTALLER" "$ONLINE" "$BACKUP_IMPORT"; do
+          for result in "$QUALIFY" "$BUILD" "$INSTALLER" "$ONLINE" "$BACKUP_IMPORT" "$RUNTIME_RECOVERY"; do
             if [[ "$result" != success ]]; then
               echo "::error::Release Ready requires every candidate build and acceptance job to succeed."
               exit 1

@@ -57,6 +57,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  interrupted-runtime-acceptance:
+    name: Legacy runtime recovery (${{ matrix.state }})
+    needs: online-update-acceptance
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [interrupted, unrecoverable]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ngt-studio-installer-candidate-${{ github.sha }}
+          path: release-assets
+      - name: Verify the v2.0.27 database recovery boundary as a standard user
+        shell: powershell
+        env:
+          NGT_RELEASE_READY: "true"
+          NGT_INSTALLER_BASELINE_VERSION: "2.0.27"
+          NGT_INSTALLER_BASELINE_RUNTIME_STATE: ${{ matrix.state }}
+        run: ./scripts/run-windows-studio-acceptance-as-standard-user.ps1 -Acceptance installer
+      - name: Keep sanitized recovery failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-recovery-${{ matrix.state }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ngt-acceptance-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 7
+
   online-update-acceptance:
     name: Isolated Windows silent online-update acceptance
     runs-on: windows-2022

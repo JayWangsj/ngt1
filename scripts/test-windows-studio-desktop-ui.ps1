@@ -16,6 +16,7 @@ $payload = Join-Path $testRoot 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $payload 'studio-release.json') -Value '{}'
 Set-Content -LiteralPath (Join-Path $payload 'ui-fixture.txt') -Value 'UI test only; not an installable package'
+[IO.File]::WriteAllLines((Join-Path $testRoot 'ngt-extraction-files.txt'), @('studio-release.json', 'ui-fixture.txt'), [Text.UTF8Encoding]::new($true))
 $version = (Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw | ConvertFrom-Json).version
 & $CompilerPath /Q /DDesktopUiTest "/DAppVersion=$version" "/DPackageDirectory=$payload" `
   /DPackageBytes=40 /DPackageFileCount=2 `

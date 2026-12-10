@@ -44,7 +44,8 @@ SetupLogging=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/normal
-SolidCompression=yes
+; Per-file extraction must not replay a solid stream when inventory order differs.
+SolidCompression=no
 WizardStyle=modern
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
@@ -61,6 +62,7 @@ Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [Files]
+Source: "{#OutputDir}\ngt-extraction-files.txt"; Flags: dontcopy
 Source: "{#IconBitmapPath}"; Flags: dontcopy
 Source: "{#RailBitmapPath}"; Flags: dontcopy
 Source: "{#IconBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestName: "uninstall-brand.bmp"; Flags: ignoreversion
@@ -68,8 +70,7 @@ Source: "{#RailBitmapPath}"; DestDir: "{localappdata}\NGTManager\assets"; DestNa
 Source: "..\assets\ngt-studio-installer-white.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-stage-*.bmp"; Flags: dontcopy
 Source: "..\assets\ngt-metric-*.bmp"; Flags: dontcopy
-Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Excludes: "\studio-release.json"; Flags: deleteafterinstall ignoreversion recursesubdirs createallsubdirs; AfterInstall: RecordExtractedFile
-Source: "{#PackageDirectory}\studio-release.json"; DestDir: "{tmp}\ngt-package"; Flags: deleteafterinstall ignoreversion; AfterInstall: InstallExtractedPackage
+Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\ngt-package"; Flags: dontcopy recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autodesktop}\{#AppName}"; Filename: "{localappdata}\NGTManager\tools\NGTManager.exe"; Parameters: "open"; WorkingDir: "{localappdata}\NGTManager"; IconFilename: "{localappdata}\NGTManager\assets\ngt-studio.ico"
@@ -1701,13 +1702,13 @@ begin
     LayoutDesktopWizard(WizardForm);
     ProcessWizardMessages;
     if WizardSilent then
-      RaiseException(Failure)
+      Log(Failure)
     else
-    begin
       MsgBox(Failure, mbCriticalError, MB_OK);
-      CancelWithoutPrompt := True;
-      WizardForm.Close;
-    end;
+    { File AfterInstall exceptions are handled by Setup and may let it continue.
+      Request a real installation cancellation before uninstall registration. }
+    CancelWithoutPrompt := True;
+    WizardForm.Close;
   end;
 end;
 
@@ -1784,7 +1785,6 @@ var
   WaitResult: DWORD;
   PidDeadline: Int64;
 begin
-  RecordExtractedFile;
   PrepareManagerRun;
   ManagerPath := ExpandConstant('{tmp}\ngt-package\tools\NGTManager.exe');
   ResultCode := -1;
@@ -1881,6 +1881,16 @@ begin
     Cancel := False;
     Confirm := False;
     Log('Cancellation ignored because the NGTManager core has already committed.');
+  end
+  else if CurPageID = wpInstalling then
+  begin
+    Confirm := False;
+    Cancel := WizardSilent;
+    if not WizardSilent then
+      Cancel := MsgBox(UiText('取消安装？原有数据将保留。',
+        'Annullare l''installazione? I dati esistenti saranno conservati.',
+        'Cancel installation? Existing data will be preserved.'), mbConfirmation, MB_YESNO) = IDYES;
+    CancelRequested := Cancel;
   end;
 end;
 
@@ -1911,7 +1921,25 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Files: TArrayOfString;
+  Index: Integer;
 begin
+  if CurStep = ssInstall then
+  begin
+    ExtractTemporaryFile('ngt-extraction-files.txt');
+    if not LoadStringsFromFile(ExpandConstant('{tmp}\ngt-extraction-files.txt'), Files) then Abort;
+    for Index := 0 to GetArrayLength(Files) - 1 do
+    begin
+      ExtractTemporaryFiles('{tmp}\ngt-package\' + Files[Index]);
+      RecordExtractedFile;
+      SetBrandProgress(Index + 1, GetArrayLength(Files));
+      ProcessWizardMessages;
+      if CancelRequested then Abort;
+    end;
+    InstallExtractedPackage;
+    if not PrepareSucceeded then Abort;
+  end;
   if (CurStep = ssPostInstall) and PrepareSucceeded then
   begin
     if not ReportInstallerRegistration('complete') then
@@ -1929,6 +1957,12 @@ begin
   end;
   if PrepareSucceeded and not PostInstallReached then
     ReportInstallerRegistration('incomplete');
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if PrepareSucceeded and PostInstallReached then Result := 0
+  else Result := 1;
 end;
 
 #include "uninstall-ui.iss"

@@ -332,6 +332,7 @@ $parameters = switch ($Acceptance) {
       InstallerPath = Join-Path $env:GITHUB_WORKSPACE "release-assets\ngt-studio-windows-setup-v$candidateVersion.exe"
       ExpectedVersion = $candidateVersion
       BaselineVersion = $env:NGT_INSTALLER_BASELINE_VERSION
+      BaselineRuntimeState = $(if ($env:NGT_INSTALLER_BASELINE_RUNTIME_STATE) { $env:NGT_INSTALLER_BASELINE_RUNTIME_STATE } else { "missing" })
         UninstallBaselineFirst = ($env:NGT_UNINSTALL_BASELINE_FIRST -eq "true")
     }
   }

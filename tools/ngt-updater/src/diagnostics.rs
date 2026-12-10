@@ -1470,6 +1470,9 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
                     "outcome",
                     "errorCode",
                     "recoveryStatus",
+                    "recoveredFromPhase",
+                    "recoveredAtUtc",
+                    "recoveryReason",
                     "currentVersion",
                     "targetVersion",
                     "actualVersion",
@@ -3243,6 +3246,38 @@ mod tests {
         assert!(report.contains("WINDOWS_SESSION_END_UNCONFIRMED"));
         let _ = fs::remove_file(output);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn export_distinguishes_verified_shutdown_from_failed_database_verification() {
+        let root = temp_root("recovered-stop-failed-backup");
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
+        fs::write(root.join("state/runtime/run-state.json"), br#"{"phase":"startup-failed","recoveredFromPhase":"database-stop-unconfirmed","recoveryReason":"STALE_RUNTIME_STATE_VERIFIED_STOPPED"}"#).unwrap();
+        fs::write(root.join("state/transaction.json"), br#"{"operationId":"attempt-1","stage":"rolled-back","migrationStarted":false,"restoreVerified":false,"failure":"database_backup_verification_failed"}"#).unwrap();
+        let logs = LogSession::start(&root, "attempt-1", "2.0.33", LogOwner::Manager).unwrap();
+        logs.record(
+            Component::Database,
+            "error",
+            "database.backup_verification.failed",
+            "backup-verifying",
+            "DATABASE_BACKUP_VERIFICATION_FAILED",
+        );
+        logs.detail(
+            Component::Database,
+            b"PANIC: could not locate a valid checkpoint record\n",
+        );
+        drop(logs);
+        let output = root.join("diagnostic.txt");
+        export_diagnostics(&root, &output).unwrap();
+        let report = fs::read_to_string(output).unwrap();
+        assert!(report.contains("\"failureRecorded\":true"));
+        assert!(report.contains("\"migrationStarted\":false"));
+        assert!(report.contains("\"restoreVerified\":false"));
+        assert!(report.contains("\"recoveredFromPhase\":\"database-stop-unconfirmed\""));
+        assert!(report.contains("STALE_RUNTIME_STATE_VERIFIED_STOPPED"));
+        assert!(report.contains("DATABASE_BACKUP_VERIFICATION_FAILED"));
+        assert!(report.contains("checkpoint record"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

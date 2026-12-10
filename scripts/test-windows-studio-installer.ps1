@@ -11,6 +11,8 @@
   [string]$BaselineVersion = "",
   [string]$BaselineInstallerPath = "",
   [string]$BaselineSha256 = "",
+  [ValidateSet("missing", "interrupted", "unrecoverable")]
+  [string]$BaselineRuntimeState = "missing",
   [switch]$UninstallBaselineFirst
 )
 $ErrorActionPreference = "Stop"
@@ -379,8 +381,13 @@ $updateServerProcess = $null
 $managerUninstallFailure = $null
 $businessSnapshotPath = Join-Path $env:RUNNER_TEMP "ngt-manager-online-update-business.json"
 $acceptanceStageStartedAt = [DateTime]::UtcNow
+$baselineControlBytes = $null
+$baselineStateBytes = $null
 Write-NgtAcceptanceProgress -Phase "candidate-installation" -Stage "preparing" -StageStartedAt $acceptanceStageStartedAt
 try {
+  if ($BaselineRuntimeState -ne "missing" -and ([string]::IsNullOrWhiteSpace($BaselineVersion) -or $UninstallBaselineFirst)) {
+    throw "Runtime recovery acceptance requires an installed baseline."
+  }
   if ($OnlineUpdateAcceptance -and $ProductionUpdaterAcceptance) {
     throw "Online-update and production-updater acceptance modes are mutually exclusive."
   }
@@ -414,7 +421,8 @@ try {
   $baselineBusinessCode = $null
   $baselineBusinessSnapshot = Join-Path $env:RUNNER_TEMP "baseline-business.json"
   if ($BaselineVersion) {
-    if ($BaselineVersion -notin @("2.0.25", "2.0.26")) { throw "Unsupported published compatibility baseline." }
+    $publishedBaselines = @("2.0.26", "2.0.27")
+    if ($BaselineVersion -ne "2.0.25" -and $BaselineVersion -notin $publishedBaselines) { throw "Unsupported published compatibility baseline." }
     $baselineDirectory = Join-Path $env:RUNNER_TEMP "baseline-assets"
     New-Item -ItemType Directory -Path $baselineDirectory -Force | Out-Null
     $baselineName = "ngt-studio-windows-setup-v$BaselineVersion.exe"
@@ -425,7 +433,7 @@ try {
       }
       Copy-Item -LiteralPath $BaselineInstallerPath -Destination $baselinePath
     } else {
-      if ($BaselineVersion -ne "2.0.26") { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
+      if ($BaselineVersion -notin $publishedBaselines) { throw "v2.0.25 is a local candidate, not a public Release; supply its recorded installer and SHA256." }
       $baselineUrl = "https://github.com/JayWangsj/ngt1/releases/download/v$BaselineVersion/$baselineName"
       Invoke-WebRequest -Uri $baselineUrl -OutFile $baselinePath -UseBasicParsing
       $checksumPath = $baselinePath + ".sha256"
@@ -442,6 +450,8 @@ try {
     Wait-NgtInstallerProcess -Process $baselineInstaller -Description "Published baseline installer" -TimeoutMinutes 15 -ProgressPaths @($baselineLog)
     if ($baselineInstaller.ExitCode -ne 0) { throw "Published baseline installation failed." }
     $baselineConfiguration = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
+    $baselineRegisteredUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+    $baselineUninstallerHash = (Get-FileHash -LiteralPath $baselineRegisteredUninstaller -Algorithm SHA256).Hash
     if ($baselineConfiguration.version -cne $BaselineVersion) { throw "Published baseline version mismatch." }
     $baselineBusinessCode = "CI-BASELINE-" + [guid]::NewGuid().ToString("N")
     $baselineManager = Join-Path $installRoot "tools\NGTManager.exe"
@@ -470,7 +480,39 @@ try {
     }
     # Exercise the legacy path which previously spent the shutdown budget hashing files.
     $baselineRunState = Join-Path $installRoot "state\runtime\run-state.json"
-    if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
+    if ($BaselineRuntimeState -eq "missing") {
+      if (Test-Path -LiteralPath $baselineRunState -PathType Leaf) { Remove-Item -LiteralPath $baselineRunState -Force }
+    } else {
+      $baselineStateBytes = [IO.File]::ReadAllBytes($baselineRunState)
+      $databasePath = Join-Path $installRoot "data\postgres"
+      $baselinePgCtl = Join-Path $baselineConfiguration.activeRelease "runtime\postgres\bin\pg_ctl.exe"
+      if ($BaselineRuntimeState -eq "interrupted") {
+        # A real immediate shutdown leaves crash recovery for the candidate backup verification.
+        & $baselinePgCtl -D $databasePath -l (Join-Path $env:RUNNER_TEMP "baseline-crash.log") -w -t 60 start
+        if ($LASTEXITCODE -ne 0) { throw "Unable to start the disposable crash-recovery baseline." }
+        & $baselinePgCtl -D $databasePath -m immediate -w -t 30 stop
+        if ($LASTEXITCODE -ne 0) { throw "Unable to interrupt the disposable baseline." }
+        $baselineControlTool = Join-Path $baselineConfiguration.activeRelease "runtime\postgres\bin\pg_controldata.exe"
+        $controlState = & $baselineControlTool -D $databasePath
+        if ($LASTEXITCODE -ne 0 -or ($controlState -join "`n") -notmatch 'in production') {
+          throw "The disposable interruption did not leave a real crash-recovery state."
+        }
+      } else {
+        $baselineControlPath = Join-Path $databasePath "global\pg_control"
+        $baselineControlBytes = [IO.File]::ReadAllBytes($baselineControlPath)
+        [IO.File]::WriteAllBytes($baselineControlPath, [byte[]]::new($baselineControlBytes.Length))
+        $corruptControlHash = (Get-FileHash -LiteralPath $baselineControlPath -Algorithm SHA256).Hash
+        $originalDatabaseFiles = @{}
+        Get-ChildItem -LiteralPath $databasePath -Recurse -File | ForEach-Object {
+          $originalDatabaseFiles[$_.FullName] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+      }
+      $interruptedState = [Text.Encoding]::UTF8.GetString($baselineStateBytes) | ConvertFrom-Json
+      $interruptedState.phase = "database-stop-unconfirmed"
+      $interruptedState.databaseExitCode = 1
+      $interruptedState.databaseElapsedMs = 30077
+      [IO.File]::WriteAllText($baselineRunState, ($interruptedState | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    }
   }
   $acceptanceStageStartedAt = [DateTime]::UtcNow
   Write-NgtAcceptanceProgress -Phase "candidate-installation" -Stage "running-installer" -StageStartedAt $acceptanceStageStartedAt
@@ -480,6 +522,46 @@ try {
     -WindowStyle Hidden -PassThru
   Wait-NgtInstallerProcess -Process $installer -Description "Windows installer" `
     -TimeoutMinutes 30 -ProgressPaths @($installerLog, $managerLog)
+  if ($BaselineRuntimeState -eq "unrecoverable") {
+    if ($installer.ExitCode -eq 0) { throw "The installer accepted an unrecoverable database." }
+    $retainedUninstaller = Get-NgtRegisteredUninstallerPath -ExpectedInstallRoot $installRoot
+    if ($retainedUninstaller -cne $baselineRegisteredUninstaller -or
+        (Get-FileHash -LiteralPath $retainedUninstaller -Algorithm SHA256).Hash -cne $baselineUninstallerHash) {
+      throw "Failed installation replaced the previous registered uninstaller."
+    }
+    $failedTransaction = Get-Content -LiteralPath (Join-Path $installRoot "state\transaction.json") -Raw | ConvertFrom-Json
+    $retainedConfig = Get-Content -LiteralPath (Join-Path $installRoot "state\studio.json") -Raw | ConvertFrom-Json
+    if ($failedTransaction.migrationStarted -or -not $failedTransaction.failure -or
+        $retainedConfig.activeRelease -cne $baselineConfiguration.activeRelease -or
+        (Get-FileHash -LiteralPath $baselineControlPath -Algorithm SHA256).Hash -cne $corruptControlHash) {
+      throw "Backup verification failure changed the original database, lost its failure code, or activated the candidate."
+    }
+    $retainedDatabaseFiles = @(Get-ChildItem -LiteralPath $databasePath -Recurse -File)
+    if ($retainedDatabaseFiles.Count -ne $originalDatabaseFiles.Count) { throw "Original database file inventory changed after failed verification." }
+    foreach ($databaseFile in $retainedDatabaseFiles) {
+      if ($originalDatabaseFiles[$databaseFile.FullName] -cne (Get-FileHash -LiteralPath $databaseFile.FullName -Algorithm SHA256).Hash) {
+        throw "Original database bytes changed after failed backup verification."
+      }
+    }
+    $backupControl = Join-Path $failedTransaction.backupRoot "database\global\pg_control"
+    if ((Get-FileHash -LiteralPath $backupControl -Algorithm SHA256).Hash -cne $corruptControlHash) {
+      throw "The original database backup was not preserved."
+    }
+    $verificationLog = Join-Path $failedTransaction.backupRoot "verification.log"
+    if (-not (Test-Path -LiteralPath $verificationLog -PathType Leaf)) { throw "Database verification evidence is missing." }
+    $failureManager = Join-Path $failedTransaction.candidateRelease "tools\NGTManager.exe"
+    $failureReportPath = Join-Path $env:RUNNER_TEMP "expected-backup-failure-diagnostics.txt"
+    $exportResult = Invoke-NgtManagerCommand -ManagerPath $failureManager -Arguments @("diagnose-export", $failureReportPath, $installerLog) -WorkingDirectory $installRoot
+    if ($exportResult.ExitCode -ne 0) { throw "Cannot export the expected backup verification failure." }
+    $failureReport = Get-Content -LiteralPath $failureReportPath -Raw
+    if ($failureReport -notmatch '"failureRecorded":true' -or
+        $failureReport -notmatch 'DATABASE_BACKUP_VERIFICATION_FAILED' -or
+        $failureReport -notmatch '(?i)(checkpoint|control file|database files)') {
+      throw "Unified diagnostics omitted the specific backup failure or its transaction result."
+    }
+    Write-Output "Unrecoverable database correctly blocked migration and activation; original data and raw backup retained."
+    return
+  }
   if ($installer.ExitCode -ne 0) {
     throw "The Windows installer exited with code $($installer.ExitCode)."
   }
@@ -490,6 +572,13 @@ try {
     throw "The installer did not write the stable Studio configuration."
   }
   $configuration = Get-Content -LiteralPath $configurationPath -Raw | ConvertFrom-Json
+  if ($BaselineRuntimeState -eq "interrupted") {
+    $recoveredState = Get-Content -LiteralPath (Join-Path $installRoot "state\runtime\run-state.json") -Raw | ConvertFrom-Json
+    if ($recoveredState.recoveredFromPhase -cne "database-stop-unconfirmed" -or
+        $recoveredState.recoveryReason -cne "STALE_RUNTIME_STATE_VERIFIED_STOPPED") {
+      throw "Candidate did not verify and record the interrupted runtime recovery."
+    }
+  }
   $releaseRoot = [System.IO.Path]::GetFullPath([string]$configuration.activeRelease)
   $metadataPath = Join-Path $releaseRoot "studio-release.json"
   if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
@@ -1190,6 +1279,15 @@ public static class NgtUninstallUiProbe {
   }
   throw
 } finally {
+  if ($null -ne $baselineControlBytes) {
+    # Restore only this fixture's deliberate damage, after proving its database is stopped.
+    & $baselinePgCtl -D $databasePath status
+    if ($LASTEXITCODE -ne 3) { throw "Cannot safely restore the disposable corruption fixture." }
+    # pg_ctl status=3 is the expected successful proof that this fixture is stopped.
+    $global:LASTEXITCODE = 0
+    [IO.File]::WriteAllBytes($baselineControlPath, $baselineControlBytes)
+    [IO.File]::WriteAllBytes($baselineRunState, $baselineStateBytes)
+  }
   if ($updateServerProcess) {
     try {
       $updateServerProcess.Refresh()
