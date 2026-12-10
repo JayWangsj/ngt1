@@ -2129,14 +2129,28 @@ fn spawn_runtime_process_controlled(
             "Unable to release the runtime startup gate: {error}"
         ));
     }
+    let mut permission_denied_since = None;
     for _ in 0..1600 {
         match fs::symlink_metadata(&gate) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(child),
-            Ok(metadata) if metadata.is_file() && !is_reparse(&metadata) => {}
+            Ok(metadata) if metadata.is_file() && !is_reparse(&metadata) => {
+                permission_denied_since = None;
+            }
             Ok(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("The runtime startup gate is not a regular file.".to_owned());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                let denied_since = *permission_denied_since.get_or_insert_with(Instant::now);
+                if denied_since.elapsed() >= Duration::from_secs(5) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_file(&gate);
+                    return Err(format!(
+                        "Unable to inspect the runtime startup gate after retrying: {error}"
+                    ));
+                }
             }
             Err(error) => {
                 let _ = child.kill();
