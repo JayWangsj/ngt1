@@ -630,7 +630,8 @@ describe("Windows persistent startup", () => {
       "function PrepareToInstall(var NeedsRestart: Boolean): String",
     );
     expect(installer).toContain("Started := Exec(ManagerPath");
-    expect(installer).toContain("AfterInstall: InstallExtractedPackage");
+    expect(installer).toContain("if CurStep = ssInstall then");
+    expect(installer).toContain("if not PrepareSucceeded then Abort;");
     expect(installer).toContain("--progress-file ");
     expect(installer).toContain("--process-id-file ");
     expect(installer).toContain("ewNoWait");
@@ -652,7 +653,9 @@ describe("Windows persistent startup", () => {
     expect(installer).toContain('Description: "{cm:OpenNGTManager}"');
     expect(installer).not.toContain("SetTimer(0, 0, 250");
     expect(installer).toContain("GetSpaceOnDisk64");
-    expect(installer).not.toContain("ExtractTemporaryFiles(");
+    expect(installer).toContain(
+      "ExtractTemporaryFiles('{tmp}\\ngt-package\\' + Files[Index])",
+    );
     expect(installer).toContain("--package-extract-ms ");
     expect(installer).toContain("--package-file-count ");
     expect(installer).toContain("record-installer-registration ");

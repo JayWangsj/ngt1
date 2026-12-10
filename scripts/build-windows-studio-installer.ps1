@@ -55,6 +55,8 @@ if ((-not $CompilerPath) -or (-not (Test-Path -LiteralPath $CompilerPath))) {
 }
 
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
+$extractionFiles = Get-ChildItem -LiteralPath $packageDirectory -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($packageDirectory.Length + 1) }
+[IO.File]::WriteAllLines((Join-Path $outputRoot 'ngt-extraction-files.txt'), [string[]]$extractionFiles, [Text.UTF8Encoding]::new($true))
 Write-Output "Inno Setup compiler: $CompilerPath"
 Write-Output "Installer package directory: $packageDirectory"
 Write-Output "Installer output: $outputRoot"
