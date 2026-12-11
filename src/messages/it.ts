@@ -1,5 +1,9 @@
 // Italian interface dictionary.
 export const it = {
+  valuableCustomer: "Cliente di valore",
+  valuableCustomerCondition:
+    "Almeno 3 acquisti validi e almeno 300 € di incasso netto complessivo",
+  valuableCustomerCount: "Acquisti validi",
   backToOrders: "Torna alle schede di servizio",
   formProgress: "Avanzamento compilazione",
   stepEmpty: "Non iniziato",

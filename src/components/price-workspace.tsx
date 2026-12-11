@@ -1,4 +1,5 @@
 "use client";
+import { compareListing } from "@/lib/listing-order";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -21,6 +22,8 @@ import { WorkspaceListHeading } from "./workspace-list-heading";
 import { WorkspaceDetails } from "./workspace-details";
 import navigationStyles from "./device-navigation.module.css";
 
+type RankedRule = RuleView & { recentFrequency?: number };
+
 type RepairProduct = {
   id: string;
   name: string;
@@ -33,7 +36,7 @@ export function PriceList({
   rules,
   repairProducts,
 }: {
-  rules: RuleView[];
+  rules: RankedRule[];
   repairProducts: RepairProduct[];
 }) {
   const it = useMessages();
@@ -70,7 +73,7 @@ export function PriceList({
       category.models.flatMap((model) => model.rules),
     ),
   );
-  const visible = searching
+  const visibleMatches = searching
     ? matches
     : matches.filter(
         (rule) =>
@@ -80,6 +83,9 @@ export function PriceList({
           (path.length < 3 ||
             rule.model.trim().toLowerCase() === path[2].trim().toLowerCase()),
       );
+  const visible = visibleMatches.sort((a, b) =>
+    compareListing({ ...a, name: a.project }, { ...b, name: b.project }),
+  );
   const visibleIds = visible.map((rule) => rule.id);
   const selectedIds = selected.filter((id) => visibleIds.includes(id));
   const busy = pending || optionBusy;

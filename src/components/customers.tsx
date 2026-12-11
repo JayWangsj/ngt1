@@ -1,5 +1,7 @@
 "use client";
 import Link from "next/link";
+import type { CustomerLoyalty } from "@/lib/listing-order";
+import { money } from "@/lib/domain";
 import {
   CustomerDeviceCard,
   DeleteRecordDialog,
@@ -46,6 +48,7 @@ type Customer = {
   name: string;
   phone: string;
   phones: { phone: string }[];
+  loyalty?: CustomerLoyalty;
 };
 export type CustomerDevice = {
   id: string;
@@ -465,35 +468,57 @@ export function CustomerList({
                               </td>
                             )}
                             <td className="customer-name">
-                              <Link
-                                className="order-link"
-                                data-detail-selection
-                                href={href}
-                                aria-current={
-                                  detail.selectedId === customer.id
-                                    ? "true"
-                                    : undefined
-                                }
-                                onClick={(event) => {
-                                  if (
-                                    event.button !== 0 ||
-                                    event.ctrlKey ||
-                                    event.metaKey ||
-                                    event.shiftKey ||
-                                    event.altKey
-                                  )
-                                    return;
-                                  event.preventDefault();
-                                  if (!batchMode)
-                                    detail.toggle(
-                                      customer.id,
-                                      event.currentTarget,
-                                    );
-                                }}
-                              >
-                                <span>{customer.name}</span>
-                                <ChevronRight size={15} aria-hidden="true" />
-                              </Link>
+                              <div className={workspaceStyles.customerIdentity}>
+                                {customer.loyalty?.valuable && (
+                                  <small
+                                    className={workspaceStyles.valuable}
+                                    data-customer-valuable
+                                    aria-label={`${it.valuableCustomer}: ${it.valuableCustomerCondition}`}
+                                    title={
+                                      it.valuableCustomerCondition +
+                                      " · " +
+                                      it.valuableCustomerCount +
+                                      ": " +
+                                      customer.loyalty.count +
+                                      (customer.loyalty.netCents === undefined
+                                        ? ""
+                                        : " · " +
+                                          money(customer.loyalty.netCents))
+                                    }
+                                  >
+                                    {it.valuableCustomer}
+                                  </small>
+                                )}
+                                <Link
+                                  className="order-link"
+                                  data-detail-selection
+                                  href={href}
+                                  aria-current={
+                                    detail.selectedId === customer.id
+                                      ? "true"
+                                      : undefined
+                                  }
+                                  onClick={(event) => {
+                                    if (
+                                      event.button !== 0 ||
+                                      event.ctrlKey ||
+                                      event.metaKey ||
+                                      event.shiftKey ||
+                                      event.altKey
+                                    )
+                                      return;
+                                    event.preventDefault();
+                                    if (!batchMode)
+                                      detail.toggle(
+                                        customer.id,
+                                        event.currentTarget,
+                                      );
+                                  }}
+                                >
+                                  <span>{customer.name}</span>
+                                  <ChevronRight size={15} aria-hidden="true" />
+                                </Link>
+                              </div>
                             </td>
                             <td className="customer-contact">
                               <PhoneList customer={customer} />

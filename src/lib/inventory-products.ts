@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { cents } from "./domain";
+import { listingMetricsSql } from "./listing-metrics";
 
 export type InventoryProductQuery = {
   usage: "REPAIR" | "RETAIL";
@@ -124,63 +125,37 @@ function searchSql(query: string) {
     FROM (${effectiveRelationsSql()}) merged
   ), '')), ${query.toLocaleLowerCase()}) > 0`;
 }
-function productWhere(input: InventoryProductQuery): Prisma.ProductWhereInput {
-  const filters: Prisma.ProductWhereInput[] = [];
-  if (input.category) filters.push({ category: input.category });
-  if (input.status === "OUT_OF_STOCK")
-    filters.push({ unlimitedStock: false, stockQuantity: { lte: 0 } });
-  if (input.status === "LOW_STOCK")
-    filters.push({
-      unlimitedStock: false,
-      stockQuantity: { gt: 0, lte: db.product.fields.minStock },
-    });
-  if (input.status === "IN_STOCK")
-    filters.push({
-      OR: [
-        { unlimitedStock: true },
-        {
-          AND: [
-            { stockQuantity: { gt: 0 } },
-            { stockQuantity: { gt: db.product.fields.minStock } },
-          ],
-        },
-      ],
-    });
-  return { enabled: true, usage: input.usage, AND: filters };
-}
+const productOrderSql = Prisma.sql`
+  CASE WHEN COALESCE(f.frequency, 0) >= 3 THEN 0 WHEN p.favorite THEN 1 ELSE 2 END,
+  COALESCE(f.frequency, 0) DESC, p.name ASC, p.id ASC`;
 
 export async function getInventoryProductPage(input: InventoryProductQuery) {
   return db.$transaction(
     async (tx) => {
-      const where = productWhere(input);
-      // Prisma relation and stock conditions remain shared with the ID endpoint.
-      // Search uses a parameterized SQL query, applying all other conditions there too.
-      const matching =
-        input.query || input.brand || input.unassigned
-          ? filteredSql(input)
-          : null;
-      const total = matching
-        ? Number(
-            (
-              await tx.$queryRaw<{ count: bigint }[]>(
-                Prisma.sql`SELECT count(*) FROM "Product" p WHERE ${matching}`,
-              )
-            )[0].count,
+      const matching = filteredSql(input);
+      const total = Number(
+        (
+          await tx.$queryRaw<{ count: bigint }[]>(
+            Prisma.sql`SELECT count(*) FROM "Product" p WHERE ${matching}`,
           )
-        : await tx.product.count({ where });
+        )[0].count,
+      );
       const pageCount = Math.max(1, Math.ceil(total / 12));
       const page = Math.min(input.page, pageCount);
-      const ids = matching
-        ? await tx.$queryRaw<{ id: string }[]>(
-            Prisma.sql`SELECT p.id FROM "Product" p WHERE ${matching} ORDER BY p.favorite DESC, p.name ASC, p.id ASC LIMIT 12 OFFSET ${(page - 1) * 12}`,
-          )
-        : null;
-      const products = await tx.product.findMany({
-        where: ids ? { id: { in: ids.map((row) => row.id) } } : where,
-        include: productInclude,
-        orderBy: [{ favorite: "desc" }, { name: "asc" }, { id: "asc" }],
-        ...(ids ? {} : { take: 12, skip: (page - 1) * 12 }),
-      });
+      const ids = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        WITH ${await listingMetricsSql(tx)}
+        SELECT p.id FROM "Product" p
+        LEFT JOIN product_frequency f ON f.id = p.id WHERE ${matching}
+        ORDER BY ${productOrderSql} LIMIT 12 OFFSET ${(page - 1) * 12}`);
+      const productsById = new Map(
+        (
+          await tx.product.findMany({
+            where: { id: { in: ids.map((row) => row.id) } },
+            include: productInclude,
+          })
+        ).map((product) => [product.id, product]),
+      );
+      const products = ids.map((row) => productsById.get(row.id)!);
       const reservations = products.length
         ? await tx.workOrderProduct.groupBy({
             by: ["productId"],
@@ -252,16 +227,11 @@ function filteredSql(input: InventoryProductQuery) {
   return Prisma.join(filters, " AND ");
 }
 export async function getInventoryProductIds(input: InventoryProductQuery) {
-  const rows =
-    input.query || input.brand || input.unassigned
-      ? await db.$queryRaw<{ id: string }[]>(
-          Prisma.sql`SELECT p.id FROM "Product" p WHERE ${filteredSql(input)} ORDER BY p.favorite DESC, p.name ASC, p.id ASC`,
-        )
-      : await db.product.findMany({
-          where: productWhere(input),
-          select: { id: true },
-          orderBy: [{ favorite: "desc" }, { name: "asc" }, { id: "asc" }],
-        });
+  const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
+    WITH ${await listingMetricsSql()}
+    SELECT p.id FROM "Product" p
+    LEFT JOIN product_frequency f ON f.id = p.id WHERE ${filteredSql(input)}
+    ORDER BY ${productOrderSql}`);
   return { ids: rows.map((row) => row.id), total: rows.length };
 }
 export async function getInventoryProductMetadata(

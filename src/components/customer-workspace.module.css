@@ -324,3 +324,25 @@
     font-size: 13px;
   }
 }
+
+.customerIdentity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.customerIdentity :global(.order-link) {
+  min-width: 0;
+  flex: 1;
+}
+.valuable {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #fff3c4;
+  color: #806000;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}

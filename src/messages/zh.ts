@@ -1,5 +1,8 @@
 import type { it } from "./it";
 export const zh: typeof it = {
+  valuableCustomer: "优质",
+  valuableCustomerCondition: "历史有效消费至少 3 次，累计净实收至少 €300",
+  valuableCustomerCount: "有效消费",
   backToOrders: "返回服务单列表",
   formProgress: "填写进度",
   stepEmpty: "未开始",

@@ -94,11 +94,12 @@ async function execute<Work extends { id?: string } | void, Data = undefined>(
     };
   }
 }
+const frequencyPaths = ["/customers", "/inventory", "/retail", "/prices"];
 function orderPaths(id?: string) {
-  return ["/", "/orders", ...(id ? [`/orders/${id}`] : [])];
+  return ["/", "/orders", ...frequencyPaths, ...(id ? [`/orders/${id}`] : [])];
 }
 const inventoryPaths = ["/", "/inventory", "/retail", "/orders"];
-const pricePaths = ["/", "/quotes", "/orders", "/orders/new"];
+const pricePaths = ["/", "/prices", "/quotes", "/orders", "/orders/new"];
 const customerPaths = ["/", "/customers", "/orders", "/orders/new"];
 type StatusOrderRecord = WorkOrder & {
   items: WorkOrderItem[];
@@ -372,7 +373,7 @@ export async function checkoutWorkOrderAction(
   return execute(
     () => service.checkoutWorkOrder(actor, id, input),
     statusMutationSnapshot,
-    revalidate ? [...orderPaths(id), "/inventory"] : false,
+    revalidate ? orderPaths(id) : frequencyPaths,
   );
 }
 export async function statusAction(
@@ -384,7 +385,7 @@ export async function statusAction(
   return execute(
     () => service.changeStatus(actor, id, input),
     statusMutationSnapshot,
-    revalidate ? [...orderPaths(id), "/inventory"] : false,
+    revalidate ? orderPaths(id) : frequencyPaths,
   );
 }
 export async function warrantyAction(id: string, input: unknown) {
