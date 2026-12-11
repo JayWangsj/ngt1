@@ -201,12 +201,12 @@ test("inventory heading follows displayed pages through delayed filters, errors 
   );
   await expect(count(page)).toHaveText("14 ricambi");
   await expect(scope(page)).toHaveText(brand);
-  const prompt = heading(page).locator("[data-list-loading]");
-  const promptBox = (await prompt.boundingBox())!;
-  const scopeBox = (await scope(page).boundingBox())!;
+  await expect(heading(page)).not.toContainText(/Caricamento|加载中/);
+  await expect(heading(page).locator("[data-list-loading]")).toHaveCount(0);
   expect(
-    promptBox.x + promptBox.width <= scopeBox.x ||
-      promptBox.y + promptBox.height <= scopeBox.y,
+    await page
+      .locator(".inventory-table")
+      .evaluate((el) => Boolean(el.closest("[inert]"))),
   ).toBe(true);
   const before = (await page.locator(".inventory-table").boundingBox())!.y;
   release();
@@ -256,7 +256,8 @@ test("inventory heading follows displayed pages through delayed filters, errors 
   await expect(heading(page).getByRole("heading")).toHaveText(
     "Elenco prodotti",
   );
-  await expect(count(page)).not.toContainText("ricambi");
+  await expect(count(page)).toHaveCount(0);
+  await expect(heading(page)).not.toContainText(/Caricamento|加载中/);
   retailRelease();
   await expect(count(page)).toContainText("prodotti");
 });

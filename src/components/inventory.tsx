@@ -1474,13 +1474,9 @@ export function InventoryWorkspace({
                         ? it.workspaceList.partsCount
                         : it.workspaceList.productsCount
                       ).replace("{count}", String(displayData.total))
-                    : loading
-                      ? it.loading
-                      : undefined
+                    : undefined
                 }
                 scope={scopeLabel}
-                busy={loading && Boolean(displayData)}
-                busyLabel={it.loading}
               />
               <div
                 ref={listBody}
