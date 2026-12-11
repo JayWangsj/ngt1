@@ -438,9 +438,14 @@ while (performance.now() < readinessDeadline) {
     if (
       earlyExitCode ||
       stopping ||
-      !["57P03", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "08006"].includes(
-        lastConnectionCode,
-      )
+      ![
+        "57P03",
+        "ECONNREFUSED",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "08006",
+        "UNKNOWN",
+      ].includes(lastConnectionCode)
     )
       break;
     await new Promise((resolve) =>
