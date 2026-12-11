@@ -693,6 +693,7 @@ export function NewOrderWizard({
                 }}
               >
                 <DeviceForm
+                  hideImei
                   customerId={customer.id}
                   onSuccess={() => void refreshDevices(true)}
                   onCancel={() => {
