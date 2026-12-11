@@ -93,3 +93,16 @@ test("shared borderless variants keep their contract while outlined and danger b
   await cancel.hover();
   await expect(cancel).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
 });
+
+test("customer workspace keeps twenty pixels below search", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/customers");
+  const search = page.locator(".customer-search");
+  const navigation = page.locator("[data-workspace-layout] > nav");
+  const searchBox = (await search.boundingBox())!;
+  const navBox = (await navigation.boundingBox())!;
+  expect(navBox.y - searchBox.y - searchBox.height).toBeCloseTo(20, 0);
+  await page.screenshot({ path: ".local/customer-search-spacing.png" });
+});
