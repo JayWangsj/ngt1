@@ -450,6 +450,14 @@ export const it = {
     replacement: "Nuovo nome",
     duplicate: "Questo modello esiste già per la stessa marca e tipologia.",
   },
+  workspaceList: {
+    partsTitle: "Elenco ricambi",
+    productsTitle: "Elenco prodotti",
+    partsCount: "{count} ricambi",
+    productsCount: "{count} prodotti",
+    customersCount: "Totale: {count} clienti",
+    projectsCount: "{count} interventi",
+  },
   customerWorkspace: {
     allCustomers: "Tutti i clienti",
     otherInitial: "Altri",

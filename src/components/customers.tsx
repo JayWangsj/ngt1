@@ -8,6 +8,7 @@ export {
   CustomerDeviceCard,
   DeleteRecordDialog,
 } from "./customer-device-actions";
+import { WorkspaceListHeading } from "./workspace-list-heading";
 import { WorkspaceDetails } from "./workspace-details";
 import { DeviceNavigationRow } from "./device-navigation";
 import navigationStyles from "./device-navigation.module.css";
@@ -356,14 +357,23 @@ export function CustomerList({
           onRequestClose={() => detail.request(() => detail.close(true))}
           list={
             <div className={workspaceStyles.list}>
-              <div className={workspaceStyles.listHeading}>
-                <h2 id="customer-list-title" tabIndex={-1}>
-                  {it.customerWorkspace.listTitle}
-                </h2>
-                <span>
-                  {customers.length} {it.customerResults}
-                </span>
-              </div>
+              <WorkspaceListHeading
+                id="customer-list-title"
+                title={it.customerWorkspace.listTitle}
+                count={it.workspaceList.customersCount.replace(
+                  "{count}",
+                  String(customers.length),
+                )}
+                scope={
+                  normalized
+                    ? it.inventory.searchResults
+                    : initial
+                      ? initial === "other"
+                        ? it.customerWorkspace.otherInitial
+                        : initial
+                      : undefined
+                }
+              />
               <section className="customer-table-panel">
                 {shown.length ? (
                   <table className="customer-table">

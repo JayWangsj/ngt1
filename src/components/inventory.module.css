@@ -38,7 +38,7 @@
   display: none;
 }
 .filters {
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
 .filters > input {
   flex: 1;
@@ -56,12 +56,6 @@
 .productList {
   position: relative;
   min-width: 0;
-}
-.breadcrumb {
-  color: var(--text-secondary);
-  font-size: 12px;
-  margin: 0 0 12px;
-  overflow-wrap: anywhere;
 }
 .table {
   width: 100%;
@@ -557,16 +551,4 @@
 }
 .detailActions {
   justify-content: flex-end;
-}
-
-.loadingIndicator {
-  position: absolute;
-  top: 0;
-  right: 0;
-  margin: 0;
-  padding-left: 8px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 12px;
-  pointer-events: none;
 }

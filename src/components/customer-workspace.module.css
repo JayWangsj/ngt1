@@ -23,20 +23,6 @@
 .mobileNavigation {
   display: none;
 }
-.listHeading {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  margin-bottom: 16px;
-}
-.listHeading h2 {
-  margin: 0;
-  font-size: 18px;
-}
-.listHeading span {
-  font-size: 13px;
-  color: var(--muted);
-}
 .list :global(.customer-table) {
   width: 100%;
   table-layout: fixed;

@@ -352,6 +352,14 @@ export const zh: typeof it = {
     replacement: "新型号",
     duplicate: "同品牌、同类型下已存在这个型号。",
   },
+  workspaceList: {
+    partsTitle: "配件列表",
+    productsTitle: "商品列表",
+    partsCount: "{count} 件配件",
+    productsCount: "{count} 件商品",
+    customersCount: "共 {count} 位客户",
+    projectsCount: "{count} 项",
+  },
   customerWorkspace: {
     allCustomers: "全部客户",
     otherInitial: "其他",
