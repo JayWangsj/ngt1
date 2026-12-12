@@ -14605,7 +14605,11 @@ mod tests {
             started + Duration::from_secs(3),
         )
         .unwrap_err();
-        assert!(error.contains("did not become ready"));
+        assert!(
+            error.contains("did not become ready") || error == "RUNTIME_START_GATE_TIMEOUT",
+            "unexpected startup failure: {error}"
+        );
+        assert!(started.elapsed() >= Duration::from_secs(3));
         assert!(started.elapsed() < Duration::from_secs(8));
         assert_eq!(job.active_processes().unwrap(), 0);
         assert_eq!(record.phase, "startup-failed");
@@ -14613,6 +14617,38 @@ mod tests {
         drop(job);
         fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn supervised_database_deadline_includes_a_slow_startup_gate() {
+        let (root, release) = startup_launcher_fixture();
+        let preload = format!(
+            "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8000);\n{}",
+            include_str!("../../../scripts/runtime-start-gate.cjs")
+        );
+        fs::write(release.join("scripts/runtime-start-gate.cjs"), preload).unwrap();
+        let job = RuntimeJob::new().unwrap();
+        let mut record = RuntimeRunRecord::new("slow-gate-fixture".into(), "supervised-runtime");
+        let started = Instant::now();
+        let error = start_database_until(
+            &job,
+            &release,
+            &root,
+            None,
+            &mut record,
+            started,
+            started + Duration::from_secs(3),
+        )
+        .unwrap_err();
+        assert_eq!(error, "RUNTIME_START_GATE_TIMEOUT");
+        assert!(started.elapsed() >= Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert_eq!(job.active_processes().unwrap(), 0);
+        assert_eq!(record.phase, "startup-failed");
+        assert!(record.ended_at_utc.is_some());
+        drop(job);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn failed_launcher_gate_records_confirmed_cleanup_before_returning() {
