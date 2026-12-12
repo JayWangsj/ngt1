@@ -1,4 +1,5 @@
 import { ClientDiagnostics } from "@/components/client-diagnostics";
+import { DatabaseConnectionStatus } from "@/components/database-connection-status";
 import type { Metadata } from "next";
 import "./globals.css";
 import formControlStyles from "@/components/ui/form-controls.module.css";
@@ -78,6 +79,7 @@ export default async function RootLayout({
       >
         <ClientDiagnostics />
         <LanguageProvider initial={locale}>
+          <DatabaseConnectionStatus />
           <ComfortableScrollManager />
           {children}
         </LanguageProvider>

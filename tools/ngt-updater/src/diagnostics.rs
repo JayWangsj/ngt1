@@ -1439,6 +1439,9 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
         "update.lock",
         "update-maintenance.json",
         "runtime/run-state.json",
+        "runtime/health.json",
+        "runtime/database-health.json",
+        "runtime/recovery-gate.json",
     ] {
         let read = || -> io::Result<serde_json::Value> {
             let file = open_snapshot_file(&root.join("state").join(name))?;
@@ -1461,6 +1464,15 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
                     "configuredVersion",
                     "activeReleaseMatchesRuntime",
                     "runtimePid",
+                    "runId",
+                    "pid",
+                    "sequence",
+                    "database",
+                    "application",
+                    "failures",
+                    "successes",
+                    "attempts",
+                    "recoverable",
                     "diagnosticId",
                     "updateId",
                     "command",
@@ -2930,6 +2942,24 @@ fn append_source_list(output: &mut String, title: &str, sources: &BTreeSet<Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_health_snapshot_keeps_failure_and_recovery_without_credentials() {
+        let root = temp_root("runtime-health-snapshot");
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
+        fs::write(root.join("state/runtime/health.json"), br#"{"runId":"run-1","status":"reconnecting","errorCode":"P1001","attempts":2,"database":false,"connectionString":"postgresql://secret"}"#).unwrap();
+        fs::write(
+            root.join("state/runtime/recovery-gate.json"),
+            br#"{"runId":"run-1","status":"blocked","privatePath":"C:/secret"}"#,
+        )
+        .unwrap();
+        let summary = update_state_summary(&root);
+        assert_eq!(summary["runtime/health.json"]["errorCode"], "P1001");
+        assert_eq!(summary["runtime/health.json"]["attempts"], 2);
+        assert_eq!(summary["runtime/recovery-gate.json"]["status"], "blocked");
+        assert!(!summary.to_string().contains("secret"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn runtime_snapshot_preserves_capture_identity_without_paths() {
         let root = std::env::temp_dir().join(format!("ngt-runtime-capture-{}", std::process::id()));

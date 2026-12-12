@@ -8,6 +8,7 @@ export function ClientDiagnostics() {
     let remaining = 30;
     let windowStarted = Date.now();
     function report(eventCode: string) {
+      window.dispatchEvent(new Event("ngt:database-check"));
       const now = Date.now();
       if (now - windowStarted >= 60_000) {
         remaining = 30;

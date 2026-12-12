@@ -251,6 +251,10 @@ if ($Child) {
   }
   $childExitCode = 0
   try {
+    if ($Acceptance -eq "installer") {
+      & node --import tsx --test (Join-Path $env:GITHUB_WORKSPACE "tests\release\database-recovery.integration.node-test.mjs")
+      if ($LASTEXITCODE -ne 0) { throw "The isolated standard-user database recovery regression failed." }
+    }
     $global:LASTEXITCODE = 0
     & $request.scriptPath @arguments
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
@@ -449,6 +453,7 @@ try {
   $workspaceAclPaths = @(
     @{ Path = $workspace; Recursive = $false },
     @{ Path = (Join-Path $workspace "scripts"); Recursive = $true },
+    @{ Path = (Join-Path $workspace "tests"); Recursive = $true },
     @{ Path = (Join-Path $workspace "node_modules"); Recursive = $true },
     @{ Path = (Join-Path $workspace "release-assets"); Recursive = $true },
     @{ Path = (Join-Path $env:RUNNER_TEMP "ngt-updater-acceptance"); Recursive = $true },

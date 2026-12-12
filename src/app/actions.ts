@@ -1,5 +1,8 @@
 "use server";
-import { emitApplicationDiagnostic } from "@/lib/app-diagnostics";
+import {
+  emitApplicationDiagnostic,
+  databaseErrorCode,
+} from "@/lib/app-diagnostics";
 import { requireActor } from "@/lib/session";
 import * as service from "@/lib/service";
 import {
@@ -25,6 +28,7 @@ import { phoneInput } from "@/lib/validation";
 import { clearBusinessData } from "@/lib/data-transfer";
 import { generateTestData } from "@/lib/test-tools";
 import { assertStudioWritesAvailable } from "@/lib/studio-maintenance";
+import { isDatabaseUnavailableError } from "@/lib/data-transfer";
 type Result<Data = undefined> =
   | { ok: true; id?: string; data?: Data }
   | { ok: false; error: string; errorCode?: string };
@@ -46,6 +50,22 @@ async function execute<Work extends { id?: string } | void, Data = undefined>(
   } catch (error) {
     if (error instanceof BusinessError)
       return { ok: false, error: error.message };
+    if (isDatabaseUnavailableError(error)) {
+      emitApplicationDiagnostic({
+        diagnosticId: crypto.randomUUID(),
+        component: "application",
+        severity: "error",
+        eventCode: "application.write.failed",
+        phase: "action",
+        errorCode: databaseErrorCode(error) ?? "DATABASE_UNAVAILABLE",
+      });
+      return {
+        ok: false,
+        errorCode: "DATABASE_RESULT_UNCERTAIN",
+        error:
+          "Connessione al database interrotta. Il risultato dell'operazione non è confermato: verifica i dati prima di ripetere l'invio.",
+      };
+    }
     if (
       error instanceof ZodError &&
       error.issues.some(

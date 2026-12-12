@@ -1,5 +1,13 @@
 // Italian interface dictionary.
 export const it = {
+  databaseReconnecting:
+    "Connessione al database interrotta. Riconnessione in corso; i dati inseriti restano nella pagina.",
+  databaseRecovering:
+    "Ripristino dei servizi in corso. Attendi prima di inviare altre operazioni.",
+  databaseNeedsAttention:
+    "Ripristino automatico non disponibile. Esporta la diagnostica e verifica il problema prima di riprovare.",
+  databaseUncertainWrite:
+    "Se un invio è stato interrotto, verifica i dati salvati prima di ripeterlo: il risultato potrebbe essere già registrato.",
   valuableCustomer: "Cliente di valore",
   valuableCustomerCondition:
     "Almeno 3 acquisti validi e almeno 300 € di incasso netto complessivo",

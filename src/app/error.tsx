@@ -15,6 +15,7 @@ export default function ErrorPage({
   useEffect(() => {
     if (reported.current === error) return;
     reported.current = error;
+    window.dispatchEvent(new Event("ngt:database-check"));
     void fetch("/api/diagnostics/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

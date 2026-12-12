@@ -43,8 +43,8 @@ describe("Windows persistent startup", () => {
     expect(stopChildren).toContain("runtime.shutdown.restart_cleanup");
     expect(manager).toContain("fn session_shutdown_deadline(");
     expect(manager).toContain("WINDOWS_SESSION_END_TICK");
-    expect(manager).toContain("let mut restarts = 0;");
-    expect(manager).toContain("if restarts >= 3");
+    expect(manager).toContain("crate::runtime_health::Policy::new");
+    expect(manager).toContain("if policy.attempts >= 3");
     expect(manager).not.toContain("D:\\NGT");
   });
 

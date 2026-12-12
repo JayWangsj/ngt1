@@ -1,5 +1,8 @@
 import type { Instrumentation } from "next";
-import { emitApplicationDiagnostic } from "@/lib/app-diagnostics";
+import {
+  emitApplicationDiagnostic,
+  databaseErrorCode,
+} from "@/lib/app-diagnostics";
 
 export const onRequestError: Instrumentation.onRequestError = async (
   error,
@@ -20,12 +23,6 @@ export const onRequestError: Instrumentation.onRequestError = async (
     severity: "error",
     eventCode: "application.request.unhandled",
     phase,
-    errorCode:
-      error !== null &&
-      typeof error === "object" &&
-      "code" in error &&
-      ["P1001", "P1002", "P1017"].includes(String(error.code))
-        ? "DATABASE_UNAVAILABLE"
-        : "NEXT_UNHANDLED_REQUEST_ERROR",
+    errorCode: databaseErrorCode(error) ?? "NEXT_UNHANDLED_REQUEST_ERROR",
   });
 };

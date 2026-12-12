@@ -220,6 +220,8 @@ $runtimeScripts = @(
   "next-shutdown-bridge.cjs",
   "verify-windows-studio-static-assets.mjs",
   "windows-db.mjs",
+  "database-health.mjs",
+  "database-probe.mjs",
   "postgres-runtime.mjs",
   "runtime-start-gate.cjs",
   "run-pg-ctl.mjs"

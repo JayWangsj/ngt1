@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { BusinessError } from "./domain";
+import { assertDatabaseWritesAvailable } from "./database-recovery";
 
 export async function assertStudioWritesAvailable(
   root = process.env.NGT_STUDIO_ROOT || process.cwd(),
 ) {
+  await assertDatabaseWritesAvailable();
   type StudioConfig = { installRoot?: string; maintenance?: boolean };
   const managerRoot = process.env.NGT_MANAGER_ROOT;
   const configPath = managerRoot

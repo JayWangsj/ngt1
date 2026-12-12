@@ -17,12 +17,12 @@ it("records database connection failures without exposing connection strings", a
     context,
   );
   expect(write).toHaveBeenCalledOnce();
-  expect(String(write.mock.calls[0][0])).toContain(
-    '"errorCode":"DATABASE_UNAVAILABLE"',
-  );
+  expect(String(write.mock.calls[0][0])).toContain('"errorCode":"P1001"');
   expect(String(write.mock.calls[0][0])).not.toContain("secret");
+  await onRequestError({ errorCode: "P1000" }, request, context);
+  expect(String(write.mock.calls[1][0])).toContain('"errorCode":"P1000"');
   await onRequestError(null, request, context);
-  expect(String(write.mock.calls[1][0])).toContain(
+  expect(String(write.mock.calls[2][0])).toContain(
     "NEXT_UNHANDLED_REQUEST_ERROR",
   );
 });
