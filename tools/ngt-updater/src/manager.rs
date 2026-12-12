@@ -1776,6 +1776,10 @@ fn failure_code(message: &str) -> String {
         "PACKAGE_VALIDATION_FAILED"
     } else if message.contains("not found") || message.contains("missing") {
         "COMPONENT_MISSING"
+    } else if message.contains("application_shutdown_timeout") {
+        "APPLICATION_SHUTDOWN_TIMEOUT"
+    } else if message.contains("runtime shutdown required") {
+        "RUNTIME_STOP_UNCLEAN"
     } else if message.contains("database") || message.contains("postgres") {
         "DATABASE_OPERATION_FAILED"
     } else {
@@ -7292,6 +7296,17 @@ fn validate_candidate(
                 logger.detail(DiagnosticComponent::Application, error.as_bytes());
             }
         }
+        if health.is_ok() {
+            if let Some(logger) = manager_diagnostics(root) {
+                logger.record(
+                    DiagnosticComponent::Application,
+                    "info",
+                    "application.health_check.completed",
+                    "candidate-validation",
+                    "none",
+                );
+            }
+        }
         runtime_run.phase = "running".to_owned();
         write_runtime_run(root, &runtime_run)?;
         let mut children = RuntimeChildren {
@@ -8097,6 +8112,9 @@ fn reconcile_previous_update_at(root: &Path, health_url: &str) -> Result<(), Str
     let Some(transaction) = read_transaction_if_exists(root)? else {
         return Ok(());
     };
+    if transaction.stage == Stage::RolledBack {
+        return reconcile_rolled_back_update(root, &transaction, health_url);
+    }
     let Some(previous) = transaction.previous_update.as_ref() else {
         return Ok(());
     };
@@ -8175,6 +8193,90 @@ fn reconcile_previous_update_at(root: &Path, health_url: &str) -> Result<(), Str
     if lock.is_some() {
         fs::remove_file(update_lock_path(root))
             .map_err(|error| format!("Unable to release the superseded task lock: {error}"))?;
+    }
+    Ok(())
+}
+
+fn reconcile_rolled_back_update(
+    root: &Path,
+    transaction: &Transaction,
+    health_url: &str,
+) -> Result<(), String> {
+    let id = transaction.operation_id.as_str();
+    let Some(mut status) = optional_update_value(&update_status_path(root))? else {
+        return Ok(());
+    };
+    if transaction.operation != Operation::Update
+        || status["updateId"] != id
+        || status["operation"] != "online-update"
+    {
+        return Ok(());
+    }
+    if update_process_active(root, id)? {
+        return Err("The rollback executor is still active.".to_owned());
+    }
+    let config = read_config(root)?.ok_or("The restored installation configuration is missing.")?;
+    let previous = transaction
+        .previous_config
+        .as_ref()
+        .ok_or("The rollback has no previous installation identity.")?;
+    if config.maintenance
+        || root.join("state/update-maintenance.json").exists()
+        || config.active_release != previous.active_release
+        || config.version != previous.version
+        || (transaction.migration_started
+            && transaction.database_was_present
+            && !transaction.restore_verified)
+    {
+        return Err("The restored installation has not passed recovery verification.".to_owned());
+    }
+    let lock = optional_update_value(&update_lock_path(root))?;
+    if lock
+        .as_ref()
+        .is_some_and(|value| value["updateId"] != id || value["operation"] != "online-update")
+    {
+        return Err("The rollback lock belongs to a different task.".to_owned());
+    }
+    if status["status"] == "complete" {
+        return Err("The update result conflicts with the rollback transaction.".to_owned());
+    }
+    let manifest = verify_installed_release(&config.active_release)?;
+    let health: serde_json::Value = health_client()?
+        .get(health_url)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .and_then(|response| response.json())
+        .map_err(|error| format!("Rollback health verification failed: {error}"))?;
+    if manifest.version != config.version
+        || manifest.commit.is_empty()
+        || health["status"] != "ok"
+        || health["currentVersion"] != config.version
+        || health["buildCommit"] != manifest.commit
+    {
+        return Err(
+            "The restored application and database did not pass health verification.".to_owned(),
+        );
+    }
+    status["status"] = serde_json::json!("failed");
+    status["recoveryStatus"] = serde_json::json!("succeeded");
+    status["previousVersion"] = serde_json::json!(config.version);
+    status["actualVersion"] = serde_json::json!(config.version);
+    status["executorAlive"] = serde_json::json!(false);
+    status["manualReview"] = serde_json::json!(false);
+    status["updatedAt"] = serde_json::json!(iso_timestamp());
+    status["message"] = serde_json::json!(
+        "The update failed; the previous application and database have been restored and verified."
+    );
+    if let Some(failure) = transaction.failure.as_ref() {
+        status["errorCode"] = serde_json::json!(failure_code(failure));
+    }
+    atomic_write(
+        &update_status_path(root),
+        &serde_json::to_vec(&status).map_err(|error| error.to_string())?,
+    )?;
+    if lock.is_some() {
+        fs::remove_file(update_lock_path(root))
+            .map_err(|error| format!("Unable to release the recovered task lock: {error}"))?;
     }
     Ok(())
 }
@@ -10427,6 +10529,11 @@ fn run(args: &[String]) -> Result<String, String> {
             })
             .to_string())
         }
+        [command] if command == "reconcile-update" => {
+            let root = stable_root()?;
+            reconcile_previous_update(&root)?;
+            Ok("Update state reconciled.".to_owned())
+        }
         [command, update_id, result] if command == "clear-update-lock" => {
             let root = stable_root()?;
             let _lock = lock_state(&root)?;
@@ -10524,6 +10631,7 @@ fn validate_result_file_path(path: &Path, arguments: &[String]) -> Result<(), St
                 | "start-update"
                 | "clear-update-lock"
                 | "update-process"
+                | "reconcile-update"
                 | "diagnose-save"
                 | "diagnose-reveal"
         )
@@ -13170,6 +13278,108 @@ mod tests {
             ".next/cache/images/../1.2.hash.etag.png"
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rollback_reconciliation_requires_identity_restore_health_and_executor_exit() {
+        use std::net::TcpListener;
+        let id = "00000000-0000-4000-8000-000000000001";
+        for variant in [
+            "success",
+            "wrong-health",
+            "missing-restore",
+            "active",
+            "wrong-task",
+            "maintenance",
+        ] {
+            let root = create_test_install("1.0.0");
+            reserve_online_update(&root, id, "1.0.1").unwrap();
+            let config = read_config(&root).unwrap().unwrap();
+            let mut transaction = create_transaction(
+                &root,
+                Operation::Update,
+                id.to_owned(),
+                Some(config),
+                PostgresDirectoryState::Initialized,
+            )
+            .unwrap();
+            transaction.stage = Stage::RolledBack;
+            transaction.migration_started = true;
+            transaction.restore_verified = variant != "missing-restore";
+            transaction.failure = Some("APPLICATION_SHUTDOWN_TIMEOUT".to_owned());
+            write_transaction(&root, &transaction).unwrap();
+            if variant == "wrong-task" {
+                let mut status = read_update_value(&update_status_path(&root)).unwrap();
+                status["updateId"] = serde_json::json!("00000000-0000-4000-8000-000000000002");
+                atomic_write(
+                    &update_status_path(&root),
+                    &serde_json::to_vec(&status).unwrap(),
+                )
+                .unwrap();
+            }
+            if variant == "maintenance" {
+                fs::write(root.join("state/update-maintenance.json"), "{}").unwrap();
+            }
+            let lease = if variant == "active" {
+                let lease = OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(root.join(format!("state/update-process-{id}.lock")))
+                    .unwrap();
+                lease.try_lock_exclusive().unwrap();
+                Some(lease)
+            } else {
+                None
+            };
+            let before = fs::read(update_status_path(&root)).unwrap();
+            let result = if matches!(variant, "success" | "wrong-health") {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let version = if variant == "success" {
+                    "1.0.0"
+                } else {
+                    "9.9.9"
+                };
+                let responder = thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = [0u8; 4096];
+                    let _ = stream.read(&mut request);
+                    let body = serde_json::json!({"status":"ok", "currentVersion":version,"buildCommit":"a".repeat(40)}).to_string();
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                });
+                let result =
+                    reconcile_previous_update_at(&root, &format!("http://{address}/api/health"));
+                responder.join().unwrap();
+                result
+            } else {
+                reconcile_previous_update_at(&root, "http://127.0.0.1:1/api/health")
+            };
+            if variant == "success" {
+                result.unwrap();
+                let status = read_update_value(&update_status_path(&root)).unwrap();
+                assert_eq!(status["status"], "failed");
+                assert_eq!(status["recoveryStatus"], "succeeded");
+                assert_eq!(status["actualVersion"], "1.0.0");
+                assert_eq!(status["errorCode"], "APPLICATION_SHUTDOWN_TIMEOUT");
+                assert!(!update_lock_path(&root).exists());
+            } else {
+                if variant != "wrong-task" {
+                    assert!(result.is_err(), "{variant}");
+                }
+                assert_eq!(fs::read(update_status_path(&root)).unwrap(), before);
+                assert!(update_lock_path(&root).exists());
+            }
+            drop(lease);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

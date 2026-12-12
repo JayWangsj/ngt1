@@ -1214,3 +1214,35 @@ test("reconnects to a completed task and preserves completion after a failed rec
     "Aggiornamento completato",
   );
 });
+
+test("launch failure renders one error and authorization connection failures remain distinct", async ({
+  page,
+}) => {
+  await mockIdleTask(page);
+  await page.route("**/api/system-update", (route) =>
+    route.fulfill(
+      route.request().method() === "POST"
+        ? { status: 503, json: { error: "update_start_failed" } }
+        : { json: availableRelease() },
+    ),
+  );
+  await page.route("**/api/system-update/auth", (route) =>
+    route.fulfill({ json: { status: "idle" } }),
+  );
+  await page.goto("/settings");
+  await page.locator(".sidebar-update-entry").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Aggiorna ora/ }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await page.reload();
+  await page.route("**/api/system-update/auth", (route) =>
+    route.fulfill({ status: 503, json: { error: "private server exception" } }),
+  );
+  await page.locator(".sidebar-update-entry").click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "Impossibile contattare il servizio di autorizzazione",
+  );
+  await expect(page.getByRole("dialog")).not.toContainText(
+    "private server exception",
+  );
+});

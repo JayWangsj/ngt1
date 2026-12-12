@@ -61,25 +61,34 @@ let shutdownRequested = false;
 function requestShutdown() {
   if (shutdownRequested) return;
   shutdownRequested = true;
-  if (child.connected) child.send({ type: "ngt:shutdown" });
+  if (child.connected) child.send({ type: "ngt:shutdown" }, () => {});
 }
 
 let controlInput = "";
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
+function receiveControl(chunk) {
   controlInput = `${controlInput}${chunk}`.slice(-128);
   const newline = controlInput.indexOf("\n");
   if (newline < 0) return;
   const command = controlInput.slice(0, newline).trim();
   controlInput = controlInput.slice(newline + 1);
   if (command === "shutdown") requestShutdown();
-});
+}
+process.stdin.on("data", receiveControl);
+
+function finish(code) {
+  process.stdin.removeListener("data", receiveControl);
+  process.stdin.destroy();
+  process.removeListener("SIGINT", requestShutdown);
+  process.removeListener("SIGTERM", requestShutdown);
+  process.exitCode = code;
+}
 child.on("error", (error) => {
   console.error(error);
-  process.exit(1);
+  finish(1);
 });
-child.on("exit", (code) => {
-  process.exitCode = code ?? (shutdownRequested ? 0 : 1);
+child.on("close", (code) => {
+  finish(code ?? (shutdownRequested ? 0 : 1));
 });
 process.on("SIGINT", requestShutdown);
 process.on("SIGTERM", requestShutdown);

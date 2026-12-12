@@ -1119,3 +1119,90 @@ describe("studio update", () => {
       });
   });
 });
+
+it.each(["running", "failed"])(
+  "reconciles a rolled-back transaction with saved %s status through the manager",
+  async (savedStatus) => {
+    const { root, installRoot } = await studioRoot();
+    const id = "00000000-0000-4000-8000-000000000001";
+    await writeFile(
+      path.join(installRoot, "transaction.json"),
+      JSON.stringify({ operationId: id, stage: "rolled-back" }),
+    );
+    await writeFile(
+      path.join(installRoot, "update-status.json"),
+      JSON.stringify({
+        updateId: id,
+        status: savedStatus,
+        stage: "installing",
+        previousVersion: "1.11.57",
+        executorConfirmed: true,
+        executorPid: 4242,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    const waiting = await getStudioUpdateStatus(root, {
+      inspect: async () => true,
+      managerCommand: async () => {
+        throw new Error("must not reconcile a live executor");
+      },
+    });
+    expect(waiting).toMatchObject({
+      status: "verifying-task",
+      executorAlive: true,
+    });
+    let calls = 0;
+    const result = await getStudioUpdateStatus(root, {
+      inspect: async () => false,
+      managerCommand: async (_root, args) => {
+        expect(args).toEqual(["reconcile-update"]);
+        calls++;
+        await writeFile(
+          path.join(installRoot, "update-status.json"),
+          JSON.stringify({
+            updateId: id,
+            status: "failed",
+            recoveryStatus: "succeeded",
+            previousVersion: "1.11.57",
+            actualVersion: "1.11.57",
+          }),
+        );
+        return "reconciled";
+      },
+    });
+    expect(calls).toBe(1);
+    expect(result).toMatchObject({
+      status: "failed",
+      recoveryStatus: "succeeded",
+      currentVersion: "1.11.57",
+    });
+  },
+);
+
+it("keeps recovery protected when manager verification fails", async () => {
+  const { root, installRoot } = await studioRoot();
+  const id = "00000000-0000-4000-8000-000000000001";
+  await writeFile(
+    path.join(installRoot, "transaction.json"),
+    JSON.stringify({ operationId: id, stage: "rolled-back" }),
+  );
+  const saved = JSON.stringify({
+    updateId: id,
+    status: "running",
+    stage: "installing",
+  });
+  await writeFile(path.join(installRoot, "update-status.json"), saved);
+  const result = await getStudioUpdateStatus(root, {
+    inspect: async () => false,
+    managerCommand: async () => {
+      throw new Error("health mismatch");
+    },
+  });
+  expect(result).toMatchObject({
+    status: "verifying-task",
+    manualReview: true,
+  });
+  expect(
+    await readFile(path.join(installRoot, "update-status.json"), "utf8"),
+  ).toBe(saved);
+});

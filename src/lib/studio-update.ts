@@ -678,6 +678,7 @@ async function getStudioContext(root: string) {
   const config = await readJson<{
     installRoot?: string;
     activeRelease?: string;
+    version?: string;
     repository?: string;
   }>(
     process.env.NGT_MANAGER_ROOT
@@ -1002,7 +1003,16 @@ export async function getStudioUpdateStatus(
     return { ...status, currentVersion, actualVersion: currentVersion };
   }
 
-  if (!activeTaskStatus(status.status))
+  const transaction = await readJsonState<{
+    operationId?: string;
+    stage?: string;
+  }>(path.join(installRoot, "state", "transaction.json"));
+  const rolledBack =
+    !transaction.unreadable &&
+    transaction.value?.operationId === status.updateId &&
+    transaction.value?.stage === "rolled-back";
+
+  if (!activeTaskStatus(status.status) && !rolledBack)
     return { ...status, currentVersion, actualVersion: currentVersion };
 
   const now = Date.now();
@@ -1012,6 +1022,7 @@ export async function getStudioUpdateStatus(
   )
     return { ...status, currentVersion, executorAlive: false };
   const recentConfirmed =
+    !rolledBack &&
     status.status !== "starting" &&
     status.updateId &&
     typeof status.executorPid === "number" &&
@@ -1030,6 +1041,44 @@ export async function getStudioUpdateStatus(
     updaterPath,
     installRoot,
   });
+  if (rolledBack && alive !== false)
+    return {
+      ...status,
+      status: "verifying-task",
+      executorAlive: alive,
+      currentVersion,
+      manualReview: alive === undefined,
+      message:
+        "The rollback transaction finished; executor cleanup and runtime verification are pending.",
+    };
+  if (alive === false && rolledBack) {
+    try {
+      await (options.managerCommand || runManagerCommand)(installRoot, [
+        "reconcile-update",
+      ]);
+      const reconciled = await readJsonState<StudioUpdateStatus>(
+        statusPath(installRoot),
+      );
+      if (
+        !reconciled.unreadable &&
+        reconciled.value &&
+        reconciled.value.updateId === status.updateId &&
+        reconciled.value.status === "failed" &&
+        reconciled.value.recoveryStatus === "succeeded"
+      )
+        return getStudioUpdateStatus(root, options);
+    } catch {
+      /* Keep protection when the manager cannot verify recovery. */
+    }
+    return {
+      ...status,
+      status: "verifying-task",
+      currentVersion,
+      manualReview: true,
+      message:
+        "The installation rolled back, but recovery still needs verification.",
+    };
+  }
   if (alive === false) {
     const interrupted = statusMessage(status, currentVersion);
     const safeToRetry = safeToRetryUpdate(
@@ -1083,6 +1132,12 @@ export async function getStudioCurrentVersion(root?: string) {
 export async function getStudioRuntimeInfo(root?: string) {
   const context = await getStudioContext(resolveStudioRoot(root));
   return {
+    capturedAt: new Date().toISOString(),
+    configuredVersion: context.config?.version,
+    activeReleaseMatchesRuntime:
+      !!context.config?.activeRelease &&
+      samePath(context.config.activeRelease, resolveStudioRoot(root)),
+    runtimePid: process.pid,
     currentVersion: context.currentVersion,
     installInstanceId: context.installInstanceId,
     buildCommit: context.buildCommit,

@@ -65,7 +65,7 @@ test("disconnection preserves last confirmed stage without pretending live progr
 }) => {
   let disconnected = false;
   await page.route("**/api/system-update/auth", (route) =>
-    route.fulfill({ json: { status: "idle" } }),
+    route.fulfill({ status: 503, json: { error: "offline" } }),
   );
   await page.route("**/api/system-update/status", (route) =>
     route.fulfill(
@@ -101,6 +101,7 @@ test("disconnection preserves last confirmed stage without pretending live progr
     "aria-valuenow",
     "25",
   );
+  await expect(card).not.toContainText("autorizzazione");
   disconnected = true;
   await expect(card).toContainText("Riconnessione", { timeout: 10000 });
   await expect(card).toContainText("Ultima fase confermata");

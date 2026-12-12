@@ -648,6 +648,9 @@ export const it = {
     "Completa l'autorizzazione su GitHub; il risultato verrà verificato automaticamente.",
   updateLoginSuccess:
     "GitHub autorizzato. L'accesso al repository privato è stato verificato.",
+  updateAuthConnectionFailed:
+    "Impossibile contattare il servizio di autorizzazione. Controlla la connessione e riprova.",
+  updateRecheckStatus: "Ricontrolla stato",
   updateLoginFailed: "Autorizzazione GitHub non riuscita.",
   updateLoginTimeout: "Tempo scaduto per l'autorizzazione GitHub. Riprova.",
   updateLoginFallback:

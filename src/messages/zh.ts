@@ -539,6 +539,8 @@ export const zh: typeof it = {
   updateLoginOpening: "正在打开 GitHub 授权页面…",
   updateLoginWaiting: "请在 GitHub 页面完成授权，系统会自动确认结果。",
   updateLoginSuccess: "GitHub 授权成功，已确认可访问私有仓库。",
+  updateAuthConnectionFailed: "无法连接授权服务，请检查连接后重试。",
+  updateRecheckStatus: "重新检查状态",
   updateLoginFailed: "GitHub 授权失败。",
   updateLoginTimeout: "GitHub 授权等待超时，请重新授权。",
   updateLoginFallback: "如果浏览器没有自动打开，请使用以下授权入口：",

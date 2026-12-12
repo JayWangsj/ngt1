@@ -1457,6 +1457,10 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
                     "buildCommit",
                     "installInstanceId",
                     "versionSource",
+                    "capturedAt",
+                    "configuredVersion",
+                    "activeReleaseMatchesRuntime",
+                    "runtimePid",
                     "diagnosticId",
                     "updateId",
                     "command",
@@ -2926,6 +2930,25 @@ fn append_source_list(output: &mut String, title: &str, sources: &BTreeSet<Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_snapshot_preserves_capture_identity_without_paths() {
+        let root = std::env::temp_dir().join(format!("ngt-runtime-capture-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        std::fs::write(root.join("state/diagnostic-runtime.json"), r#"{"capturedAt":"2026-12-12T00:00:00Z","runtimePid":42,"configuredVersion":"2.0.33","currentVersion":"2.0.32","activeReleaseMatchesRuntime":false,"privatePath":"C:/secret"}"#).unwrap();
+        let summary = update_state_summary(&root);
+        assert_eq!(summary["diagnostic-runtime.json"]["runtimePid"], 42);
+        assert_eq!(
+            summary["diagnostic-runtime.json"]["configuredVersion"],
+            "2.0.33"
+        );
+        assert_eq!(
+            summary["diagnostic-runtime.json"]["activeReleaseMatchesRuntime"],
+            false
+        );
+        assert!(!summary.to_string().contains("secret"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn export_preserves_unclassified_legacy_failures_and_marks_unknown_recovery() {
         let root = temp_root("legacy-failure-report");

@@ -133,7 +133,14 @@ export function SystemUpdate({
   const [authPending, setAuthPending] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
   const [authError, setAuthError] = useState("");
-  const [startError, setStartError] = useState("");
+  const authTaskActive = [
+    "starting",
+    "queued",
+    "running",
+    "reconnecting",
+    "verifying",
+    "rolling-back",
+  ].includes(task.phase);
   const authMonitor = useRef<AbortController | null>(null);
   const monitorGitHubLogin = useCallback(
     async (signal: AbortSignal) => {
@@ -161,8 +168,13 @@ export function SystemUpdate({
             userCode?: string;
             error?: string;
           };
+          if (signal.aborted) return;
           if (!response.ok)
-            throw new Error(result.error || it.updateLoginFailed);
+            throw new Error(
+              response.status === 401 || response.status === 403
+                ? it.updateLoginFailed
+                : it.updateAuthConnectionFailed,
+            );
           if (result.status === "success") {
             setGitHubAuth(null);
             setAuthMessage(it.updateLoginSuccess);
@@ -198,7 +210,9 @@ export function SystemUpdate({
           if (signal.aborted) return;
           setAuthMessage("");
           setAuthError(
-            cause instanceof Error ? cause.message : it.updateLoginFailed,
+            cause instanceof Error && cause.message === it.updateLoginFailed
+              ? it.updateLoginFailed
+              : it.updateAuthConnectionFailed,
           );
           setAuthPending(false);
           return;
@@ -211,6 +225,7 @@ export function SystemUpdate({
     [
       checkForUpdates,
       it.updateLoginFailed,
+      it.updateAuthConnectionFailed,
       it.updateLoginOpening,
       it.updateLoginSuccess,
       it.updateLoginTimeout,
@@ -232,7 +247,13 @@ export function SystemUpdate({
           message?: string;
           error?: string;
         };
-        if (!response.ok) throw new Error(result.error || it.updateLoginFailed);
+        if (signal.aborted) return;
+        if (!response.ok)
+          throw new Error(
+            response.status === 401 || response.status === 403
+              ? it.updateLoginFailed
+              : it.updateAuthConnectionFailed,
+          );
         if (result.status === "waiting" || result.status === "opening") {
           setGitHubAuth({
             status: result.status,
@@ -256,21 +277,25 @@ export function SystemUpdate({
       } catch (cause) {
         if (signal.aborted) return;
         setAuthError(
-          cause instanceof Error ? cause.message : it.updateLoginFailed,
+          cause instanceof Error && cause.message === it.updateLoginFailed
+            ? it.updateLoginFailed
+            : it.updateAuthConnectionFailed,
         );
       }
     };
     const controller = new AbortController();
     void ensureChecked();
-    void loadAuthentication(controller.signal);
+    if (!authTaskActive) void loadAuthentication(controller.signal);
     return () => {
       controller.abort();
       authMonitor.current?.abort();
       authMonitor.current = null;
     };
   }, [
+    authTaskActive,
     ensureChecked,
     it.updateLoginFailed,
+    it.updateAuthConnectionFailed,
     it.updateLoginOpening,
     it.updateLoginSuccess,
     it.updateLoginWaiting,
@@ -313,7 +338,9 @@ export function SystemUpdate({
       if (controller.signal.aborted) return;
       setAuthMessage("");
       setAuthError(
-        cause instanceof Error ? cause.message : it.updateLoginFailed,
+        cause instanceof Error && cause.message === it.updateLoginFailed
+          ? it.updateLoginFailed
+          : it.updateAuthConnectionFailed,
       );
       setAuthPending(false);
     }
@@ -330,12 +357,15 @@ export function SystemUpdate({
   }
 
   async function confirmUpdate() {
-    setStartError("");
+    authMonitor.current?.abort();
+    setAuthPending(false);
+    setAuthError("");
+    setAuthMessage("");
+    setGitHubAuth(null);
     try {
       await launchUpdate(info?.latestVersion || "");
-    } catch (cause) {
-      if (!(cause as { latestAttempt?: unknown })?.latestAttempt)
-        setStartError(it.updateStartFailed);
+    } catch {
+      // The shared task provider owns launch errors and their single display.
     }
   }
 
@@ -419,7 +449,7 @@ export function SystemUpdate({
           variant="outline"
           onClick={() => void refreshTask()}
         >
-          {it.checkForUpdates}
+          {it.updateRecheckStatus}
         </Button>
       )}
       {(busy || completed) && (
@@ -478,9 +508,9 @@ export function SystemUpdate({
             {it.diagnosticIdLabel}: {taskStatus.latestAttempt.diagnosticId}
           </small>
         )}
-      {(startError || authError) && (
+      {!authTaskActive && authError && (
         <p role="alert" className="message error">
-          {startError || it.updateLoginFailed}
+          {authError}
         </p>
       )}
       {!busy && (
@@ -558,7 +588,7 @@ export function SystemUpdate({
           )}
         </div>
       )}
-      {(failed || startError || task.phase === "superseded") && (
+      {(failed || task.phase === "superseded") && (
         <div className="update-support-actions">
           <DiagnosticReportButton />
           {installerUrl && (
