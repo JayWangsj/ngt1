@@ -43,6 +43,10 @@ export function useCustomerWorkspace(
   const router = useRouter();
   const [selectedId, setSelectedId] = useState("");
   const [record, setRecord] = useState<CustomerDetailData | null>(null);
+  const recordRef = useRef(record);
+  useLayoutEffect(() => {
+    recordRef.current = record;
+  }, [record]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -53,7 +57,6 @@ export function useCustomerWorkspace(
   if (wasHistoryOpen !== historyOpen) {
     setWasHistoryOpen(historyOpen);
     if (!historyOpen && selectedId) {
-      setLoading(true);
       setError("");
       setRetry((current) => current + 1);
     }
@@ -106,6 +109,7 @@ export function useCustomerWorkspace(
   );
   useEffect(() => {
     if (!selectedId) return;
+    const previousRecord = recordRef.current;
     const controller = new AbortController();
     const identity = ++requestSequence.current;
     fetch(`/api/customers/${encodeURIComponent(selectedId)}/detail`, {
@@ -127,7 +131,14 @@ export function useCustomerWorkspace(
         )
           return;
         setRecord(data);
-        setDraft(customerDraft(data));
+        setDraft((current) =>
+          !previousRecord ||
+          !current ||
+          JSON.stringify(current) ===
+            JSON.stringify(customerDraft(previousRecord))
+            ? customerDraft(data)
+            : current,
+        );
         setLoading(false);
       })
       .catch((cause) => {
@@ -135,8 +146,10 @@ export function useCustomerWorkspace(
           !controller.signal.aborted &&
           identity === requestSequence.current
         ) {
-          setRecord(null);
-          setDraft(null);
+          if (!previousRecord) {
+            setRecord(null);
+            setDraft(null);
+          }
           setError(
             cause instanceof Error && cause.message === "customer_unavailable"
               ? it.customerWorkspace.unavailable

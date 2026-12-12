@@ -170,10 +170,33 @@ test("customer workspace loads only on selection, searches devices, saves and sh
     where: { id: latest.id },
     data: { status: "READY" },
   });
+  let releaseRefresh!: () => void;
+  const refreshGate = new Promise<void>((resolve) => {
+    releaseRefresh = resolve;
+  });
+  await page.route("**/api/customers/*/detail", async (route) => {
+    const response = await route.fetch();
+    await refreshGate;
+    await route.fulfill({ response });
+  });
+  await detail
+    .locator("#customer-base-form")
+    .evaluate((el) => el.setAttribute("data-preserved", "true"));
   await history.getByRole("button", { name: "Chiudi", exact: true }).click();
   await expect(history).not.toBeVisible();
+  await expect(
+    detail.locator("#customer-base-form[data-preserved] input[name='name']"),
+  ).toHaveValue("Nome aggiornato");
+  await expect(detail.getByRole("status")).toHaveCount(0);
+  await detail
+    .locator('input[name="name"]')
+    .fill("Draft during history refresh");
+  releaseRefresh();
   await expect(detail.locator('a[href^="/orders/"]').first()).toContainText(
     "Da ritirare",
+  );
+  await expect(detail.locator('input[name="name"]')).toHaveValue(
+    "Draft during history refresh",
   );
 });
 
