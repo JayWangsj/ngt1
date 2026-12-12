@@ -210,7 +210,7 @@ describe("Windows persistent startup", () => {
 
   it("relays manager shutdown to the Next server process", async () => {
     const bootstrap = await readFile("scripts/start.mjs", "utf8");
-    expect(bootstrap).toContain('child.send({ type: "ngt:shutdown" })');
+    expect(bootstrap).toContain('child.send({ type: "ngt:shutdown" },');
     expect(bootstrap).toContain(
       'stdio: ["inherit", "inherit", "inherit", "ipc"]',
     );
@@ -442,7 +442,7 @@ describe("Windows persistent startup", () => {
     const bridge = await readFile("scripts/next-shutdown-bridge.cjs", "utf8");
     expect(start).toContain("fork(");
     expect(start).toContain('process.stdin.on("data"');
-    expect(start).toContain('child.send({ type: "ngt:shutdown" })');
+    expect(start).toContain('child.send({ type: "ngt:shutdown" },');
     expect(start).not.toContain('child.kill("SIGTERM")');
     expect(bridge).toContain('process.listenerCount("SIGTERM")');
     expect(bridge).toContain('process.emit("SIGTERM", "SIGTERM")');

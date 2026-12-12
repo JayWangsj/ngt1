@@ -1,4 +1,5 @@
 "use client";
+import { compareListing } from "@/lib/listing-order";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -17,8 +18,11 @@ import { DialogCloseButton } from "./ui/dialog-close-button";
 import styles from "./price-workspace.module.css";
 import controls from "./price-list-controls.module.css";
 import { DeviceNavigationRow, navigationPanelId } from "./device-navigation";
+import { WorkspaceListHeading } from "./workspace-list-heading";
 import { WorkspaceDetails } from "./workspace-details";
 import navigationStyles from "./device-navigation.module.css";
+
+type RankedRule = RuleView & { recentFrequency?: number };
 
 type RepairProduct = {
   id: string;
@@ -32,7 +36,7 @@ export function PriceList({
   rules,
   repairProducts,
 }: {
-  rules: RuleView[];
+  rules: RankedRule[];
   repairProducts: RepairProduct[];
 }) {
   const it = useMessages();
@@ -69,7 +73,7 @@ export function PriceList({
       category.models.flatMap((model) => model.rules),
     ),
   );
-  const visible = searching
+  const visibleMatches = searching
     ? matches
     : matches.filter(
         (rule) =>
@@ -79,6 +83,9 @@ export function PriceList({
           (path.length < 3 ||
             rule.model.trim().toLowerCase() === path[2].trim().toLowerCase()),
       );
+  const visible = visibleMatches.sort((a, b) =>
+    compareListing({ ...a, name: a.project }, { ...b, name: b.project }),
+  );
   const visibleIds = visible.map((rule) => rule.id);
   const selectedIds = selected.filter((id) => visibleIds.includes(id));
   const busy = pending || optionBusy;
@@ -104,7 +111,7 @@ export function PriceList({
         .map((value, index) =>
           index === 1 ? categoryLabel(value) : value || it.generic,
         )
-        .join(" / ") || it.priceWorkspace.all;
+        .join(" / ") || undefined;
 
   function select(rule: RuleView) {
     setSelectedId(rule.id);
@@ -131,7 +138,7 @@ export function PriceList({
       focusWithoutScrolling(
         trigger?.isConnected && !trigger.closest("[inert]")
           ? trigger
-          : document.querySelector<HTMLElement>(".price-list-heading"),
+          : document.getElementById("price-list-title"),
       );
   }
   function toggleProject(rule: RuleView, button: HTMLButtonElement | null) {
@@ -454,13 +461,15 @@ export function PriceList({
           onRequestClose={() => request(() => close(true))}
           list={
             <div className={styles.list} ref={list}>
-              <p className={styles.breadcrumb}>{scopeLabel}</p>
-              <div className={styles.listHeading}>
-                <h2 className="price-list-heading" tabIndex={-1}>
-                  {it.priceWorkspace.projects}
-                </h2>
-                <span>{visible.length}</span>
-              </div>
+              <WorkspaceListHeading
+                id="price-list-title"
+                title={it.priceWorkspace.projects}
+                count={it.workspaceList.projectsCount.replace(
+                  "{count}",
+                  String(visible.length),
+                )}
+                scope={scopeLabel}
+              />
               {visible.length ? (
                 <table className={`${styles.table} rule-list`}>
                   <thead>

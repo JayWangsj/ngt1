@@ -1,5 +1,8 @@
 import type { it } from "./it";
 export const zh: typeof it = {
+  valuableCustomer: "优质",
+  valuableCustomerCondition: "历史有效消费至少 3 次，累计净实收至少 €300",
+  valuableCustomerCount: "有效消费",
   backToOrders: "返回服务单列表",
   formProgress: "填写进度",
   stepEmpty: "未开始",
@@ -352,6 +355,14 @@ export const zh: typeof it = {
     replacement: "新型号",
     duplicate: "同品牌、同类型下已存在这个型号。",
   },
+  workspaceList: {
+    partsTitle: "配件列表",
+    productsTitle: "商品列表",
+    partsCount: "{count} 件配件",
+    productsCount: "{count} 件商品",
+    customersCount: "共 {count} 位客户",
+    projectsCount: "{count} 项",
+  },
   customerWorkspace: {
     allCustomers: "全部客户",
     otherInitial: "其他",
@@ -528,6 +539,8 @@ export const zh: typeof it = {
   updateLoginOpening: "正在打开 GitHub 授权页面…",
   updateLoginWaiting: "请在 GitHub 页面完成授权，系统会自动确认结果。",
   updateLoginSuccess: "GitHub 授权成功，已确认可访问私有仓库。",
+  updateAuthConnectionFailed: "无法连接授权服务，请检查连接后重试。",
+  updateRecheckStatus: "重新检查状态",
   updateLoginFailed: "GitHub 授权失败。",
   updateLoginTimeout: "GitHub 授权等待超时，请重新授权。",
   updateLoginFallback: "如果浏览器没有自动打开，请使用以下授权入口：",

@@ -9,7 +9,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -176,3 +176,62 @@ test("startup accepts equivalent Windows paths with different letter case", asyn
     standaloneRoot: path.join(fixture.root, ".next/standalone"),
   });
 });
+
+for (const mode of ["shutdown", "exit-zero", "exit-error"]) {
+  test(
+    "packaged wrapper releases an open control pipe after " + mode,
+    async (t) => {
+      const fixture = await makeFixture(t);
+      const scripts = path.join(fixture.root, "scripts");
+      await mkdir(scripts);
+      for (const name of [
+        "start.mjs",
+        "next-shutdown-bridge.cjs",
+        "verify-windows-studio-static-assets.mjs",
+      ])
+        await copyFile(
+          new URL("../../scripts/" + name, import.meta.url),
+          path.join(scripts, name),
+        );
+      await writeFile(
+        path.join(fixture.root, ".next/standalone/server.js"),
+        'const nextConfig = {"distDir":".next"}\n\nprocess.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(nextConfig);\n' +
+          (mode === "shutdown"
+            ? 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);'
+            : "setTimeout(() => process.exit(" +
+              (mode === "exit-error" ? 7 : 0) +
+              "), 100);") +
+          '\nconsole.log("fixture-ready");',
+      );
+      const child = spawn(process.execPath, [path.join(scripts, "start.mjs")], {
+        cwd: fixture.root,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          NGT_STUDIO_ROOT: fixture.root,
+          NGT_ENV_FILE: path.join(fixture.root, "missing.env"),
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const result = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          child.kill();
+          resolve("timeout");
+        }, 3000);
+        child.once("error", (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+        child.once("close", (code) => {
+          clearTimeout(timeout);
+          resolve(code);
+        });
+        child.stdout.on("data", (bytes) => {
+          if (mode === "shutdown" && bytes.toString().includes("fixture-ready"))
+            child.stdin.write("shutdown\nshutdown\n");
+        });
+      });
+      assert.equal(result, mode === "exit-error" ? 7 : 0);
+    },
+  );
+}

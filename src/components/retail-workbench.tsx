@@ -20,6 +20,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { compareListing } from "@/lib/listing-order";
 import type { SaleSummaryRow } from "@/lib/retail-history";
 import { createRetailSaleAction } from "@/app/actions";
 import {
@@ -54,12 +55,14 @@ type RetailProduct = {
   stockQuantity: number;
   unlimitedStock: boolean;
   favorite: boolean;
+  recentFrequency: number;
 };
 type RetailQuickService = {
   id: string;
   name: string;
   notes: string;
   defaultPrice: number;
+  recentFrequency: number;
 };
 const quickServiceFilter = "__quick_services__";
 
@@ -207,12 +210,25 @@ export function RetailWorkbench({
   const filteredServices = quickServices.filter((service) => {
     const normalized = query.trim().toLocaleLowerCase();
     return (
+      !favorites &&
       (!category || category === quickServiceFilter) &&
       (!normalized ||
         service.name.toLocaleLowerCase().includes(normalized) ||
         service.notes.toLocaleLowerCase().includes(normalized))
     );
   });
+  const cards = [
+    ...filtered.map((product) => ({ kind: "product" as const, item: product })),
+    ...filteredServices.map((service) => ({
+      kind: "service" as const,
+      item: service,
+    })),
+  ].sort((a, b) =>
+    compareListing(
+      { ...a.item, id: a.kind + ":" + a.item.id },
+      { ...b.item, id: b.kind + ":" + b.item.id },
+    ),
+  );
   const items = products
     .filter((product) => cart[product.id])
     .map((product) => ({ ...product, quantity: cart[product.id] }));
@@ -380,7 +396,33 @@ export function RetailWorkbench({
                   mode="retail"
                 />
               </div>
-              {filtered.map((product) => {
+              {cards.map((card) => {
+                if (card.kind === "service") {
+                  const service = card.item;
+                  return (
+                    <button
+                      className="retail-product-card retail-service-card"
+                      key={"service:" + service.id}
+                      onClick={() =>
+                        setServiceCart((current) => ({
+                          ...current,
+                          [service.id]: decimal(service.defaultPrice),
+                        }))
+                      }
+                    >
+                      <span
+                        className="retail-product-icon"
+                        data-category-icon="service"
+                      >
+                        <Wrench size={24} aria-hidden="true" />
+                      </span>
+                      <strong>{service.name}</strong>
+                      <small>{service.notes || it.quickService.title}</small>
+                      <b>{money(service.defaultPrice)}</b>
+                    </button>
+                  );
+                }
+                const product = card.item;
                 const unavailable =
                   !product.unlimitedStock && product.stockQuantity <= 0;
                 const { Icon, kind } = productCategoryIcon(
@@ -390,7 +432,7 @@ export function RetailWorkbench({
                 return (
                   <button
                     className="retail-product-card"
-                    key={product.id}
+                    key={"product:" + product.id}
                     disabled={unavailable}
                     onClick={() =>
                       setQuantity(product, (cart[product.id] ?? 0) + 1)
@@ -422,28 +464,6 @@ export function RetailWorkbench({
                   </button>
                 );
               })}
-              {filteredServices.map((service) => (
-                <button
-                  className="retail-product-card retail-service-card"
-                  key={service.id}
-                  onClick={() =>
-                    setServiceCart((current) => ({
-                      ...current,
-                      [service.id]: decimal(service.defaultPrice),
-                    }))
-                  }
-                >
-                  <span
-                    className="retail-product-icon"
-                    data-category-icon="service"
-                  >
-                    <Wrench size={24} aria-hidden="true" />
-                  </span>
-                  <strong>{service.name}</strong>
-                  <small>{service.notes || it.quickService.title}</small>
-                  <b>{money(service.defaultPrice)}</b>
-                </button>
-              ))}
             </div>
           </div>
         </section>

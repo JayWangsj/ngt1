@@ -1,5 +1,9 @@
 // Italian interface dictionary.
 export const it = {
+  valuableCustomer: "Cliente di valore",
+  valuableCustomerCondition:
+    "Almeno 3 acquisti validi e almeno 300 € di incasso netto complessivo",
+  valuableCustomerCount: "Acquisti validi",
   backToOrders: "Torna alle schede di servizio",
   formProgress: "Avanzamento compilazione",
   stepEmpty: "Non iniziato",
@@ -450,6 +454,14 @@ export const it = {
     replacement: "Nuovo nome",
     duplicate: "Questo modello esiste già per la stessa marca e tipologia.",
   },
+  workspaceList: {
+    partsTitle: "Elenco ricambi",
+    productsTitle: "Elenco prodotti",
+    partsCount: "{count} ricambi",
+    productsCount: "{count} prodotti",
+    customersCount: "Totale: {count} clienti",
+    projectsCount: "{count} interventi",
+  },
   customerWorkspace: {
     allCustomers: "Tutti i clienti",
     otherInitial: "Altri",
@@ -636,6 +648,9 @@ export const it = {
     "Completa l'autorizzazione su GitHub; il risultato verrà verificato automaticamente.",
   updateLoginSuccess:
     "GitHub autorizzato. L'accesso al repository privato è stato verificato.",
+  updateAuthConnectionFailed:
+    "Impossibile contattare il servizio di autorizzazione. Controlla la connessione e riprova.",
+  updateRecheckStatus: "Ricontrolla stato",
   updateLoginFailed: "Autorizzazione GitHub non riuscita.",
   updateLoginTimeout: "Tempo scaduto per l'autorizzazione GitHub. Riprova.",
   updateLoginFallback:

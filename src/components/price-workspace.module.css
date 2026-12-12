@@ -21,26 +21,6 @@
 .list {
   min-width: 0;
 }
-.breadcrumb {
-  color: var(--muted);
-  font-size: 12px;
-  margin: 0 0 12px;
-  overflow-wrap: anywhere;
-}
-.listHeading {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-}
-.listHeading h2 {
-  font-size: 16px;
-  margin: 0;
-}
-.listHeading > span {
-  font-size: 12px;
-  color: var(--muted);
-}
 .table {
   width: 100%;
   table-layout: fixed;

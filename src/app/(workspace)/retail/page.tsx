@@ -1,3 +1,4 @@
+import { getCatalogFrequencies } from "@/lib/listing-metrics";
 import { db } from "@/lib/db";
 import { cents, romeDay } from "@/lib/domain";
 import { getMessages } from "@/lib/i18n-server";
@@ -16,7 +17,13 @@ export default async function RetailPage({
   const initialQuery = retailHistoryParameters(
     new URLSearchParams({ period: query.period ?? "" }),
   );
-  const [products, categories, quickServices] = await Promise.all([
+  const [
+    products,
+    categories,
+    quickServices,
+    productFrequency,
+    serviceFrequency,
+  ] = await Promise.all([
     db.product.findMany({
       where: { enabled: true, usage: "RETAIL" },
       orderBy: [{ favorite: "desc" }, { name: "asc" }],
@@ -29,6 +36,8 @@ export default async function RetailPage({
       where: { enabled: true },
       orderBy: { name: "asc" },
     }),
+    getCatalogFrequencies("product"),
+    getCatalogFrequencies("service"),
   ]);
   const today = romeDay();
   return (
@@ -54,10 +63,12 @@ export default async function RetailPage({
         stockQuantity: product.stockQuantity,
         unlimitedStock: product.unlimitedStock,
         favorite: product.favorite,
+        recentFrequency: productFrequency.get(product.id) ?? 0,
       }))}
       quickServices={quickServices.map((service) => ({
         id: service.id,
         name: service.name,
+        recentFrequency: serviceFrequency.get(service.id) ?? 0,
         notes: service.notes,
         defaultPrice: cents(service.defaultPrice),
       }))}

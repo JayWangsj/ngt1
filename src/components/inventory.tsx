@@ -47,6 +47,7 @@ import {
   type ProductCompatibilityDraft,
 } from "./forms";
 import inventoryMovementsStyles from "./inventory-movements.module.css";
+import { WorkspaceListHeading } from "./workspace-list-heading";
 import inventoryStyles from "./inventory.module.css";
 import compatibilityDeviceListStyles from "./compatibility-device-list.module.css";
 import quickServicePickerContentStyles from "./quick-service-picker-content.module.css";
@@ -997,7 +998,6 @@ export function InventoryWorkspace({
   const visible = products;
   const compatibilities = meta?.navigation ?? [];
   const categories = uniqueValues(meta?.categories ?? []);
-  const normalized = query.trim().toLocaleLowerCase();
   const pageCount = displayData?.pageCount ?? 1;
   const currentPage = displayData?.page ?? page;
   const detailOpen = !batchMode && Boolean(selectedId && selectedSource);
@@ -1006,6 +1006,21 @@ export function InventoryWorkspace({
   const deviceTypeLabel = (category: string) =>
     deviceCategories[category as Category]?.[locale === "zh" ? 1 : 0] ??
     category;
+  const displayedFilter = new URLSearchParams(
+    displayData ? result.key : requestKey,
+  );
+  const scopeLabel = displayedFilter.get("query")?.trim()
+    ? it.inventory.searchResults
+    : [
+        displayedFilter.get("unassigned") === "true"
+          ? it.inventory.unassigned
+          : displayedFilter.get("brand"),
+        deviceTypeLabel(displayedFilter.get("deviceType") ?? ""),
+        displayedFilter.get("model"),
+        displayedFilter.get("category"),
+      ]
+        .filter(Boolean)
+        .join(" / ") || undefined;
   const statusLabel = (value: ReturnType<typeof inventoryStatus>) =>
     value === "IN_STOCK"
       ? it.inventory.inStock
@@ -1049,7 +1064,7 @@ export function InventoryWorkspace({
           focusWithoutScrolling(
             detailTrigger?.isConnected && !detailTrigger.closest("[inert]")
               ? detailTrigger
-              : document.querySelector<HTMLElement>(".inventory-breadcrumb"),
+              : document.getElementById("inventory-list-title"),
           );
       }
       setDrafts({});
@@ -1446,28 +1461,23 @@ export function InventoryWorkspace({
               data-inventory-list
               aria-busy={loading}
             >
-              <p
-                className={`${inventoryStyles.breadcrumb} inventory-breadcrumb`}
-                tabIndex={-1}
-              >
-                {normalized
-                  ? it.inventory.searchResults
-                  : [
-                      usage === "REPAIR"
-                        ? it.inventory.repairParts
-                        : it.inventory.retailProducts,
-                      unassigned ? it.inventory.unassigned : deviceFilter.brand,
-                      deviceTypeLabel(deviceFilter.category),
-                      deviceFilter.model,
-                    ]
-                      .filter(Boolean)
-                      .join(" / ")}
-              </p>
-              {loading && (
-                <p className={inventoryStyles.loadingIndicator} role="status">
-                  {it.loading}
-                </p>
-              )}
+              <WorkspaceListHeading
+                id="inventory-list-title"
+                title={
+                  usage === "REPAIR"
+                    ? it.workspaceList.partsTitle
+                    : it.workspaceList.productsTitle
+                }
+                count={
+                  displayData
+                    ? (usage === "REPAIR"
+                        ? it.workspaceList.partsCount
+                        : it.workspaceList.productsCount
+                      ).replace("{count}", String(displayData.total))
+                    : undefined
+                }
+                scope={scopeLabel}
+              />
               <div
                 ref={listBody}
                 style={{

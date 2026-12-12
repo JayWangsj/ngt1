@@ -1324,7 +1324,6 @@ export function ItemsEditor({
   const [projectRemoveSuppressed, setProjectRemoveSuppressed] = useState(false);
   const [newProject, setNewProject] = useState("");
   const [newProjectPrice, setNewProjectPrice] = useState("");
-  const [newProjectPart, setNewProjectPart] = useState("");
   const priceInputs = useRef<Record<number, HTMLInputElement | null>>({});
   useEffect(() => {
     const index = Object.entries(editingPrices).find(
@@ -2458,7 +2457,6 @@ export function ItemsEditor({
                             setEditingPickerProject(choice.project);
                             setNewProject(custom.project);
                             setNewProjectPrice(custom.final);
-                            setNewProjectPart(custom.requiredProductId ?? "");
                             setChoosingProjects(false);
                             setCreatingProject(true);
                           }}
@@ -2498,7 +2496,6 @@ export function ItemsEditor({
               onClick={() => {
                 setNewProject("");
                 setNewProjectPrice("");
-                setNewProjectPart("");
                 setEditingPickerProject("");
                 setChoosingProjects(false);
                 setCreatingProject(true);
@@ -2560,26 +2557,6 @@ export function ItemsEditor({
                 }
               />
             </Field>
-            <Field label={`${it.requiredPart} (${it.optional})`}>
-              <SearchableCombobox
-                value={newProjectPart}
-                onChange={setNewProjectPart}
-                ariaLabel={it.requiredPart}
-                placeholder={it.noRequiredPart}
-                searchPlaceholder={it.searchInventoryPart}
-                emptyText={it.noMatches}
-                clearable
-                groups={[
-                  {
-                    options: compatibleProducts(newProject).map((product) => ({
-                      value: product.id,
-                      label: product.name,
-                      secondary: product.category,
-                    })),
-                  },
-                ]}
-              />
-            </Field>
             {newProjectExists && (
               <p className="field-error">{it.repairProjectExists}</p>
             )}
@@ -2610,7 +2587,12 @@ export function ItemsEditor({
                     discount: "0",
                     discountVisible: false,
                     saveRule: true,
-                    requiredProductId: newProjectPart,
+                    requiredProductId:
+                      pickerCustomProjects.find(
+                        (entry) =>
+                          normalizedProject(entry.project) ===
+                          normalizedProject(editingPickerProject),
+                      )?.requiredProductId ?? "",
                     requiredQuantity: 1,
                     requiredProductRemoved: false,
                   };
@@ -2709,6 +2691,16 @@ export function ItemsEditor({
             onClose={() => setCreatingDraftPriceOptionIndex(null)}
           >
             <PriceRuleOptionForm
+              productCategories={productCategories}
+              compatibility={{
+                category: device.category,
+                brand: device.brand,
+                model: device.model,
+                project: items[creatingDraftPriceOptionIndex].project,
+              }}
+              onProductCreated={(product) =>
+                setCreatedProducts((current) => [...current, product])
+              }
               products={compatibleProducts(
                 items[creatingDraftPriceOptionIndex].project,
               ).map((product) => ({
@@ -5720,6 +5712,7 @@ function PriceRuleOptionForm({
   compatibility,
   draft,
   onSuccess,
+  onProductCreated,
 }: {
   rule?: RuleView;
   option?: PriceRuleOptionView;
@@ -5738,6 +5731,7 @@ function PriceRuleOptionForm({
     onSave: (value: DraftPriceOption) => void;
   };
   onSuccess?: () => void;
+  onProductCreated?: (product: CreatedProduct) => void;
 }) {
   const it = useMessages();
   const [createdProducts, setCreatedProducts] = useState<
@@ -5798,7 +5792,8 @@ function PriceRuleOptionForm({
   const [notes, setNotes] = useState(
     option?.notes ?? draft?.initial?.notes ?? "",
   );
-  const canCreateProduct = Boolean(rule);
+  const productCompatibility = compatibility ?? rule;
+  const canCreateProduct = Boolean(productCompatibility);
   const changeKey = JSON.stringify([
     productId,
     name,
@@ -5881,7 +5876,8 @@ function PriceRuleOptionForm({
               ? {
                   customLabel: it.repairPart,
                   onCustom: setCreatingProduct,
-                  creationControls: "no-match" as const,
+                  creationControls: "always" as const,
+                  allowCreateWithMatches: true,
                 }
               : {})}
           />
@@ -5957,7 +5953,7 @@ function PriceRuleOptionForm({
           </label>
         )}
       </ActionForm>
-      {rule && creatingProduct !== null && (
+      {productCompatibility && creatingProduct !== null && (
         <FormDialog
           title={it.newRepairPart}
           onClose={() => setCreatingProduct(null)}
@@ -5968,16 +5964,10 @@ function PriceRuleOptionForm({
             initialName={creatingProduct}
             initialUsage="REPAIR"
             quickRepair
-            initialCompatibility={
-              compatibility ?? {
-                category: rule.category,
-                brand: rule.brand,
-                model: rule.model,
-                project: rule.project,
-              }
-            }
+            initialCompatibility={productCompatibility}
             onClose={() => setCreatingProduct(null)}
             onCreated={(product) => {
+              onProductCreated?.(product);
               const created = {
                 id: product.id,
                 name: product.name,
