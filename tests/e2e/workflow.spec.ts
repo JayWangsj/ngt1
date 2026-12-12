@@ -1206,16 +1206,16 @@ test("uses part-specific prices without overwriting a manual quote", async ({
     name: "Ricambio richiesto",
     exact: true,
   });
-  await expect(
-    newOption.getByRole("button", { name: "Ricambio", exact: true }),
-  ).toHaveCount(0);
-  const newPartName = `Ricambio opzione ${Date.now()}`;
-  await optionPartSearch.fill(newPartName);
   const addPart = newOption.getByRole("button", {
     name: "Ricambio",
     exact: true,
   });
   await expect(addPart).toBeVisible();
+  await expect(addPart).toBeDisabled();
+  const newPartName = `Ricambio opzione ${Date.now()}`;
+  await optionPartSearch.fill(newPartName);
+  await expect(addPart).toBeVisible();
+  await expect(addPart).toBeEnabled();
   const createControlLayout = await newOption
     .locator(".business-combobox-control")
     .evaluate((control) => {
@@ -2719,15 +2719,14 @@ test("manages one quick service for held service orders and retail checkout", as
   ).toBe(true);
   await chooseBusinessOption(page, "Marca", "Apple", newDeviceDialog);
   await chooseBusinessOption(page, "Modello", "iPhone 14", newDeviceDialog);
-  await newDeviceDialog
-    .getByLabel("IMEI (facoltativo)", { exact: true })
-    .fill("QUICK-SERVICE-TEST");
+  await expect(
+    newDeviceDialog.getByLabel("IMEI (facoltativo)", { exact: true }),
+  ).toHaveCount(0);
   await newDeviceDialog
     .getByRole("button", { name: "Salva", exact: true })
     .click();
   await expect(newDeviceDialog).toHaveCount(0);
   await expect(devicePicker).toBeVisible();
-  await expect(devicePicker).toContainText("QUICK-SERVICE-TEST");
   await expect(
     devicePicker
       .locator(".customer-device-row.is-selected")
