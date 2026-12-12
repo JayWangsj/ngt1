@@ -1,4 +1,27 @@
 import { expect, test } from "./fixtures";
+import { randomInt, randomUUID } from "node:crypto";
+import { db } from "../../src/lib/db";
+
+let customer: { id: string; name: string } | undefined;
+test.beforeEach(async () => {
+  if (!new URL(process.env.DATABASE_URL || "").pathname.endsWith("_test"))
+    throw new Error(
+      "Database recovery E2E requires a dedicated *_test database.",
+    );
+  customer = await db.customer.create({
+    data: {
+      name: `Recovery ${randomUUID()}`,
+      phone: `+39${Date.now()}${randomInt(100, 999)}`,
+    },
+  });
+});
+test.afterEach(async () => {
+  if (customer) await db.customer.delete({ where: { id: customer.id } });
+  customer = undefined;
+});
+test.afterAll(async () => {
+  await db.$disconnect();
+});
 
 for (const width of [1600, 1280]) {
   test(`connection recovery preserves the customer draft and blocks submission without replay at ${width}px`, async ({
@@ -31,9 +54,7 @@ for (const width of [1600, 1280]) {
       .locator(".sidebar")
       .evaluate((element) => element.getBoundingClientRect().width);
     expect(sidebarWidth).toBeLessThan(400);
-    await page
-      .getByRole("link", { name: "Cliente Playwright", exact: true })
-      .click();
+    await page.getByRole("link", { name: customer!.name, exact: true }).click();
     const detail = page.locator(".customer-detail");
     const name = detail.locator('input[name="name"]');
     await name.fill("Bozza da conservare");
