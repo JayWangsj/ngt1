@@ -166,23 +166,30 @@ pub fn save(root: &Path, id: &str) -> Result<String, String> {
 #[cfg(windows)]
 pub fn reveal(name: &str) -> Result<String, String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let directory = crate::memory_sample::documents_path()?.join("NGTManager/diagnostics");
-    report_path(&directory, name)?;
-    let directory: Vec<u16> = directory.as_os_str().encode_wide().chain(Some(0)).collect();
-    let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            operation.as_ptr(),
-            directory.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
+    use windows_sys::Win32::{
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+        UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
     };
-    if result as isize <= 32 {
-        return Err("REPORT_REVEAL_FAILED".into());
+    let directory = crate::memory_sample::documents_path()?.join("NGTManager/diagnostics");
+    let report = report_path(&directory, name)?;
+    let path: Vec<u16> = report.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        if initialized < 0 {
+            return Err("REPORT_REVEAL_FAILED".into());
+        }
+        let item = ILCreateFromPathW(path.as_ptr());
+        let result = if item.is_null() {
+            -1
+        } else {
+            let result = SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
+            ILFree(item);
+            result
+        };
+        CoUninitialize();
+        if result < 0 {
+            return Err("REPORT_REVEAL_FAILED".into());
+        }
     }
     Ok("Report folder opened.".into())
 }
