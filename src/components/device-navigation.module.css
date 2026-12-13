@@ -43,6 +43,9 @@
   font-weight: 500;
   box-shadow: inset 2px 0 #e0ac00;
 }
+.button:global(.nav-item).active:hover {
+  background: #fff8d9;
+}
 .button:hover,
 .chevron:hover {
   background: #fff8d9;
