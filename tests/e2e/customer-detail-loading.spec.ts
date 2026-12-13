@@ -7,7 +7,7 @@ for (const [width, reducedMotion] of [
   [1600, "reduce"],
   [1024, "reduce"],
 ] as const) {
-  test(`customer detail keeps form nodes and footer stable while loading at ${width}px (${reducedMotion})`, async ({
+  test(`customer detail keeps loading neutral and footer stable at ${width}px (${reducedMotion})`, async ({
     page,
   }) => {
     await seedTestDatabase();
@@ -41,6 +41,15 @@ for (const [width, reducedMotion] of [
       const input = detail.locator("input[name=name]");
       await expect(input).toHaveCount(0);
       await expect(detail.getByRole("status")).toContainText("Caricamento");
+      expect(
+        await detail.getByRole("status").evaluate((element) => {
+          const placeholder = getComputedStyle(element, "::after");
+          return {
+            content: placeholder.content,
+            background: placeholder.backgroundImage,
+          };
+        }),
+      ).toEqual({ content: "none", background: "none" });
       await expect(page.locator(".customer-detail")).toHaveCSS(
         "transition-property",
         reducedMotion === "reduce" ? "none" : "transform",
