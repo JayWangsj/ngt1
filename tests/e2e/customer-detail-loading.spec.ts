@@ -2,12 +2,14 @@ import { seedTestDatabase } from "../../scripts/seed-test";
 import { db } from "../../src/lib/db";
 import { expect, test } from "./fixtures";
 
+test.use({ deviceScaleFactor: 1.5 });
+
 for (const [width, reducedMotion] of [
   [1600, "no-preference"],
   [1600, "reduce"],
   [1024, "reduce"],
 ] as const) {
-  test(`customer detail keeps loading neutral and footer stable at ${width}px (${reducedMotion})`, async ({
+  test(`customer detail opens with ready data and switches atomically at ${width}px (${reducedMotion})`, async ({
     page,
   }) => {
     await seedTestDatabase();
@@ -31,6 +33,7 @@ for (const [width, reducedMotion] of [
     });
     await page.goto("/customers");
     const detail = page.locator("[data-customer-detail]");
+    let displayed = "";
     for (const customer of [
       "Cliente Playwright",
       "Seconda cliente",
@@ -39,36 +42,32 @@ for (const [width, reducedMotion] of [
       await page.getByRole("link", { name: customer, exact: true }).click();
       await expect(detail).toHaveAttribute("aria-busy", "true");
       const input = detail.locator("input[name=name]");
-      await expect(input).toHaveCount(0);
-      await expect(detail.getByRole("status")).toContainText("Caricamento");
-      expect(
-        await detail.getByRole("status").evaluate((element) => {
-          const placeholder = getComputedStyle(element, "::after");
-          return {
-            content: placeholder.content,
-            background: placeholder.backgroundImage,
-          };
-        }),
-      ).toEqual({ content: "none", background: "none" });
-      await expect(page.locator(".customer-detail")).toHaveCSS(
-        "transition-property",
-        reducedMotion === "reduce" ? "none" : "transform",
-      );
+      if (displayed) {
+        await expect(detail).toBeVisible();
+        await expect(input).toHaveValue(displayed);
+        await expect(input.locator("xpath=ancestor::*[@inert]")).toHaveCount(1);
+      } else {
+        await expect(detail).not.toBeVisible();
+        await expect(input).toHaveCount(0);
+      }
+      await expect(detail.getByRole("status")).toHaveCount(0);
       const footer = detail.locator("footer");
-      const loadingBox = (await footer.boundingBox())!;
+      const loadingBox = displayed ? await footer.boundingBox() : null;
       release();
       await expect(input).toHaveValue(customer);
       await expect(input).toBeEditable();
       await expect(detail).toHaveAttribute("aria-busy", "false");
       const loadedBox = (await footer.boundingBox())!;
-      expect(Math.abs(loadedBox.y - loadingBox.y)).toBeLessThan(1);
+      if (loadingBox)
+        expect(Math.abs(loadedBox.y - loadingBox.y)).toBeLessThan(1);
       await expect(input.locator("xpath=ancestor::*[@inert]")).toHaveCount(0);
       if (width <= 1200 || customer === "Cliente Playwright") {
         await detail
           .getByRole("button", { name: "Chiudi", exact: true })
           .click();
         await expect(detail).not.toBeVisible();
-      }
+        displayed = "";
+      } else displayed = customer;
       hold();
     }
   });
@@ -78,40 +77,49 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
-test("customer detail retains its compositor layer after the opening slide", async ({
+test("customer controls keep their position and opacity after appearing at 150 percent scale", async ({
   page,
 }) => {
   await seedTestDatabase();
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/customers");
-  const cdp = await page.context().newCDPSession(page);
-  let layerNodes: number[] = [];
-  cdp.on("LayerTree.layerTreeDidChange", ({ layers }) => {
-    layerNodes = (layers ?? []).map(
-      (layer: { backendNodeId?: number }) => layer.backendNodeId ?? 0,
-    );
+  const samples = page.evaluate(async () => {
+    const frames: { x: number; y: number; opacity: string[] }[] = [];
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+      const input = document.querySelector(
+        '[data-workspace-content][data-open="true"] input[name="name"]',
+      );
+      if (!input) continue;
+      const rect = input.getBoundingClientRect();
+      const opacity: string[] = [];
+      for (
+        let element: Element | null = input;
+        element;
+        element = element.parentElement
+      )
+        opacity.push(getComputedStyle(element).opacity);
+      frames.push({ x: rect.x, y: rect.y, opacity });
+    }
+    return frames;
   });
-  await cdp.send("LayerTree.enable");
-  const { root } = await cdp.send("DOM.getDocument");
-  const { nodeId } = await cdp.send("DOM.querySelector", {
-    nodeId: root.nodeId,
-    selector: ".customer-detail",
-  });
-  const { node } = await cdp.send("DOM.describeNode", { nodeId });
   await page
     .getByRole("link", { name: "Cliente Playwright", exact: true })
     .click();
   await expect(
     page.locator('[data-customer-detail] input[name="name"]'),
   ).toHaveValue("Cliente Playwright");
-  await expect(page.locator(".customer-detail")).toHaveCSS("transform", "none");
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  expect(layerNodes).toContain(node.backendNodeId);
-  await cdp.detach();
+  const frames = await samples;
+  expect(frames.length).toBeGreaterThan(2);
+  for (const axis of ["x", "y"] as const)
+    expect(
+      Math.max(...frames.map((frame) => frame[axis])) -
+        Math.min(...frames.map((frame) => frame[axis])),
+    ).toBeLessThan(1);
+  expect(
+    frames.every((frame) => frame.opacity.every((value) => value === "1")),
+  ).toBe(true);
 });

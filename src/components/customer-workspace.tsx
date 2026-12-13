@@ -133,6 +133,7 @@ export function useCustomerWorkspace(
         setRecord(data);
         setDraft((current) =>
           !previousRecord ||
+          previousRecord.id !== data.id ||
           !current ||
           JSON.stringify(current) ===
             JSON.stringify(customerDraft(previousRecord))
@@ -146,7 +147,7 @@ export function useCustomerWorkspace(
           !controller.signal.aborted &&
           identity === requestSequence.current
         ) {
-          if (!previousRecord) {
+          if (!previousRecord || previousRecord.id !== selectedId) {
             setRecord(null);
             setDraft(null);
           }
@@ -185,8 +186,10 @@ export function useCustomerWorkspace(
     ++requestSequence.current;
     cancelAnimationFrame(focusFrame.current);
     setSelectedId(id);
-    setRecord(null);
-    setDraft({ name: "", phone: "", additionalPhones: [] });
+    if (!open) {
+      setRecord(null);
+      setDraft(null);
+    } else if (record) setDraft(customerDraft(record));
     setError("");
     setLoading(true);
     setTrigger(nextTrigger);
@@ -288,11 +291,7 @@ export function useCustomerWorkspace(
             )}
           </p>
         )}
-        {loading ? (
-          <div className={styles.skeleton} role="status">
-            {it.loading}
-          </div>
-        ) : record && draft ? (
+        {record && draft ? (
           <>
             <form
               id="customer-base-form"
@@ -498,6 +497,7 @@ export function useCustomerWorkspace(
   return {
     selectedId,
     open,
+    visible: open && Boolean(record || error),
     busy,
     request,
     close,

@@ -15,6 +15,7 @@
   min-width: 0;
 }
 .workspace {
+  --motion-slow: 0ms;
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
   gap: 18px;
@@ -160,16 +161,6 @@
 .fields input {
   width: 100%;
   min-width: 0;
-}
-.skeleton {
-  min-height: 340px;
-  padding-top: 20px;
-  color: var(--muted);
-}
-:global(dialog:has(> [data-customer-detail])) {
-  transition-property: transform;
-  /* Keep controls on the same paint layer when the slide finishes. */
-  will-change: transform;
 }
 .phoneRow {
   display: flex;
