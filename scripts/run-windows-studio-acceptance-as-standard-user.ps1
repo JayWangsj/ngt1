@@ -252,8 +252,14 @@ if ($Child) {
   $childExitCode = 0
   try {
     if ($Acceptance -eq "installer") {
-      & node --import tsx --test (Join-Path $env:GITHUB_WORKSPACE "tests\release\database-recovery.integration.node-test.mjs")
-      if ($LASTEXITCODE -ne 0) { throw "The isolated standard-user database recovery regression failed." }
+      $integrationOutput = @(
+        & node --import tsx --test (Join-Path $env:GITHUB_WORKSPACE "tests\release\database-recovery.integration.node-test.mjs") 2>&1
+      )
+      $integrationExitCode = [int]$LASTEXITCODE
+      foreach ($line in $integrationOutput) { Write-Output ([string]$line) }
+      if ($integrationExitCode -ne 0) {
+        throw "The isolated standard-user database recovery regression failed with exit code $integrationExitCode."
+      }
     }
     $global:LASTEXITCODE = 0
     & $request.scriptPath @arguments
