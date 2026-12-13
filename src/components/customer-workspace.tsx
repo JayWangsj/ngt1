@@ -288,7 +288,11 @@ export function useCustomerWorkspace(
             )}
           </p>
         )}
-        {draft && (
+        {loading ? (
+          <div className={styles.skeleton} role="status">
+            {it.loading}
+          </div>
+        ) : record && draft ? (
           <>
             <form
               id="customer-base-form"
@@ -302,7 +306,6 @@ export function useCustomerWorkspace(
                 <input
                   name="name"
                   value={draft.name}
-                  readOnly={loading}
                   required
                   maxLength={120}
                   onChange={(event) =>
@@ -314,7 +317,6 @@ export function useCustomerWorkspace(
                 <input
                   name="phone"
                   value={draft.phone}
-                  readOnly={loading}
                   required
                   maxLength={30}
                   onChange={(event) =>
@@ -327,7 +329,6 @@ export function useCustomerWorkspace(
                   <Field label={`${it.phone} ${index + 2}`}>
                     <input
                       value={phone}
-                      readOnly={loading}
                       required
                       maxLength={30}
                       onChange={(event) =>
@@ -374,14 +375,10 @@ export function useCustomerWorkspace(
               <div className={styles.sectionHeading}>
                 <h3>
                   {it.customerWorkspace.devicesTitle}{" "}
-                  <small>{record?.devices.length ?? ""}</small>
+                  <small>{record.devices.length}</small>
                 </h3>
               </div>
-              {loading ? (
-                <p className="empty" role="status">
-                  {it.loading}
-                </p>
-              ) : record?.devices.length ? (
+              {record.devices.length ? (
                 record.devices.map((device) => (
                   <CustomerDeviceCard
                     key={device.id}
@@ -410,19 +407,17 @@ export function useCustomerWorkspace(
               <div className={styles.sectionHeading}>
                 <h3>
                   {it.customerWorkspace.historyTitle}{" "}
-                  <small>{record?.orderCount ?? ""}</small>
+                  <small>{record.orderCount}</small>
                 </h3>
-                {record && (
-                  <Link
-                    className="dashboard-action-link"
-                    href={customerDetailUrl(record.id, query, initial, true)}
-                  >
-                    <span className="dashboard-link-label">{it.viewAll}</span>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </Link>
-                )}
+                <Link
+                  className="dashboard-action-link"
+                  href={customerDetailUrl(record.id, query, initial, true)}
+                >
+                  <span className="dashboard-link-label">{it.viewAll}</span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </Link>
               </div>
-              {loading ? null : record?.orders.length ? (
+              {record.orders.length ? (
                 record.orders.map((order) => (
                   <Link
                     className={styles.order}
@@ -453,7 +448,7 @@ export function useCustomerWorkspace(
               )}
             </section>
           </>
-        )}
+        ) : null}
       </div>
       <footer className={styles.actions}>
         <Button variant="cancel" disabled={busy} onClick={() => close(true)}>

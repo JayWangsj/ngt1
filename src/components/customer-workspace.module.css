@@ -165,6 +165,26 @@
   background: var(--surface-raised);
   color: var(--ink);
 }
+.skeleton {
+  min-height: 340px;
+  padding-top: 20px;
+  color: var(--muted);
+}
+.skeleton::after {
+  content: "";
+  display: block;
+  height: 220px;
+  margin-top: 20px;
+  border-radius: 8px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--soft) 0 36px,
+    transparent 36px 56px
+  );
+}
+:global(dialog:has(> [data-customer-detail])) {
+  transition-property: transform;
+}
 .phoneRow {
   display: flex;
   gap: 8px;

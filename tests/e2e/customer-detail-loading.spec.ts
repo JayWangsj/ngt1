@@ -38,44 +38,19 @@ for (const [width, reducedMotion] of [
     ]) {
       await page.getByRole("link", { name: customer, exact: true }).click();
       await expect(detail).toHaveAttribute("aria-busy", "true");
-      await expect(page.locator(".customer-detail")).toHaveCSS(
-        "transform",
-        "none",
-      );
       const input = detail.locator("input[name=name]");
-      await expect(input).toBeVisible();
-      await expect(input).toHaveValue("");
-      await expect(input).not.toBeEditable();
-      await expect(input).toHaveJSProperty("disabled", false);
-      await expect(input.locator("xpath=ancestor::*[@inert]")).toHaveCount(1);
-      await input.evaluate((element) => {
-        element.dataset.preserved = "true";
-      });
-      const appearance = await input.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return {
-          background: style.backgroundColor,
-          color: style.color,
-          border: style.borderColor,
-        };
-      });
+      await expect(input).toHaveCount(0);
+      await expect(detail.getByRole("status")).toContainText("Caricamento");
+      await expect(page.locator(".customer-detail")).toHaveCSS(
+        "transition-property",
+        reducedMotion === "reduce" ? "none" : "transform",
+      );
       const footer = detail.locator("footer");
       const loadingBox = (await footer.boundingBox())!;
       release();
       await expect(input).toHaveValue(customer);
       await expect(input).toBeEditable();
       await expect(detail).toHaveAttribute("aria-busy", "false");
-      await expect(input).toHaveAttribute("data-preserved", "true");
-      expect(
-        await input.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return {
-            background: style.backgroundColor,
-            color: style.color,
-            border: style.borderColor,
-          };
-        }),
-      ).toEqual(appearance);
       const loadedBox = (await footer.boundingBox())!;
       expect(Math.abs(loadedBox.y - loadingBox.y)).toBeLessThan(1);
       await expect(input.locator("xpath=ancestor::*[@inert]")).toHaveCount(0);
