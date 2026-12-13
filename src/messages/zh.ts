@@ -1,5 +1,11 @@
 import type { it } from "./it";
 export const zh: typeof it = {
+  databaseReconnecting:
+    "数据库连接中断，正在重新连接；已输入的内容保留在当前页面。",
+  databaseRecovering: "正在恢复服务，请等待恢复完成后再提交操作。",
+  databaseNeedsAttention: "自动恢复暂不可用，请导出诊断报告，核对问题后再试。",
+  databaseUncertainWrite:
+    "如果刚才的提交被中断，请先核对保存结果再提交：操作可能已经记入系统。",
   valuableCustomer: "优质",
   valuableCustomerCondition: "历史有效消费至少 3 次，累计净实收至少 €300",
   valuableCustomerCount: "有效消费",

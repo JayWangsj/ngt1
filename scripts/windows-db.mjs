@@ -14,6 +14,7 @@ import { dirname, resolve, join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { resolvePostgresRuntime } from "./postgres-runtime.mjs";
+import { startDatabaseHealth } from "./database-health.mjs";
 
 const scriptStarted = performance.now();
 const workspace = resolve(process.env.NGT_RUNTIME_STATE ?? ".local");
@@ -22,6 +23,7 @@ let dataDir;
 let stopping = false;
 let shutdownFromManager = false;
 let postgresProcess;
+let stopHealth = () => {};
 let controlInput = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
@@ -33,12 +35,14 @@ process.stdin.on("data", (chunk) => {
   if (command !== "shutdown" || stopping) return;
   shutdownFromManager = true;
   stopping = true;
+  stopHealth();
   void unlink(readyFile).catch(() => {});
   if (!postgresProcess) process.exit(0);
 });
 async function stopFromSignal() {
   if (stopping) return;
   stopping = true;
+  stopHealth();
   await unlink(readyFile).catch(() => {});
   if (!postgresProcess) process.exit(0);
   try {
@@ -362,9 +366,12 @@ let postgresError = "";
 let postgresErrorBytes = 0;
 let postgresErrorCapturedBytes = 0;
 postgres.stderr.on("data", (chunk) => {
-  const remaining = Math.max(0, MAX_CAPTURE_BYTES - postgresErrorCapturedBytes);
-  postgresError += chunk.subarray(0, remaining).toString("utf8");
-  postgresErrorCapturedBytes += Math.min(chunk.length, remaining);
+  // The manager rotates and bounds this stream; retain the tail locally too.
+  process.stderr.write(chunk);
+  postgresError = Buffer.from(postgresError + chunk.toString("utf8"))
+    .subarray(-MAX_CAPTURE_BYTES)
+    .toString("utf8");
+  postgresErrorCapturedBytes = Buffer.byteLength(postgresError);
   postgresErrorBytes += chunk.length;
 });
 postgres.on("exit", (code, signal) => {
@@ -520,3 +527,13 @@ emitDiagnostic("database.startup.ready", "connection-check", "none", {
   elapsedMs: Math.round(performance.now() - readinessStarted),
 });
 console.log(`Business PostgreSQL ready on 127.0.0.1:${databasePort}.`);
+if (managerManaged) {
+  stopHealth = startDatabaseHealth({
+    Client,
+    connectionString: `${connection}ngt`,
+    directory: workspace,
+    runId: process.env.NGT_RUNTIME_RUN_ID,
+    report: emitDiagnostic,
+    stopping: () => stopping,
+  });
+}

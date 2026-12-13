@@ -3566,6 +3566,9 @@ unsafe extern "system" fn session_end_window_proc(
                 let exit =
                     runtime_ui_text("退出 NGTManager", "Esci da NGTManager", "Exit NGTManager");
                 AppendMenuW(menu, MF_STRING, 1, open.as_ptr());
+                let diagnostics =
+                    runtime_ui_text("导出诊断报告", "Esporta diagnostica", "Export diagnostics");
+                AppendMenuW(menu, MF_STRING, 3, diagnostics.as_ptr());
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 AppendMenuW(menu, MF_STRING, 2, exit.as_ptr());
                 let mut point: POINT = std::mem::zeroed();
@@ -3582,6 +3585,11 @@ unsafe extern "system" fn session_end_window_proc(
                 ) {
                     1 => {
                         PostMessageW(window, RUNTIME_UI_OPEN_MESSAGE, 0, 0);
+                    }
+                    3 => {
+                        let _ = thread::Builder::new()
+                            .name("ngt-native-diagnostics".into())
+                            .spawn(export_native_diagnostics);
                     }
                     2 => {
                         TRAY_EXIT_REQUESTED.store(true, Ordering::SeqCst);
@@ -4840,6 +4848,34 @@ fn report_unconfirmed_previous_run(root: &Path) {
 
 #[cfg(windows)]
 fn configure_runtime_command(command: &mut Command, release: &Path, root: &Path, temp: &Path) {
+    for key in [
+        "DATABASE_URL",
+        "DIRECT_URL",
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGSERVICE",
+        "PGSERVICEFILE",
+        "PGSSLMODE",
+        "PGSSLROOTCERT",
+        "PGSSLCERT",
+        "PGSSLKEY",
+        "PGCONNECT_TIMEOUT",
+        "PGOPTIONS",
+        "PGAPPNAME",
+        "PGTARGETSESSIONATTRS",
+    ] {
+        command.env_remove(key);
+    }
+    if let Ok(bytes) = fs::read(root.join("state/runtime/run-state.json")) {
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some(id) = value["runId"].as_str() {
+                command.env("NGT_RUNTIME_RUN_ID", id);
+            }
+        }
+    }
     command
         .current_dir(release)
         .env("NGT_STUDIO_ROOT", release)
@@ -4945,7 +4981,9 @@ fn start_database_until(
         ])
         .stdin(Stdio::piped());
     configure_runtime_command(&mut command, release, root, &temp);
-    command.env("NGT_DATABASE_MANAGED_READINESS", "1");
+    command
+        .env("NGT_DATABASE_MANAGED_READINESS", "1")
+        .env("NGT_RUNTIME_RUN_ID", &run_state.run_id);
     hide_console(&mut command);
     let mut database = match spawn_runtime_process_controlled(
         job,
@@ -8785,6 +8823,423 @@ fn start_supervised_runtime(
 }
 
 #[cfg(windows)]
+struct RuntimeHealthMonitor {
+    results: std::sync::mpsc::Receiver<crate::runtime_health::Observation>,
+    stopped: std::sync::Arc<AtomicBool>,
+}
+
+#[cfg(windows)]
+impl Drop for RuntimeHealthMonitor {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+fn export_native_diagnostics() {
+    use windows_sys::Win32::System::Com::CoCreateGuid;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONINFORMATION, MB_YESNO,
+    };
+    let result = (|| -> Result<serde_json::Value, String> {
+        let mut guid = windows_sys::core::GUID::from_u128(0);
+        if unsafe { CoCreateGuid(&mut guid) } < 0 {
+            return Err("DIAGNOSTIC_ID_UNAVAILABLE".into());
+        }
+        let id = format!(
+            "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            guid.data1,
+            guid.data2,
+            guid.data3,
+            guid.data4[0],
+            guid.data4[1],
+            guid.data4[2],
+            guid.data4[3],
+            guid.data4[4],
+            guid.data4[5],
+            guid.data4[6],
+            guid.data4[7]
+        );
+        serde_json::from_str(&crate::diagnostic_reports::save(&stable_root()?, &id)?)
+            .map_err(|e| e.to_string())
+    })();
+    let title = runtime_ui_text("诊断报告", "Diagnostica", "Diagnostics");
+    match result {
+        Ok(report) => {
+            let path = report["reportPath"].as_str().unwrap_or("");
+            let message = runtime_ui_text(
+                &format!("报告已保存：\n{path}\n\n打开所在文件夹？"),
+                &format!("Rapporto salvato:\n{path}\n\nAprire la cartella?"),
+                &format!("Report saved:\n{path}\n\nOpen the folder?"),
+            );
+            if unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    message.as_ptr(),
+                    title.as_ptr(),
+                    MB_YESNO | MB_ICONINFORMATION,
+                )
+            } == IDYES
+                && crate::diagnostic_reports::reveal(report["reportId"].as_str().unwrap_or(""))
+                    .is_err()
+            {
+                show_native_diagnostic_error();
+            }
+        }
+        Err(_) => show_native_diagnostic_error(),
+    }
+}
+
+#[cfg(windows)]
+fn show_native_diagnostic_error() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+    let text = runtime_ui_text(
+        "无法完成诊断文件操作，请检查文档目录权限和可用空间。",
+        "Impossibile completare l'operazione. Verifica permessi e spazio nella cartella Documenti.",
+        "The diagnostic file operation failed. Check Documents folder permissions and free space.",
+    );
+    let title = runtime_ui_text("诊断报告", "Diagnostica", "Diagnostics");
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+#[cfg(windows)]
+fn independent_database_probe(config: &ManagerConfig) -> Option<serde_json::Value> {
+    let temp = ascii_temp_directory().ok()?;
+    let mut command = Command::new(config.active_release.join("runtime/node.exe"));
+    configure_runtime_command(
+        &mut command,
+        &config.active_release,
+        &config.install_root,
+        &temp,
+    );
+    command
+        .arg("scripts/database-probe.mjs")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hide_console(&mut command);
+    let mut child = command.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        if child.try_wait().ok()?.is_some() {
+            use std::io::Read;
+            let mut output = String::new();
+            child
+                .stdout
+                .take()?
+                .take(4096)
+                .read_to_string(&mut output)
+                .ok()?;
+            return serde_json::from_str(&output).ok();
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(windows)]
+fn monitor_runtime(
+    config: &ManagerConfig,
+    run_id: &str,
+    database_pid: u32,
+) -> RuntimeHealthMonitor {
+    let (sender, results) = std::sync::mpsc::sync_channel(1);
+    let stopped = std::sync::Arc::new(AtomicBool::new(false));
+    // Older verified releases have no resident probe; do not mistake that for database failure.
+    if !config
+        .active_release
+        .join("scripts/database-health.mjs")
+        .is_file()
+    {
+        return RuntimeHealthMonitor { results, stopped };
+    }
+    let cancel = stopped.clone();
+    let root = config.install_root.clone();
+    let probe_config = config.clone();
+    let version = config.version.clone();
+    let run_id = run_id.to_owned();
+    let _ = thread::Builder::new()
+        .name("ngt-runtime-health".into())
+        .spawn(move || {
+            let Ok(client) = health_client() else {
+                return;
+            };
+            let mut last_sequence = 0;
+            let mut changed = Instant::now();
+            while !cancel.load(Ordering::SeqCst) {
+                let snapshot = fs::read(root.join("state/runtime/database-health.json"))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                let mut observation = crate::runtime_health::Observation::default();
+                if let Some(value) =
+                    snapshot.filter(|v| v["runId"] == run_id && v["pid"] == database_pid)
+                {
+                    let sequence = value["sequence"].as_u64().unwrap_or(0);
+                    if sequence > last_sequence {
+                        last_sequence = sequence;
+                        changed = Instant::now();
+                    }
+                    if changed.elapsed() <= Duration::from_secs(15) {
+                        observation.database = value["ok"] == true;
+                        observation.blocked = value["status"] == "blocked";
+                        observation.error_code = value["errorCode"]
+                            .as_str()
+                            .unwrap_or("DATABASE_STATE_INVALID")
+                            .into();
+                    }
+                }
+                if observation.error_code.is_empty() {
+                    if let Some(value) = independent_database_probe(&probe_config) {
+                        observation.database = value["ok"] == true;
+                        observation.blocked = value["retryable"] != true;
+                        observation.error_code = if observation.database {
+                            "DATABASE_MONITOR_STALE".into()
+                        } else {
+                            value["errorCode"]
+                                .as_str()
+                                .unwrap_or("DATABASE_PROBE_FAILED")
+                                .into()
+                        };
+                    } else {
+                        observation.blocked = true;
+                        observation.error_code = "DATABASE_MONITOR_UNVERIFIED".into();
+                    }
+                }
+                match client
+                    .get(format!("http://127.0.0.1:{APPLICATION_PORT}/api/health"))
+                    .send()
+                {
+                    Ok(response) => {
+                        let success = response.status().is_success();
+                        if let Ok(value) = response.json::<serde_json::Value>() {
+                            observation.application = success
+                                && value["status"] == "ok"
+                                && value["currentVersion"] == version
+                                && value["runtimeRunId"] == run_id
+                                && value["activeReleaseMatchesRuntime"] == true
+                                && value["buildCommit"] == env!("NGT_BUILD_COMMIT");
+                            if success && !observation.application {
+                                observation.blocked = true;
+                                observation.error_code = "RUNTIME_IDENTITY_MISMATCH".into();
+                            }
+                            if observation.database
+                                && !observation.application
+                                && !observation.blocked
+                            {
+                                let code = value["errorCode"]
+                                    .as_str()
+                                    .unwrap_or("APPLICATION_UNAVAILABLE");
+                                observation.blocked = !matches!(
+                                    code,
+                                    "P1001"
+                                        | "P1002"
+                                        | "P1017"
+                                        | "P2024"
+                                        | "APPLICATION_UNAVAILABLE"
+                                );
+                                observation.error_code = code.into();
+                            }
+                        }
+                    }
+                    Err(_) if observation.database => {
+                        observation.error_code = "APPLICATION_UNAVAILABLE".into();
+                    }
+                    Err(_) => {}
+                }
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                let _ = sender.try_send(observation);
+                for _ in 0..50 {
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+    RuntimeHealthMonitor { results, stopped }
+}
+
+#[cfg(windows)]
+fn recovery_fence(root: &Path, run_id: &str, status: &str) -> Result<(), String> {
+    atomic_write(&root.join("state/runtime/recovery-gate.json"), serde_json::json!({"formatVersion":1,"runId":run_id,"status":status,"updatedAt":iso_timestamp()}).to_string().as_bytes())
+}
+
+#[cfg(windows)]
+fn drain_runtime_writes(root: &Path, run_id: &str, stop: &StopEvent) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline && !stop.is_signaled() {
+        let pending = fs::read_dir(root.join("state/runtime/writes"))
+            .map(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    fs::read(entry.path())
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                        .is_none_or(|value| value["runId"] == run_id)
+                })
+            })
+            .unwrap_or(false);
+        if !pending {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    log_shutdown_phase(
+        root,
+        "warning",
+        "runtime.recovery.writes_unconfirmed",
+        "write-drain",
+        "WRITE_RESULT_UNCERTAIN",
+        30000,
+    );
+}
+
+#[cfg(windows)]
+fn wait_after_failed_recovery(
+    root: &Path,
+    run_id: &str,
+    stop: &StopEvent,
+) -> Result<String, String> {
+    recovery_fence(root, run_id, "blocked")?;
+    log_shutdown_phase(
+        root,
+        "error",
+        "runtime.recovery.failed",
+        "blocked",
+        "RECOVERY_REQUIRES_REVIEW",
+        0,
+    );
+    while !stop.is_signaled() {
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok("NGTManager stopped after recovery was blocked.".into())
+}
+
+#[cfg(windows)]
+fn runtime_recovery_allowed(config: &ManagerConfig, stop: &StopEvent) -> Result<bool, String> {
+    let root = &config.install_root;
+    Ok(!stop.is_signaled()
+        && read_config(root)?
+            .as_ref()
+            .is_some_and(|c| !c.maintenance && c.active_release == config.active_release)
+        && !root.join("state/update-maintenance.json").exists()
+        && !root.join("state/update.lock").exists()
+        && read_transaction_if_exists(root)?.is_none_or(|t| terminal(&t.stage)))
+}
+
+#[cfg(windows)]
+fn acquire_runtime_recovery(
+    config: &ManagerConfig,
+    run_id: &str,
+    stop: &StopEvent,
+) -> Option<File> {
+    let result = (|| -> Result<Option<File>, String> {
+        let Some(lock) = try_lock_state(&config.install_root)? else {
+            return Ok(None);
+        };
+        Ok(if runtime_recovery_allowed(config, stop)? {
+            Some(lock)
+        } else {
+            None
+        })
+    })();
+    match result {
+        Ok(lock) => lock,
+        Err(error) => {
+            log_line(
+                &config.install_root,
+                &format!("Runtime recovery ownership could not be verified: {error}"),
+            );
+            log_shutdown_phase(
+                &config.install_root,
+                "error",
+                "runtime.recovery.blocked",
+                "ownership",
+                "RUNTIME_OWNERSHIP_UNVERIFIED",
+                0,
+            );
+            let _ = recovery_fence(&config.install_root, run_id, "blocked");
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+fn recover_application(
+    children: &mut RuntimeChildren,
+    config: &ManagerConfig,
+    stop: &StopEvent,
+) -> Result<(), String> {
+    let outcome = stop_application(
+        &mut children.application,
+        &children.application_job,
+        Duration::from_secs(10),
+    );
+    if !outcome.confirmed {
+        return Err("APPLICATION_STOP_UNCONFIRMED".into());
+    }
+    let app_job = RuntimeJob::application()?;
+    let app = start_application(
+        &app_job,
+        &config.active_release,
+        &config.install_root,
+        Some(stop),
+    )?;
+    children.application = app;
+    children.application_job = app_job;
+    wait_for_health(&mut children.application, &config.version, Some(stop))
+}
+
+#[cfg(windows)]
+fn wait_with_blocked_runtime(
+    config: &ManagerConfig,
+    job: &RuntimeJob,
+    children: &mut RuntimeChildren,
+    run_state: &mut RuntimeRunRecord,
+    stop: &StopEvent,
+) -> Result<String, String> {
+    if let Err(error) = recovery_fence(&config.install_root, &run_state.run_id, "blocked") {
+        log_line(
+            &config.install_root,
+            &format!("Recovery fence could not be saved: {error}"),
+        );
+    }
+    log_shutdown_phase(
+        &config.install_root,
+        "error",
+        "runtime.recovery.failed",
+        "blocked",
+        "RECOVERY_REQUIRES_REVIEW",
+        0,
+    );
+    while !stop.is_signaled() {
+        thread::sleep(Duration::from_millis(100));
+    }
+    run_state.source = runtime_stop_source(&config.install_root).into();
+    stop_children(
+        job,
+        children,
+        &config.active_release,
+        &config.install_root,
+        run_state,
+        Some(Instant::now()),
+    )
+    .map(|_| "NGTManager stopped.".into())
+}
+
+#[cfg(windows)]
 fn run_supervisor(
     open_browser_after_health: bool,
     mut open_lock: Option<File>,
@@ -8849,9 +9304,27 @@ fn run_supervisor(
         log_startup_phase(&root, "startup_ownership", *started);
     }
     let mut memory_sampler = memory_sample::MemorySamplingSupervisor::new(&root);
-    let mut restarts = 0;
+    let mut policy = crate::runtime_health::Policy::new(Instant::now());
     let mut should_open_browser = open_browser_after_health;
     loop {
+        if stop.is_signaled() {
+            return Ok("NGTManager stopped before restart.".into());
+        }
+        let startup_operation = if policy.attempts > 0 {
+            let operation = lock_state(&root)?;
+            if read_config(&root)?
+                .as_ref()
+                .is_none_or(|c| c.maintenance || c.active_release != config.active_release)
+                || root.join("state/update-maintenance.json").exists()
+                || root.join("state/update.lock").exists()
+                || read_transaction_if_exists(&root)?.is_some_and(|t| !terminal(&t.stage))
+            {
+                return Err("Runtime recovery deferred to the installation/update owner.".into());
+            }
+            Some(operation)
+        } else {
+            None
+        };
         let startup_started = Instant::now();
         let mut run_state = RuntimeRunRecord::new(unique_id(), "supervised-runtime");
         write_runtime_run(&root, &run_state)?;
@@ -8866,12 +9339,27 @@ fn run_supervisor(
                     run_state.ended_at_utc = Some(iso_timestamp());
                     let _ = write_runtime_run(&root, &run_state);
                 }
+                if policy.attempts > 0 {
+                    log_line(&root, &format!("Runtime recovery startup failed: {error}"));
+                    drop(startup_operation);
+                    return wait_after_failed_recovery(&root, &run_state.run_id, &stop);
+                }
                 return Err(error);
             }
         };
         run_state.phase = "running".to_owned();
         write_runtime_run(&root, &run_state)?;
         log_line(&root, "NGTManager runtime is healthy.");
+        if policy.attempts > 0 {
+            log_shutdown_phase(
+                &root,
+                "info",
+                "runtime.recovery.completed",
+                "database-and-application",
+                "none",
+                0,
+            );
+        }
         if let Err(error) = reconcile_previous_update(&root) {
             log_line(
                 &root,
@@ -8910,6 +9398,11 @@ fn run_supervisor(
             );
         }
         RUNTIME_HEALTHY.store(true, Ordering::SeqCst);
+        drop(startup_operation);
+        // A confirmed new runtime is the only authority allowed to clear an old fence.
+        let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+        let mut monitor = monitor_runtime(&config, &run_state.run_id, children.database.id());
+        let mut last_health_status = String::new();
         if should_open_browser {
             queue_browser_open(open_lock.take());
             should_open_browser = false;
@@ -8944,6 +9437,130 @@ fn run_supervisor(
                 result?;
                 log_line(&root, "NGTManager runtime stopped cleanly.");
                 return Ok("NGTManager stopped.".to_owned());
+            }
+            if let Ok(observation) = monitor.results.try_recv() {
+                let decision = policy.observe(&observation, Instant::now());
+                let status = policy.status(&observation);
+                let value = serde_json::json!({"formatVersion":1,"runId":run_state.run_id,"updatedAt":iso_timestamp(),"status":status,"database":observation.database,"application":observation.application,"errorCode":observation.error_code,"attempts":policy.attempts});
+                if let Err(error) = atomic_write(
+                    &root.join("state/runtime/health.json"),
+                    value.to_string().as_bytes(),
+                ) {
+                    log_line(
+                        &root,
+                        &format!("Runtime health status could not be saved: {error}"),
+                    );
+                }
+                if status != last_health_status {
+                    log_shutdown_phase(
+                        &root,
+                        if status == "healthy" {
+                            "info"
+                        } else {
+                            "warning"
+                        },
+                        "runtime.health.changed",
+                        status,
+                        &observation.error_code,
+                        0,
+                    );
+                    last_health_status = status.into();
+                }
+                RUNTIME_HEALTHY.store(status == "healthy", Ordering::SeqCst);
+                if status == "healthy" {
+                    let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                }
+                if status == "blocked" {
+                    let _ = recovery_fence(&root, &run_state.run_id, status);
+                }
+                if matches!(
+                    decision,
+                    crate::runtime_health::Recovery::Application
+                        | crate::runtime_health::Recovery::Full
+                ) {
+                    // The installation/update owner always wins; never race its shutdown.
+                    if let Some(_operation) =
+                        acquire_runtime_recovery(&config, &run_state.run_id, &stop)
+                    {
+                        if let Err(error) = recovery_fence(&root, &run_state.run_id, "recovering") {
+                            log_line(&root, &format!("Recovery was deferred because writes could not be fenced: {error}"));
+                            continue;
+                        }
+                        log_shutdown_phase(
+                            &root,
+                            "warning",
+                            "runtime.recovery.started",
+                            "write-drain",
+                            &observation.error_code,
+                            0,
+                        );
+                        drain_runtime_writes(&root, &run_state.run_id, &stop);
+                        if stop.is_signaled() {
+                            continue;
+                        }
+                        memory_sampler.interrupt_for_shutdown();
+                        monitor.stopped.store(true, Ordering::SeqCst);
+                        policy.recovered(Instant::now());
+                        if decision == crate::runtime_health::Recovery::Application {
+                            if recover_application(&mut children, &config, &stop).is_ok() {
+                                let _ =
+                                    fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                                monitor = monitor_runtime(
+                                    &config,
+                                    &run_state.run_id,
+                                    children.database.id(),
+                                );
+                                log_shutdown_phase(
+                                    &root,
+                                    "info",
+                                    "runtime.recovery.completed",
+                                    "application",
+                                    "none",
+                                    0,
+                                );
+                                continue;
+                            }
+                            drop(_operation);
+                            return wait_with_blocked_runtime(
+                                &config,
+                                &job,
+                                &mut children,
+                                &mut run_state,
+                                &stop,
+                            );
+                        }
+                        run_state.source = "runtime-health-recovery".into();
+                        if stop_children(
+                            &job,
+                            &mut children,
+                            &config.active_release,
+                            &root,
+                            &mut run_state,
+                            Some(Instant::now()),
+                        )
+                        .is_err()
+                        {
+                            drop(_operation);
+                            return wait_with_blocked_runtime(
+                                &config,
+                                &job,
+                                &mut children,
+                                &mut run_state,
+                                &stop,
+                            );
+                        }
+                        log_shutdown_phase(
+                            &root,
+                            "info",
+                            "runtime.recovery.stopped",
+                            "database",
+                            "none",
+                            0,
+                        );
+                        drop(job);
+                        break;
+                    }
+                }
             }
             let (database_exit, application_exit) = match (
                 children.database.try_wait(),
@@ -8993,43 +9610,90 @@ fn run_supervisor(
                         };
                 }
             };
-            if let Some(status) = database_exit.as_ref() {
-                log_child_exit(&root, DiagnosticComponent::Database, status);
-            }
-            if let Some(status) = application_exit.as_ref() {
-                log_child_exit(&root, DiagnosticComponent::Application, status);
-            }
             if database_exit.is_some() || application_exit.is_some() {
-                let shutdown_started = Instant::now();
-                memory_sampler.interrupt_for_shutdown();
-                run_state.source = if stop.is_signaled() {
-                    runtime_stop_source(&root).to_owned()
-                } else {
-                    "runtime-exit".to_owned()
+                let Some(operation) = acquire_runtime_recovery(&config, &run_state.run_id, &stop)
+                else {
+                    continue;
                 };
-                let result = stop_children(
+                RUNTIME_HEALTHY.store(false, Ordering::SeqCst);
+                memory_sampler.interrupt_for_shutdown();
+                if let Some(status) = database_exit.as_ref() {
+                    log_child_exit(&root, DiagnosticComponent::Database, status);
+                }
+                if let Some(status) = application_exit.as_ref() {
+                    log_child_exit(&root, DiagnosticComponent::Application, status);
+                }
+                monitor.stopped.store(true, Ordering::SeqCst);
+                if let Err(error) = recovery_fence(&root, &run_state.run_id, "recovering") {
+                    log_line(
+                        &root,
+                        &format!(
+                            "Recovery was deferred because writes could not be fenced: {error}"
+                        ),
+                    );
+                    continue;
+                }
+                if policy.attempts >= 3 {
+                    drop(operation);
+                    return wait_with_blocked_runtime(
+                        &config,
+                        &job,
+                        &mut children,
+                        &mut run_state,
+                        &stop,
+                    );
+                }
+                drain_runtime_writes(&root, &run_state.run_id, &stop);
+                if stop.is_signaled() {
+                    continue;
+                }
+                policy.recovered(Instant::now());
+                if database_exit.is_none() {
+                    if recover_application(&mut children, &config, &stop).is_ok() {
+                        let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                        monitor =
+                            monitor_runtime(&config, &run_state.run_id, children.database.id());
+                        log_shutdown_phase(
+                            &root,
+                            "info",
+                            "runtime.recovery.completed",
+                            "application",
+                            "none",
+                            0,
+                        );
+                        continue;
+                    }
+                    drop(operation);
+                    return wait_with_blocked_runtime(
+                        &config,
+                        &job,
+                        &mut children,
+                        &mut run_state,
+                        &stop,
+                    );
+                }
+                memory_sampler.interrupt_for_shutdown();
+                run_state.source = "runtime-exit".into();
+                if stop_children(
                     &job,
                     &mut children,
                     &config.active_release,
                     &root,
                     &mut run_state,
-                    Some(shutdown_started),
-                );
+                    Some(Instant::now()),
+                )
+                .is_err()
+                {
+                    drop(operation);
+                    return wait_with_blocked_runtime(
+                        &config,
+                        &job,
+                        &mut children,
+                        &mut run_state,
+                        &stop,
+                    );
+                }
                 drop(job);
-                result?;
-                if restarts >= 3 {
-                    log_line(&root, "Automatic runtime restart limit reached.");
-                    return Err("The application exited repeatedly; automatic restart stopped after three attempts.".to_owned());
-                }
-                restarts += 1;
-                log_line(
-                    &root,
-                    &format!("Runtime exited unexpectedly; retry {restarts} of 3."),
-                );
-                let wait_ms = 1000u32 * (1u32 << (restarts - 1));
-                if unsafe { WaitForSingleObject(stop.0, wait_ms) } == WAIT_OBJECT_0 {
-                    return Ok("NGTManager stopped.".to_owned());
-                }
                 break;
             }
             memory_sampler.tick(job.0, children.application_job.0, &config.version);
@@ -10967,21 +11631,28 @@ pub fn main() -> std::process::ExitCode {
             #[cfg(windows)]
             if arguments == ["open"] && result_file.is_none() {
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    MessageBoxW, MB_ICONERROR, MB_OK,
+                    MessageBoxW, IDYES, MB_ICONERROR, MB_YESNO,
                 };
                 let message = match diagnostic_id {
                     Some(id) => format!("{message}\nDiagnostic ID: {id}"),
                     None => message.clone(),
                 };
-                let body: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+                let body = runtime_ui_text(
+                    &format!("{message}\n\n是否导出诊断报告？"),
+                    &format!("{message}\n\nEsportare un rapporto diagnostico?"),
+                    &format!("{message}\n\nExport a diagnostic report?"),
+                );
                 let title: Vec<u16> = "NGTManager".encode_utf16().chain(Some(0)).collect();
-                unsafe {
+                if unsafe {
                     MessageBoxW(
                         std::ptr::null_mut(),
                         body.as_ptr(),
                         title.as_ptr(),
-                        MB_OK | MB_ICONERROR,
-                    );
+                        MB_YESNO | MB_ICONERROR,
+                    )
+                } == IDYES
+                {
+                    export_native_diagnostics();
                 }
             }
         }
@@ -13844,6 +14515,81 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn runtime_health_recovery_requires_current_configuration_and_no_maintenance() {
+        use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
+        let root = std::env::temp_dir().join(format!("ngt-health-ownership-{}", unique_id()));
+        fs::create_dir_all(root.join("state")).unwrap();
+        let config = ManagerConfig {
+            format_version: 1,
+            install_root: root.clone(),
+            active_release: root.join("releases/test"),
+            data_root: root.join("data"),
+            version: "2.0.36".into(),
+            repository: "JayWangsj/ngt1".into(),
+            maintenance: false,
+        };
+        let write = |value: &ManagerConfig| {
+            fs::write(
+                root.join("state/studio.json"),
+                serde_json::to_vec(value).unwrap(),
+            )
+            .unwrap()
+        };
+        write(&config);
+        let stop = StopEvent(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) });
+        assert!(!stop.0.is_null());
+        assert!(runtime_recovery_allowed(&config, &stop).unwrap());
+        fs::write(root.join("state/update-maintenance.json"), "{}").unwrap();
+        assert!(!runtime_recovery_allowed(&config, &stop).unwrap());
+        fs::remove_file(root.join("state/update-maintenance.json")).unwrap();
+        let mut switched = config.clone();
+        switched.active_release = root.join("releases/other-release");
+        write(&switched);
+        assert!(!runtime_recovery_allowed(&config, &stop).unwrap());
+        write(&config);
+        fs::write(root.join("state/studio.json"), "not-json").unwrap();
+        assert!(acquire_runtime_recovery(&config, "test-run", &stop).is_none());
+        let fence: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.join("state/runtime/recovery-gate.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fence["status"], "blocked");
+        write(&config);
+        unsafe {
+            SetEvent(stop.0);
+        }
+        assert!(!runtime_recovery_allowed(&config, &stop).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn independent_runtime_probe_clears_foreign_connections_and_bounds_a_stalled_child() {
+        let (root, release) = startup_launcher_fixture();
+        let config = ManagerConfig {
+            format_version: 1,
+            install_root: root.clone(),
+            active_release: release.clone(),
+            data_root: root.join("data"),
+            version: "test".into(),
+            repository: "JayWangsj/ngt1".into(),
+            maintenance: false,
+        };
+        fs::write(release.join("scripts/database-probe.mjs"), "console.log(JSON.stringify({ok:process.env.DATABASE_URL===undefined && process.env.NGT_MANAGER_ROOT!==undefined,errorCode:'none'}))").unwrap();
+        assert_eq!(independent_database_probe(&config).unwrap()["ok"], true);
+        fs::write(
+            release.join("scripts/database-probe.mjs"),
+            "setInterval(()=>{},1000)",
+        )
+        .unwrap();
+        let started = Instant::now();
+        assert!(independent_database_probe(&config).is_none());
+        assert!(started.elapsed() < Duration::from_secs(8));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn supervised_database_deadline_cleans_owned_processes_and_preserves_a_failed_start() {
         let (root, release) = startup_launcher_fixture();
         let job = RuntimeJob::new().unwrap();
@@ -13859,7 +14605,11 @@ mod tests {
             started + Duration::from_secs(3),
         )
         .unwrap_err();
-        assert!(error.contains("did not become ready"));
+        assert!(
+            error.contains("did not become ready") || error == "RUNTIME_START_GATE_TIMEOUT",
+            "unexpected startup failure: {error}"
+        );
+        assert!(started.elapsed() >= Duration::from_secs(3));
         assert!(started.elapsed() < Duration::from_secs(8));
         assert_eq!(job.active_processes().unwrap(), 0);
         assert_eq!(record.phase, "startup-failed");
@@ -13867,6 +14617,38 @@ mod tests {
         drop(job);
         fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn supervised_database_deadline_includes_a_slow_startup_gate() {
+        let (root, release) = startup_launcher_fixture();
+        let preload = format!(
+            "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,8000);\n{}",
+            include_str!("../../../scripts/runtime-start-gate.cjs")
+        );
+        fs::write(release.join("scripts/runtime-start-gate.cjs"), preload).unwrap();
+        let job = RuntimeJob::new().unwrap();
+        let mut record = RuntimeRunRecord::new("slow-gate-fixture".into(), "supervised-runtime");
+        let started = Instant::now();
+        let error = start_database_until(
+            &job,
+            &release,
+            &root,
+            None,
+            &mut record,
+            started,
+            started + Duration::from_secs(3),
+        )
+        .unwrap_err();
+        assert_eq!(error, "RUNTIME_START_GATE_TIMEOUT");
+        assert!(started.elapsed() >= Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert_eq!(job.active_processes().unwrap(), 0);
+        assert_eq!(record.phase, "startup-failed");
+        assert!(record.ended_at_utc.is_some());
+        drop(job);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn failed_launcher_gate_records_confirmed_cleanup_before_returning() {

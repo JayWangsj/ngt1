@@ -188,6 +188,11 @@
   width: 100%;
 }
 
+.compact :global(.update-primary-actions > .update-check-action) {
+  width: 100%;
+  justify-self: stretch;
+}
+
 .compact :global(.update-support-actions) {
   display: grid;
   gap: 12px;

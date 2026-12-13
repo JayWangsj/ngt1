@@ -22,6 +22,7 @@ const EXPORT_LIMIT: u64 = 15 * 1024 * 1024;
 const EXPORT_FOOTER_RESERVE: usize = 2048;
 const MAX_OMITTED_SOURCES_PER_KIND: usize = 4;
 const MAX_DIRECTORY_SCAN: usize = 1024;
+const LOG_WRITER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const EVENT_SEGMENT_LIMIT: u64 = 1024 * 1024;
 const DETAIL_SEGMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const EVENT_TOTAL_LIMIT: u64 = 10 * 1024 * 1024;
@@ -215,6 +216,49 @@ pub struct LogSession {
     dropped_detail_bytes: std::sync::Arc<AtomicU64>,
     writer_failed: std::sync::Arc<AtomicBool>,
     finished: AtomicBool,
+}
+
+fn finish_log_writer(
+    sender: &SyncSender<Message>,
+    writer: &Mutex<Option<JoinHandle<()>>>,
+    deadline: std::time::Instant,
+) -> bool {
+    let mut finish = Message::Finish;
+    loop {
+        match sender.try_send(finish) {
+            Ok(()) => break,
+            Err(TrySendError::Full(message)) => {
+                finish = message;
+                if std::time::Instant::now() >= deadline {
+                    let _ = writer
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                    return false;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(TrySendError::Disconnected(_)) => break,
+        }
+    }
+
+    let Some(writer) = writer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+    else {
+        return true;
+    };
+    while !writer.is_finished() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if writer.is_finished() {
+        let _ = writer.join();
+        true
+    } else {
+        drop(writer);
+        false
+    }
 }
 
 impl LogSession {
@@ -628,14 +672,15 @@ impl LogSession {
                 "OUTPUT_DRAIN_TIMEOUT",
             );
         }
-        let _ = self.sender.send(Message::Finish);
-        if let Some(writer) = self
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            let _ = writer.join();
+        if !finish_log_writer(
+            &self.sender,
+            &self.writer,
+            std::time::Instant::now() + LOG_WRITER_SHUTDOWN_TIMEOUT,
+        ) {
+            eprintln!(
+                "Diagnostic log writer did not finish within {} seconds; leaving open log segments for recovery.",
+                LOG_WRITER_SHUTDOWN_TIMEOUT.as_secs()
+            );
         }
     }
 
@@ -1439,6 +1484,9 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
         "update.lock",
         "update-maintenance.json",
         "runtime/run-state.json",
+        "runtime/health.json",
+        "runtime/database-health.json",
+        "runtime/recovery-gate.json",
     ] {
         let read = || -> io::Result<serde_json::Value> {
             let file = open_snapshot_file(&root.join("state").join(name))?;
@@ -1461,6 +1509,15 @@ fn update_state_summary(root: &Path) -> serde_json::Value {
                     "configuredVersion",
                     "activeReleaseMatchesRuntime",
                     "runtimePid",
+                    "runId",
+                    "pid",
+                    "sequence",
+                    "database",
+                    "application",
+                    "failures",
+                    "successes",
+                    "attempts",
+                    "recoverable",
                     "diagnosticId",
                     "updateId",
                     "command",
@@ -2931,6 +2988,24 @@ fn append_source_list(output: &mut String, title: &str, sources: &BTreeSet<Strin
 #[cfg(test)]
 mod tests {
     #[test]
+    fn runtime_health_snapshot_keeps_failure_and_recovery_without_credentials() {
+        let root = temp_root("runtime-health-snapshot");
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
+        fs::write(root.join("state/runtime/health.json"), br#"{"runId":"run-1","status":"reconnecting","errorCode":"P1001","attempts":2,"database":false,"connectionString":"postgresql://secret"}"#).unwrap();
+        fs::write(
+            root.join("state/runtime/recovery-gate.json"),
+            br#"{"runId":"run-1","status":"blocked","privatePath":"C:/secret"}"#,
+        )
+        .unwrap();
+        let summary = update_state_summary(&root);
+        assert_eq!(summary["runtime/health.json"]["errorCode"], "P1001");
+        assert_eq!(summary["runtime/health.json"]["attempts"], 2);
+        assert_eq!(summary["runtime/recovery-gate.json"]["status"], "blocked");
+        assert!(!summary.to_string().contains("secret"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn runtime_snapshot_preserves_capture_identity_without_paths() {
         let root = std::env::temp_dir().join(format!("ngt-runtime-capture-{}", std::process::id()));
         std::fs::create_dir_all(root.join("state")).unwrap();
@@ -3757,6 +3832,67 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "log shutdown waited {elapsed:?} for an external pipe owner"
         );
+    }
+
+    #[test]
+    fn log_finish_does_not_wait_for_a_stalled_writer() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (started_sender, started_receiver) = mpsc::channel();
+        let (release_sender, release_receiver) = mpsc::channel();
+        let (finished_sender, finished_receiver) = mpsc::channel();
+        let writer = thread::spawn(move || {
+            let _ = started_sender.send(());
+            let _receiver = receiver;
+            let _ = release_receiver.recv();
+            let _ = finished_sender.send(());
+        });
+        started_receiver.recv().unwrap();
+        let writer = Mutex::new(Some(writer));
+        let started = std::time::Instant::now();
+
+        assert!(!finish_log_writer(
+            &sender,
+            &writer,
+            started + Duration::from_millis(100)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(writer.lock().unwrap().is_none());
+
+        release_sender.send(()).unwrap();
+        finished_receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
+    }
+
+    #[test]
+    fn log_finish_does_not_wait_to_enqueue_when_the_queue_is_full() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(Message::Finish).unwrap();
+        let (started_sender, started_receiver) = mpsc::channel();
+        let (release_sender, release_receiver) = mpsc::channel();
+        let (finished_sender, finished_receiver) = mpsc::channel();
+        let writer = thread::spawn(move || {
+            let _ = started_sender.send(());
+            let _ = release_receiver.recv();
+            let _ = receiver.recv();
+            let _ = finished_sender.send(());
+        });
+        started_receiver.recv().unwrap();
+        let writer = Mutex::new(Some(writer));
+        let started = std::time::Instant::now();
+
+        assert!(!finish_log_writer(
+            &sender,
+            &writer,
+            started + Duration::from_millis(100)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(writer.lock().unwrap().is_none());
+
+        release_sender.send(()).unwrap();
+        finished_receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
     }
 
     #[test]

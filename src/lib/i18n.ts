@@ -6,6 +6,10 @@ export function localeOf(value: unknown): Locale {
 }
 export const messages = { it, zh };
 const errors: Record<string, string> = {
+  "Connessione al database in ripristino. Nessun nuovo invio è stato eseguito. Riprova dopo il ripristino.":
+    "数据库正在恢复，本次新操作尚未提交，请恢复后再试。",
+  "Connessione al database interrotta. Il risultato dell'operazione non è confermato: verifica i dati prima di ripetere l'invio.":
+    "数据库连接中断，操作结果尚未确认，请核对已保存的数据后再决定是否重新提交。",
   "Clienti non disponibili. Aggiorna la pagina e riprova.":
     "部分客户已不可用，请刷新页面后重试。",
   "Telefoni duplicati.": "电话号码不能重复。",

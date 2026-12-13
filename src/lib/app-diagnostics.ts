@@ -29,7 +29,33 @@ export type SafeApplicationDiagnostic = {
   recordCounts?: Record<string, number>;
 };
 
+const databaseCodes = new Set([
+  "P1000",
+  "P1001",
+  "P1002",
+  "P1003",
+  "P1017",
+  "P2021",
+  "P2022",
+  "P2024",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EPIPE",
+  "28P01",
+  "57P03",
+  "08006",
+]);
+export function databaseErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const candidate = error as { code?: unknown; errorCode?: unknown };
+  return [candidate.code, candidate.errorCode].find(
+    (code): code is string =>
+      typeof code === "string" && databaseCodes.has(code),
+  );
+}
 const safeErrorCodes = new Set([
+  ...databaseCodes,
   "BUSINESS_WRITE_FAILED",
   "CLIENT_RENDER_FAILED",
   "CLIENT_RUNTIME_FAILED",

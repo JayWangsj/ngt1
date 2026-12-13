@@ -693,6 +693,14 @@ test("release gates require exact candidate install, Rust update, and versioned 
   assert.ok(!ready.includes("contents: write"));
   assert.ok(online.includes("-Acceptance online-update"));
   assert.ok(
+    online.includes(
+      "run: pnpm install --frozen-lockfile --config.node-linker=hoisted --config.package-import-method=copy",
+    ),
+  );
+  assert.ok(online.includes("Install recovery acceptance dependencies"));
+  assert.ok(online.includes("Generate Prisma client for recovery acceptance"));
+  assert.ok(online.includes("run: pnpm exec prisma generate"));
+  assert.ok(
     online.includes("ngt-studio-installer-candidate-${{ github.sha }}"),
   );
   assert.ok(

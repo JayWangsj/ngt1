@@ -62,6 +62,7 @@ export function DiagnosticReportButton() {
   return (
     <div style={{ minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
       <Button
+        data-runtime-recovery-action
         ref={trigger}
         type="button"
         variant="outline"
@@ -84,6 +85,7 @@ export function DiagnosticReportButton() {
         >
           <DialogBody>
             <div
+              data-diagnostic-report-content
               aria-busy={pending}
               style={{ minWidth: 0, overflowWrap: "anywhere" }}
             >
@@ -103,6 +105,7 @@ export function DiagnosticReportButton() {
           {reportId && (
             <DialogFooter>
               <Button
+                data-runtime-recovery-action
                 type="button"
                 variant="outline"
                 disabled={pending}

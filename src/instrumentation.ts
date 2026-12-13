@@ -1,8 +1,11 @@
 import type { Instrumentation } from "next";
-import { emitApplicationDiagnostic } from "@/lib/app-diagnostics";
+import {
+  emitApplicationDiagnostic,
+  databaseErrorCode,
+} from "@/lib/app-diagnostics";
 
 export const onRequestError: Instrumentation.onRequestError = async (
-  _error,
+  error,
   _request,
   context,
 ) => {
@@ -20,6 +23,6 @@ export const onRequestError: Instrumentation.onRequestError = async (
     severity: "error",
     eventCode: "application.request.unhandled",
     phase,
-    errorCode: "NEXT_UNHANDLED_REQUEST_ERROR",
+    errorCode: databaseErrorCode(error) ?? "NEXT_UNHANDLED_REQUEST_ERROR",
   });
 };

@@ -5,7 +5,7 @@ import { verifyWindowsStudioStaticAssets } from "./verify-windows-studio-static-
 try {
   process.loadEnvFile(process.env.NGT_ENV_FILE ?? ".env");
 } catch (e) {
-  if (e.code !== "ENOENT") throw e;
+  if (e.code !== "ENOENT" || process.env.NGT_MANAGER_ROOT) throw e;
 }
 const projectRoot = process.env.NGT_STUDIO_ROOT ?? process.cwd();
 const standaloneRoot = resolve(projectRoot, ".next/standalone");

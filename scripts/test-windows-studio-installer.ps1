@@ -1204,6 +1204,8 @@ public static class NgtUninstallUiProbe {
     else { $env:NGT_MANAGER_ACCEPTANCE_HEADLESS = $previousHeadlessAcceptance }
   }
   Write-Output "Uninstall and same-version reinstall preserved the business snapshot."
+  & (Join-Path $PSScriptRoot "test-windows-studio-runtime-recovery.ps1") -ExpectedVersion $ExpectedVersion
+  Invoke-NgtBusinessDataProbe -ReleaseRoot $releaseRoot -Action "verify" -Code $reinstallBusinessCode -SnapshotPath $reinstallSnapshot
   Write-Output "Windows installer acceptance passed for v$($metadata.version)."
 } catch {
   $primaryFailureMessage = Protect-NgtAcceptanceDiagnosticText -Text $_.Exception.Message -Secrets $diagnosticSecrets

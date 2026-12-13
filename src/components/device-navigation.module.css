@@ -37,11 +37,14 @@
 .button > span {
   min-width: 0;
 }
-.button.active {
+.button:global(.nav-item).active {
   background: #ffed9b;
   color: #574200;
   font-weight: 500;
   box-shadow: inset 2px 0 #e0ac00;
+}
+.button:global(.nav-item).active:hover {
+  background: #fff8d9;
 }
 .button:hover,
 .chevron:hover {

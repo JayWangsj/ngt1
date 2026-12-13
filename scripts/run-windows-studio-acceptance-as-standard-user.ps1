@@ -251,6 +251,16 @@ if ($Child) {
   }
   $childExitCode = 0
   try {
+    if ($Acceptance -eq "installer") {
+      $integrationOutput = @(
+        & node --import tsx --test (Join-Path $env:GITHUB_WORKSPACE "tests\release\database-recovery.integration.node-test.mjs") 2>&1
+      )
+      $integrationExitCode = [int]$LASTEXITCODE
+      foreach ($line in $integrationOutput) { Write-Output ([string]$line) }
+      if ($integrationExitCode -ne 0) {
+        throw "The isolated standard-user database recovery regression failed with exit code $integrationExitCode."
+      }
+    }
     $global:LASTEXITCODE = 0
     & $request.scriptPath @arguments
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
@@ -449,6 +459,7 @@ try {
   $workspaceAclPaths = @(
     @{ Path = $workspace; Recursive = $false },
     @{ Path = (Join-Path $workspace "scripts"); Recursive = $true },
+    @{ Path = (Join-Path $workspace "tests"); Recursive = $true },
     @{ Path = (Join-Path $workspace "node_modules"); Recursive = $true },
     @{ Path = (Join-Path $workspace "release-assets"); Recursive = $true },
     @{ Path = (Join-Path $env:RUNNER_TEMP "ngt-updater-acceptance"); Recursive = $true },
@@ -477,6 +488,8 @@ try {
       NGT_RELEASE_READY = $env:NGT_RELEASE_READY
       GITHUB_WORKSPACE = $workspace
       RUNNER_TEMP = $isolatedTemp
+      TEMP = $isolatedTemp
+      TMP = $isolatedTemp
       GH_CONFIG_DIR = if ($requiresGitHubAuth) { $ghConfigDirectory } else { $null }
       PATH = $env:PATH
     }
@@ -607,11 +620,11 @@ try {
   $childExitCode = $outcome.ChildExitCode
   $capturedStdout = $outcome.Stdout
   $capturedStderr = $outcome.Stderr
-  Assert-NgtAcceptanceProcessSucceeded -Outcome $outcome
   if (-not [string]::IsNullOrEmpty($capturedStdout)) { Write-Output $capturedStdout }
   if (-not [string]::IsNullOrEmpty($capturedStderr)) {
     Write-Output ("Acceptance stderr:`r`n" + $capturedStderr)
   }
+  Assert-NgtAcceptanceProcessSucceeded -Outcome $outcome
 } catch {
   $failureRecord = $_
 } finally {
