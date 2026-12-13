@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, mkdir, writeFile, rm, readdir, open } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  rm,
+  readdir,
+  open,
+  readFile,
+} from "node:fs/promises";
 import { join, dirname, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -41,16 +49,26 @@ test(
     );
     async function run(exe, args) {
       await new Promise((resolve, reject) => {
+        const stdout = [];
+        const stderr = [];
         const child = spawn(join(native, "bin", exe), args, {
           windowsHide: true,
-          stdio: "ignore",
+          stdio: ["ignore", "pipe", "pipe"],
         });
+        child.stdout.on("data", (chunk) => stdout.push(chunk));
+        child.stderr.on("data", (chunk) => stderr.push(chunk));
         child.once("error", reject);
-        child.once("exit", (code) =>
-          code === 0
-            ? resolve()
-            : reject(new Error(`${exe} exited with ${code}`)),
-        );
+        child.once("exit", (code) => {
+          if (code === 0) return resolve();
+          const output = Buffer.concat([...stdout, ...stderr])
+            .toString("utf8")
+            .trim();
+          reject(
+            new Error(
+              `${exe} exited with ${code}${output ? `: ${output}` : ""}`,
+            ),
+          );
+        });
       });
     }
     async function start() {
@@ -76,7 +94,10 @@ test(
           throw new Error("fixture PostgreSQL exited before readiness");
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      throw new Error("fixture PostgreSQL did not become ready");
+      const logText = await readFile(join(directory, "postgres.log"), "utf8");
+      throw new Error(
+        `fixture PostgreSQL did not become ready${logText ? `: ${logText.trim()}` : ""}`,
+      );
     }
     async function stop() {
       if (postgres && postgres.exitCode === null)

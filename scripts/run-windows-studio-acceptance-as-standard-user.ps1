@@ -488,6 +488,8 @@ try {
       NGT_RELEASE_READY = $env:NGT_RELEASE_READY
       GITHUB_WORKSPACE = $workspace
       RUNNER_TEMP = $isolatedTemp
+      TEMP = $isolatedTemp
+      TMP = $isolatedTemp
       GH_CONFIG_DIR = if ($requiresGitHubAuth) { $ghConfigDirectory } else { $null }
       PATH = $env:PATH
     }
@@ -618,11 +620,11 @@ try {
   $childExitCode = $outcome.ChildExitCode
   $capturedStdout = $outcome.Stdout
   $capturedStderr = $outcome.Stderr
-  Assert-NgtAcceptanceProcessSucceeded -Outcome $outcome
   if (-not [string]::IsNullOrEmpty($capturedStdout)) { Write-Output $capturedStdout }
   if (-not [string]::IsNullOrEmpty($capturedStderr)) {
     Write-Output ("Acceptance stderr:`r`n" + $capturedStderr)
   }
+  Assert-NgtAcceptanceProcessSucceeded -Outcome $outcome
 } catch {
   $failureRecord = $_
 } finally {
