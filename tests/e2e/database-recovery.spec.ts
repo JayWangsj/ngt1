@@ -50,6 +50,7 @@ for (const width of [1600, 1280]) {
       if (request.headers()["next-action"]) submissions++;
     });
     await page.goto("/customers");
+    await expect(page.locator("[data-runtime-recovery-host]")).toHaveCount(0);
     const sidebarWidth = await page
       .locator(".sidebar")
       .evaluate((element) => element.getBoundingClientRect().width);
@@ -64,6 +65,7 @@ for (const width of [1600, 1280]) {
     );
     const banner = page.locator("aside[data-runtime-recovery-action]");
     await expect(banner).toBeVisible();
+    await expect(page.locator("[data-runtime-recovery-host]")).toHaveCount(1);
     await expect(
       detail.getByRole("button", { name: "Salva", exact: true }),
     ).toBeDisabled();
@@ -106,6 +108,7 @@ for (const width of [1600, 1280]) {
     status = "healthy";
     await banner.getByRole("button", { name: "Riprova", exact: true }).click();
     await expect(banner).not.toBeVisible();
+    await expect(page.locator("[data-runtime-recovery-host]")).toHaveCount(0);
     await expect(name).toHaveValue("Bozza ancora modificabile");
     await expect(
       detail.getByRole("button", { name: "Salva", exact: true }),

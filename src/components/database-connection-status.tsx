@@ -10,11 +10,19 @@ export function DatabaseConnectionStatus() {
   const it = useMessages();
   const [status, setStatus] = useState("healthy");
   const [checking, setChecking] = useState(false);
-  const [host] = useState(() =>
-    typeof document === "undefined" ? null : document.createElement("div"),
-  );
+  const [host] = useState(() => {
+    if (typeof document === "undefined") return null;
+    const element = document.createElement("div");
+    element.dataset.runtimeRecoveryHost = "";
+    return element;
+  });
+  const blocked = status !== "healthy";
   useEffect(() => {
     if (!host) return;
+    if (!blocked) {
+      host.remove();
+      return;
+    }
     function place() {
       const dialogs = Array.from(
         document.querySelectorAll("dialog:modal"),
@@ -36,7 +44,7 @@ export function DatabaseConnectionStatus() {
       observer.disconnect();
       host.remove();
     };
-  }, [host]);
+  }, [blocked, host]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -122,7 +130,6 @@ export function DatabaseConnectionStatus() {
       window.removeEventListener("online", immediate);
     };
   }, []);
-  const blocked = status !== "healthy";
   useEffect(() => {
     setDatabaseUnavailable(blocked);
     if (!blocked) return;
