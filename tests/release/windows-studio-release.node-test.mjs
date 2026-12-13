@@ -698,6 +698,8 @@ test("release gates require exact candidate install, Rust update, and versioned 
     ),
   );
   assert.ok(online.includes("Install recovery acceptance dependencies"));
+  assert.ok(online.includes("Generate Prisma client for recovery acceptance"));
+  assert.ok(online.includes("run: pnpm exec prisma generate"));
   assert.ok(
     online.includes("ngt-studio-installer-candidate-${{ github.sha }}"),
   );

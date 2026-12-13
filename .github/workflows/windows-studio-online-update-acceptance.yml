@@ -80,6 +80,8 @@ jobs:
           cache: pnpm
       - name: Install recovery acceptance dependencies
         run: pnpm install --frozen-lockfile --config.node-linker=hoisted --config.package-import-method=copy
+      - name: Generate Prisma client for recovery acceptance
+        run: pnpm exec prisma generate
       - uses: actions/download-artifact@v4
         with:
           name: ngt-studio-installer-candidate-${{ github.sha }}
