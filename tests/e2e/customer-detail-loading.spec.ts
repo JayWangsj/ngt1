@@ -77,3 +77,41 @@ for (const [width, reducedMotion] of [
 test.afterAll(async () => {
   await db.$disconnect();
 });
+
+test("customer detail retains its compositor layer after the opening slide", async ({
+  page,
+}) => {
+  await seedTestDatabase();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/customers");
+  const cdp = await page.context().newCDPSession(page);
+  let layerNodes: number[] = [];
+  cdp.on("LayerTree.layerTreeDidChange", ({ layers }) => {
+    layerNodes = (layers ?? []).map(
+      (layer: { backendNodeId?: number }) => layer.backendNodeId ?? 0,
+    );
+  });
+  await cdp.send("LayerTree.enable");
+  const { root } = await cdp.send("DOM.getDocument");
+  const { nodeId } = await cdp.send("DOM.querySelector", {
+    nodeId: root.nodeId,
+    selector: ".customer-detail",
+  });
+  const { node } = await cdp.send("DOM.describeNode", { nodeId });
+  await page
+    .getByRole("link", { name: "Cliente Playwright", exact: true })
+    .click();
+  await expect(
+    page.locator('[data-customer-detail] input[name="name"]'),
+  ).toHaveValue("Cliente Playwright");
+  await expect(page.locator(".customer-detail")).toHaveCSS("transform", "none");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(layerNodes).toContain(node.backendNodeId);
+  await cdp.detach();
+});

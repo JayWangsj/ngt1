@@ -168,6 +168,8 @@
 }
 :global(dialog:has(> [data-customer-detail])) {
   transition-property: transform;
+  /* Keep controls on the same paint layer when the slide finishes. */
+  will-change: transform;
 }
 .phoneRow {
   display: flex;
