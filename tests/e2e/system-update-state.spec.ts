@@ -107,6 +107,12 @@ test("interrupted update popover shows one warning and aligned actions", async (
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     const status = await dialog
       .locator(".system-update-compact-status")
       .boundingBox();

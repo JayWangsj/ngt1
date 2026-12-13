@@ -15,7 +15,7 @@
   background: #fffefb;
 }
 
-.selected {
+.card.selected {
   transform: translateY(0) scale(1.002);
   border-color: #ead889;
   box-shadow: inset 2px 0 #f4c62d;

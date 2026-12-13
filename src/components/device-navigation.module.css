@@ -37,7 +37,7 @@
 .button > span {
   min-width: 0;
 }
-.button.active {
+.button:global(.nav-item).active {
   background: #ffed9b;
   color: #574200;
   font-weight: 500;
