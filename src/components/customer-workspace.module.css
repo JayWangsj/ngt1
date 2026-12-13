@@ -15,7 +15,6 @@
   min-width: 0;
 }
 .workspace {
-  --motion-slow: 0ms;
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
   gap: 18px;
@@ -111,6 +110,37 @@
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
+}
+.body,
+.actions {
+  visibility: hidden;
+}
+:global([data-workspace-content][data-open="true"]) .body,
+:global([data-workspace-content][data-open="true"]) .actions {
+  animation: revealControls var(--motion-slow) step-end forwards;
+}
+@keyframes revealControls {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(
+      html:not([data-motion="always"])
+        [data-workspace-content][data-open="true"]
+    )
+    .body,
+  :global(
+      html:not([data-motion="always"])
+        [data-workspace-content][data-open="true"]
+    )
+    .actions {
+    animation: none;
+    visibility: visible;
+  }
 }
 .body::-webkit-scrollbar {
   width: 6px;

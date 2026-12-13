@@ -86,6 +86,11 @@ test("customer controls keep their position and opacity after appearing at 150 p
   await page.goto("/customers");
   const samples = page.evaluate(async () => {
     const frames: { x: number; y: number; opacity: string[] }[] = [];
+    const opening: {
+      listWidth: number;
+      transform: string;
+      controlsVisible: boolean;
+    }[] = [];
     for (let frame = 0; frame < 60; frame++) {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
@@ -94,6 +99,15 @@ test("customer controls keep their position and opacity after appearing at 150 p
         '[data-workspace-content][data-open="true"] input[name="name"]',
       );
       if (!input) continue;
+      const dialog = input.closest("dialog")!;
+      const content = dialog.closest("[data-workspace-content]")!;
+      const controlsVisible = getComputedStyle(input).visibility === "visible";
+      opening.push({
+        listWidth: content.firstElementChild!.getBoundingClientRect().width,
+        transform: getComputedStyle(dialog).transform,
+        controlsVisible,
+      });
+      if (!controlsVisible) continue;
       const rect = input.getBoundingClientRect();
       const opacity: string[] = [];
       for (
@@ -104,7 +118,7 @@ test("customer controls keep their position and opacity after appearing at 150 p
         opacity.push(getComputedStyle(element).opacity);
       frames.push({ x: rect.x, y: rect.y, opacity });
     }
-    return frames;
+    return { frames, opening };
   });
   await page
     .getByRole("link", { name: "Cliente Playwright", exact: true })
@@ -112,7 +126,16 @@ test("customer controls keep their position and opacity after appearing at 150 p
   await expect(
     page.locator('[data-customer-detail] input[name="name"]'),
   ).toHaveValue("Cliente Playwright");
-  const frames = await samples;
+  const { frames, opening } = await samples;
+  const finalWidth = opening.at(-1)!.listWidth;
+  expect(
+    opening.some(
+      (frame) =>
+        !frame.controlsVisible &&
+        frame.transform !== "none" &&
+        frame.listWidth > finalWidth + 1,
+    ),
+  ).toBe(true);
   expect(frames.length).toBeGreaterThan(2);
   for (const axis of ["x", "y"] as const)
     expect(
