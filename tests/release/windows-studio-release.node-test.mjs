@@ -712,6 +712,11 @@ test("release gates require exact candidate install, Rust update, and versioned 
   );
   assert.ok(acceptanceAction.includes("inputs.acceptance == 'online-update'"));
   assert.ok(
+    acceptanceAction.indexOf("Install pinned acceptance dependencies") <
+      acceptanceAction.indexOf("Generate Prisma client for Windows acceptance"),
+  );
+  assert.ok(acceptanceAction.includes("run: pnpm exec prisma generate"));
+  assert.ok(
     acceptanceAction.includes(
       "inputs.acceptance == 'production-update' && github.token",
     ),

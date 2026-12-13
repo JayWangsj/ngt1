@@ -25,6 +25,9 @@ runs:
     - name: Install pinned acceptance dependencies
       shell: powershell
       run: pnpm install --frozen-lockfile --config.node-linker=hoisted --config.package-import-method=copy
+    - name: Generate Prisma client for Windows acceptance
+      shell: powershell
+      run: pnpm exec prisma generate
     - name: Download exact-SHA Draft Release assets
       if: inputs.mode == 'draft'
       shell: powershell
