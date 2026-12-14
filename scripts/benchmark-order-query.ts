@@ -134,6 +134,28 @@ async function run() {
       !process.env.NGT_BENCH_CASES.split(",").includes(q || "unpaid")
     )
       continue;
+    if (process.env.NGT_BENCH_CANDIDATE_ONLY === "1") {
+      const times: number[] = [];
+      let result: Awaited<ReturnType<typeof candidate>> | undefined;
+      for (let i = 0; i < warmups + samples; i++) {
+        const start = performance.now();
+        result = await candidate(q, isUnpaid);
+        if (i >= warmups) times.push(performance.now() - start);
+      }
+      console.log(
+        JSON.stringify({
+          scenario: q || "unpaid",
+          samples,
+          candidate: {
+            medianMs: stat(times, 0.5),
+            p95Ms: stat(times, 0.95),
+            totalCount: result?.totalCount,
+            fullOrders: result?.fullOrders,
+          },
+        }),
+      );
+      continue;
+    }
     const times: number[][] = [[], []];
     const rows = [0, 0];
     for (let i = 0; i < warmups + samples; i++) {

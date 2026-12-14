@@ -62,7 +62,7 @@ function interaction(path, action) {
   };
 }
 scenarios.customerDetail = interaction(
-  "/customers?q=Cliente%201",
+  "/customers?q=393300000001",
   async (page) => {
     const row = page.locator("[data-customer] a").first();
     const expected = (await row.locator("span").first().innerText()).trim();
@@ -72,7 +72,7 @@ scenarios.customerDetail = interaction(
       const input = panel?.querySelector("input");
       return (
         panel?.getAttribute("aria-busy") === "false" &&
-        input?.value === name &&
+        input?.value.trim() === name &&
         !input.disabled &&
         !input.closest("[inert]")
       );
