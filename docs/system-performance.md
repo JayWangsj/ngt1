@@ -67,6 +67,9 @@ on a single search result. That is a separate list-loading bottleneck.
 The same five-sample production run measured search at 4184/4805 ms before
 and 664/674 ms after (median/P95, including debounce). This is a 6.30× median
 improvement and still 24 ms above the 650 ms P95 target.
+The five-sample unpaid interaction measured 14505/16339 ms before and
+804/829 ms after (median/P95). Median speedup was 18.04×. The 500 ms P95
+target remains open.
 Cold runs, production backup/import at 500,000 orders, isolated installer
 upgrade/rollback and release qualification are pending.
 
@@ -80,5 +83,6 @@ upgrade/rollback and release qualification are pending.
    Customer Playwright checks cover progressive rows, out-of-order responses,
    history and failed drafts.
 3. Rollout: the 500,000-order migration and the index query plans were checked
-   locally. Timings for concurrent migration locks, packaged Windows upgrade
-   and rollback, and the complete production scenario matrix remain open.
+   locally. The index migration remains uncommitted pending packaged Windows
+   upgrade and rollback validation. Concurrent migration locks and the
+   complete production scenario matrix also remain open.
