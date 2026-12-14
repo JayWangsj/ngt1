@@ -73,6 +73,13 @@ target remains open.
 Cold runs, production backup/import at 500,000 orders, isolated installer
 upgrade/rollback and release qualification are pending.
 
+The one-sample system sweep identified the dashboard (about 12 seconds)
+and customer list (candidate 4.43 seconds, baseline over 20 seconds) as the
+next targets. The dashboard repeatedly creates a Rome date formatter while
+processing payment history. Reusing the formatter gave 107–115 ms to about
+2 ms for 3000 calls with equal output in three local runs. That measures the
+date helper only. A production page rerun after this change is still needed.
+
 ## Review
 
 1. Measurement: verified identical logical business data for all three pairs.

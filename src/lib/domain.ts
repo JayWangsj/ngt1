@@ -290,13 +290,14 @@ export function matchRule<T extends MatchableRule>(
   const generic = eligible.find((r) => !r.brand && !r.series && !r.model);
   return generic ? { rule: generic, level: "GENERIC" } : null;
 }
+const romeDayFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Rome",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 export function romeDay(date = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Rome",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  return romeDayFormatter.format(date);
 }
 export function isDiagnosticFault(values: string[]) {
   return values.some((value) =>
