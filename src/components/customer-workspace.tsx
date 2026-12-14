@@ -78,21 +78,21 @@ export function useCustomerWorkspace(
     if (!open || !panelElement.current) return;
     const element = panelElement.current;
     let frame = 0;
+    const updateHeight = () =>
+      setHeight(
+        window.innerHeight -
+          Math.max(12, element.getBoundingClientRect().top) -
+          12,
+      );
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() =>
-        setHeight(
-          window.innerHeight -
-            Math.max(12, element.getBoundingClientRect().top) -
-            12,
-        ),
-      );
+      frame = requestAnimationFrame(updateHeight);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element.closest("[data-workspace-layout]") ?? element);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, { passive: true });
-    measure();
+    updateHeight();
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -133,6 +133,7 @@ export function useCustomerWorkspace(
         setRecord(data);
         setDraft((current) =>
           !previousRecord ||
+          previousRecord.id !== data.id ||
           !current ||
           JSON.stringify(current) ===
             JSON.stringify(customerDraft(previousRecord))
@@ -146,7 +147,7 @@ export function useCustomerWorkspace(
           !controller.signal.aborted &&
           identity === requestSequence.current
         ) {
-          if (!previousRecord) {
+          if (!previousRecord || previousRecord.id !== selectedId) {
             setRecord(null);
             setDraft(null);
           }
@@ -185,8 +186,10 @@ export function useCustomerWorkspace(
     ++requestSequence.current;
     cancelAnimationFrame(focusFrame.current);
     setSelectedId(id);
-    setRecord(null);
-    setDraft(null);
+    if (!open) {
+      setRecord(null);
+      setDraft(null);
+    } else if (record) setDraft(customerDraft(record));
     setError("");
     setLoading(true);
     setTrigger(nextTrigger);
@@ -255,7 +258,7 @@ export function useCustomerWorkspace(
   const panel = (
     <section
       ref={panelElement}
-      style={{ maxHeight: height }}
+      style={{ height }}
       className={styles.detail}
       aria-busy={loading || busy}
       data-customer-detail
@@ -277,7 +280,7 @@ export function useCustomerWorkspace(
           onClick={() => request(() => close(true))}
         />
       </header>
-      <div className={styles.body} inert={busy}>
+      <div className={styles.body} inert={busy || loading}>
         {error && (
           <p className="message error" role="alert">
             {error}
@@ -288,170 +291,163 @@ export function useCustomerWorkspace(
             )}
           </p>
         )}
-        {loading ? (
-          <div className={styles.skeleton} role="status">
-            {it.loading}
-          </div>
-        ) : (
-          record &&
-          draft && (
-            <>
-              <form
-                id="customer-base-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (dirty && !busy) void save();
-                }}
-                className={styles.fields}
-              >
-                <Field label={it.customerWorkspace.nameLabel}>
-                  <input
-                    name="name"
-                    value={draft.name}
-                    required
-                    maxLength={120}
-                    onChange={(event) =>
-                      setDraft({ ...draft, name: event.target.value })
-                    }
-                  />
-                </Field>
-                <Field label={it.customerWorkspace.phoneLabel}>
-                  <input
-                    name="phone"
-                    value={draft.phone}
-                    required
-                    maxLength={30}
-                    onChange={(event) =>
-                      setDraft({ ...draft, phone: event.target.value })
-                    }
-                  />
-                </Field>
-                {draft.additionalPhones.map((phone, index) => (
-                  <div className={styles.phoneRow} key={index}>
-                    <Field label={`${it.phone} ${index + 2}`}>
-                      <input
-                        value={phone}
-                        required
-                        maxLength={30}
-                        onChange={(event) =>
-                          setDraft({
-                            ...draft,
-                            additionalPhones: draft.additionalPhones.map(
-                              (value, i) =>
-                                i === index ? event.target.value : value,
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <RecordIcon
-                      kind="delete"
-                      label={`${it.remove} ${it.phone} ${index + 2}`}
-                      onClick={() =>
+        {record && draft ? (
+          <>
+            <form
+              id="customer-base-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (dirty && !busy) void save();
+              }}
+              className={styles.fields}
+            >
+              <Field label={it.customerWorkspace.nameLabel}>
+                <input
+                  name="name"
+                  value={draft.name}
+                  required
+                  maxLength={120}
+                  onChange={(event) =>
+                    setDraft({ ...draft, name: event.target.value })
+                  }
+                />
+              </Field>
+              <Field label={it.customerWorkspace.phoneLabel}>
+                <input
+                  name="phone"
+                  value={draft.phone}
+                  required
+                  maxLength={30}
+                  onChange={(event) =>
+                    setDraft({ ...draft, phone: event.target.value })
+                  }
+                />
+              </Field>
+              {draft.additionalPhones.map((phone, index) => (
+                <div className={styles.phoneRow} key={index}>
+                  <Field label={`${it.phone} ${index + 2}`}>
+                    <input
+                      value={phone}
+                      required
+                      maxLength={30}
+                      onChange={(event) =>
                         setDraft({
                           ...draft,
-                          additionalPhones: draft.additionalPhones.filter(
-                            (_, i) => i !== index,
+                          additionalPhones: draft.additionalPhones.map(
+                            (value, i) =>
+                              i === index ? event.target.value : value,
                           ),
                         })
                       }
                     />
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="addDevice"
-                  disabled={draft.additionalPhones.length >= 2}
-                  onClick={() =>
-                    setDraft({
-                      ...draft,
-                      additionalPhones: [...draft.additionalPhones, ""],
-                    })
-                  }
-                >
-                  <Plus size={16} />
-                  {it.addPhone}
-                </Button>
-              </form>
-              <section className={styles.devices}>
-                <div className={styles.sectionHeading}>
-                  <h3>
-                    {it.customerWorkspace.devicesTitle}{" "}
-                    <small>{record.devices.length}</small>
-                  </h3>
+                  </Field>
+                  <RecordIcon
+                    kind="delete"
+                    label={`${it.remove} ${it.phone} ${index + 2}`}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        additionalPhones: draft.additionalPhones.filter(
+                          (_, i) => i !== index,
+                        ),
+                      })
+                    }
+                  />
                 </div>
-                {record.devices.length ? (
-                  record.devices.map((device) => (
-                    <CustomerDeviceCard
-                      key={device.id}
-                      device={device}
-                      hideImei
-                      onEdit={() =>
-                        request(() => setModal({ kind: "edit", device }))
-                      }
-                      onDelete={() =>
-                        request(() => setModal({ kind: "delete", device }))
-                      }
-                    />
-                  ))
-                ) : (
-                  <p className="empty">{it.noDevices}</p>
-                )}
-                <Button
-                  variant="addDevice"
-                  onClick={() => request(() => setModal({ kind: "create" }))}
+              ))}
+              <Button
+                type="button"
+                variant="addDevice"
+                disabled={draft.additionalPhones.length >= 2}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    additionalPhones: [...draft.additionalPhones, ""],
+                  })
+                }
+              >
+                <Plus size={16} />
+                {it.addPhone}
+              </Button>
+            </form>
+            <section className={styles.devices}>
+              <div className={styles.sectionHeading}>
+                <h3>
+                  {it.customerWorkspace.devicesTitle}{" "}
+                  <small>{record.devices.length}</small>
+                </h3>
+              </div>
+              {record.devices.length ? (
+                record.devices.map((device) => (
+                  <CustomerDeviceCard
+                    key={device.id}
+                    device={device}
+                    hideImei
+                    onEdit={() =>
+                      request(() => setModal({ kind: "edit", device }))
+                    }
+                    onDelete={() =>
+                      request(() => setModal({ kind: "delete", device }))
+                    }
+                  />
+                ))
+              ) : (
+                <p className="empty">{it.noDevices}</p>
+              )}
+              <Button
+                variant="addDevice"
+                onClick={() => request(() => setModal({ kind: "create" }))}
+              >
+                <Plus size={16} />
+                {it.customerWorkspace.addDevice}
+              </Button>
+            </section>
+            <section className={styles.history}>
+              <div className={styles.sectionHeading}>
+                <h3>
+                  {it.customerWorkspace.historyTitle}{" "}
+                  <small>{record.orderCount}</small>
+                </h3>
+                <Link
+                  className="dashboard-action-link"
+                  href={customerDetailUrl(record.id, query, initial, true)}
                 >
-                  <Plus size={16} />
-                  {it.customerWorkspace.addDevice}
-                </Button>
-              </section>
-              <section className={styles.history}>
-                <div className={styles.sectionHeading}>
-                  <h3>
-                    {it.customerWorkspace.historyTitle}{" "}
-                    <small>{record.orderCount}</small>
-                  </h3>
+                  <span className="dashboard-link-label">{it.viewAll}</span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </Link>
+              </div>
+              {record.orders.length ? (
+                record.orders.map((order) => (
                   <Link
-                    className="dashboard-action-link"
-                    href={customerDetailUrl(record.id, query, initial, true)}
+                    className={styles.order}
+                    key={order.id}
+                    href={`/orders/${order.id}?returnTo=${encodeURIComponent(customerListUrl(query, initial))}#top`}
                   >
-                    <span className="dashboard-link-label">{it.viewAll}</span>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </Link>
-                </div>
-                {record.orders.length ? (
-                  record.orders.map((order) => (
-                    <Link
-                      className={styles.order}
-                      key={order.id}
-                      href={`/orders/${order.id}?returnTo=${encodeURIComponent(customerListUrl(query, initial))}#top`}
+                    <span>
+                      <strong>{orderCode(order.code)}</strong>
+                      <small>
+                        {order.device.brand} {order.device.model}
+                      </small>
+                    </span>
+                    <time>
+                      {new Intl.DateTimeFormat(
+                        locale === "zh" ? "zh-CN" : "it-IT",
+                        { dateStyle: "short", timeZone: "Europe/Rome" },
+                      ).format(new Date(order.createdAt))}
+                    </time>
+                    <span
+                      className={`badge status-${order.status.toLowerCase()}`}
                     >
-                      <span>
-                        <strong>{orderCode(order.code)}</strong>
-                        <small>
-                          {order.device.brand} {order.device.model}
-                        </small>
-                      </span>
-                      <time>
-                        {new Intl.DateTimeFormat(
-                          locale === "zh" ? "zh-CN" : "it-IT",
-                          { dateStyle: "short", timeZone: "Europe/Rome" },
-                        ).format(new Date(order.createdAt))}
-                      </time>
-                      <span
-                        className={`badge status-${order.status.toLowerCase()}`}
-                      >
-                        {it.status[order.status]}
-                      </span>
-                    </Link>
-                  ))
-                ) : (
-                  <p className="empty">{it.noRepairHistory}</p>
-                )}
-              </section>
-            </>
-          )
-        )}
+                      {it.status[order.status]}
+                    </span>
+                  </Link>
+                ))
+              ) : (
+                <p className="empty">{it.noRepairHistory}</p>
+              )}
+            </section>
+          </>
+        ) : null}
       </div>
       <footer className={styles.actions}>
         <Button variant="cancel" disabled={busy} onClick={() => close(true)}>
@@ -501,6 +497,7 @@ export function useCustomerWorkspace(
   return {
     selectedId,
     open,
+    visible: open && Boolean(record || error),
     busy,
     request,
     close,

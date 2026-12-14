@@ -351,7 +351,7 @@ export function CustomerList({
           />
         </div>
         <WorkspaceDetails
-          open={detail.open}
+          open={detail.visible}
           width={480}
           minWorkspaceWidth={1086}
           titleId="customer-detail-title"
