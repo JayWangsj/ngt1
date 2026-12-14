@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import { customerDetailUrl, customerListUrl } from "@/lib/customer-initials";
@@ -69,8 +75,19 @@ export function useCustomerWorkspace(
   >(null);
   const saving = useRef(false);
   const requestSequence = useRef(0);
+  const activeRequest = useRef<{
+    id: string;
+    controller: AbortController;
+  } | null>(null);
   const focusFrame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(focusFrame.current);
+      activeRequest.current?.controller.abort();
+      activeRequest.current = null;
+    },
+    [],
+  );
   const panelElement = useRef<HTMLElement>(null);
   const [height, setHeight] = useState<number>();
   const open = Boolean(selectedId);
@@ -107,12 +124,14 @@ export function useCustomerWorkspace(
     draft &&
     JSON.stringify(draft) !== JSON.stringify(customerDraft(record)),
   );
-  useEffect(() => {
-    if (!selectedId) return;
+  function loadDetail(id: string) {
+    if (activeRequest.current?.id === id) return;
+    activeRequest.current?.controller.abort();
     const previousRecord = recordRef.current;
     const controller = new AbortController();
+    activeRequest.current = { id, controller };
     const identity = ++requestSequence.current;
-    fetch(`/api/customers/${encodeURIComponent(selectedId)}/detail`, {
+    fetch(`/api/customers/${encodeURIComponent(id)}/detail`, {
       signal: controller.signal,
       cache: "no-store",
     })
@@ -127,7 +146,7 @@ export function useCustomerWorkspace(
         if (
           controller.signal.aborted ||
           identity !== requestSequence.current ||
-          data.id !== selectedId
+          data.id !== id
         )
           return;
         setRecord(data);
@@ -147,7 +166,7 @@ export function useCustomerWorkspace(
           !controller.signal.aborted &&
           identity === requestSequence.current
         ) {
-          if (!previousRecord || previousRecord.id !== selectedId) {
+          if (!previousRecord || previousRecord.id !== id) {
             setRecord(null);
             setDraft(null);
           }
@@ -158,11 +177,22 @@ export function useCustomerWorkspace(
           );
           setLoading(false);
         }
+      })
+      .finally(() => {
+        if (activeRequest.current?.controller === controller)
+          activeRequest.current = null;
       });
-    return () => controller.abort();
-  }, [selectedId, retry, it.connectionError, it.customerWorkspace.unavailable]);
+  }
+  const refreshAfterHistory = useEffectEvent(() => {
+    if (selectedId) loadDetail(selectedId);
+  });
+  useEffect(() => {
+    if (retry > 0) refreshAfterHistory();
+  }, [retry]);
   function close(restoreFocus = false) {
     ++requestSequence.current;
+    activeRequest.current?.controller.abort();
+    activeRequest.current = null;
     cancelAnimationFrame(focusFrame.current);
     setSelectedId("");
     setError("");
@@ -192,6 +222,7 @@ export function useCustomerWorkspace(
     } else if (record) setDraft(customerDraft(record));
     setError("");
     setLoading(true);
+    loadDetail(id);
     setTrigger(nextTrigger);
     focusWithoutScrolling(nextTrigger);
     focusFrame.current = requestAnimationFrame(() =>
@@ -245,10 +276,9 @@ export function useCustomerWorkspace(
     });
   }
   function reload() {
-    ++requestSequence.current;
     setLoading(true);
     setError("");
-    setRetry((current) => current + 1);
+    if (selectedId) loadDetail(selectedId);
   }
   function changedDevice() {
     setChildPending(false);

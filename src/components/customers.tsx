@@ -24,7 +24,7 @@ import {
 export { customerListUrl } from "@/lib/customer-initials";
 import { useCustomerWorkspace } from "./customer-workspace";
 import workspaceStyles from "./customer-workspace.module.css";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Plus } from "lucide-react";
 import {
@@ -172,12 +172,15 @@ export function CustomerList({
     initial,
   );
   const normalized = query.trim().toLocaleLowerCase();
-  const counts = new Map<string, number>();
-  for (const customer of customers) {
-    const key = customerInitial(customer.name);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  if (initial && !counts.has(initial)) counts.set(initial, 0);
+  const counts = useMemo(() => {
+    const result = new Map<string, number>();
+    for (const customer of customers) {
+      const key = customerInitial(customer.name);
+      result.set(key, (result.get(key) ?? 0) + 1);
+    }
+    if (initial && !result.has(initial)) result.set(initial, 0);
+    return result;
+  }, [customers, initial]);
   const groups = [...counts.keys()].sort((a, b) =>
     a === "other" ? 1 : b === "other" ? -1 : a.localeCompare(b),
   );
@@ -191,18 +194,57 @@ export function CustomerList({
       label: `${key === "other" ? it.customerWorkspace.otherInitial : key} (${counts.get(key)})`,
     })),
   ];
-  const shown = customers.filter((c) =>
-    normalized
-      ? c.name.toLocaleLowerCase().includes(normalized) ||
-        [c.phone, ...c.phones.map((p) => p.phone)].some((phone) =>
-          phone.includes(normalized),
-        ) ||
-        c.deviceSearch.some((value) =>
-          value.toLocaleLowerCase().includes(normalized),
-        )
-      : !initial || customerInitial(c.name) === initial,
+  const shown = useMemo(
+    () =>
+      customers.filter((c) =>
+        normalized
+          ? c.name.toLocaleLowerCase().includes(normalized) ||
+            [c.phone, ...c.phones.map((p) => p.phone)].some((phone) =>
+              phone.includes(normalized),
+            ) ||
+            c.deviceSearch.some((value) =>
+              value.toLocaleLowerCase().includes(normalized),
+            )
+          : !initial || customerInitial(c.name) === initial,
+      ),
+    [customers, initial, normalized],
   );
-  const selectedIds = selected.filter((id) => shown.some((c) => c.id === id));
+  const selectedIds = useMemo(() => {
+    if (!selected.length) return selected;
+    const visibleIds = new Set(shown.map((customer) => customer.id));
+    return selected.filter((id) => visibleIds.has(id));
+  }, [selected, shown]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const [windowState, setWindowState] = useState({ shown, limit: 150 });
+  if (windowState.shown !== shown) setWindowState({ shown, limit: 150 });
+  const visibleCustomers = useMemo(
+    () => shown.slice(0, windowState.limit),
+    [shown, windowState.limit],
+  );
+  const moreRows = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const sentinel = moreRows.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting)
+          setWindowState((state) => ({ ...state, limit: state.limit + 150 }));
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visibleCustomers]);
+  const dateFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "it-IT", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        timeZone: "Europe/Rome",
+      }),
+    [locale],
+  );
   async function removeSelected() {
     if (!selectedIds.length || pending) return;
     if (
@@ -421,7 +463,7 @@ export function CustomerList({
                       </tr>
                     </thead>
                     <tbody>
-                      {shown.map((customer) => {
+                      {visibleCustomers.map((customer) => {
                         const href = customerDetailUrl(
                           customer.id,
                           query,
@@ -454,7 +496,7 @@ export function CustomerList({
                                     it.selectOption + " " + customer.name
                                   }
                                   disabled={pending}
-                                  checked={selectedIds.includes(customer.id)}
+                                  checked={selectedSet.has(customer.id)}
                                   onChange={(event) =>
                                     setSelected((current) =>
                                       event.target.checked
@@ -534,15 +576,9 @@ export function CustomerList({
                                 {it.lastRepairTime}:
                               </span>
                               {customer.lastRepairAt
-                                ? new Intl.DateTimeFormat(
-                                    locale === "zh" ? "zh-CN" : "it-IT",
-                                    {
-                                      year: "numeric",
-                                      month: "2-digit",
-                                      day: "2-digit",
-                                      timeZone: "Europe/Rome",
-                                    },
-                                  ).format(new Date(customer.lastRepairAt))
+                                ? dateFormat.format(
+                                    new Date(customer.lastRepairAt),
+                                  )
                                 : it.noRepairHistory}
                             </td>
                           </tr>
@@ -558,6 +594,21 @@ export function CustomerList({
                         {it.clearSearch}
                       </Button>
                     )}
+                  </div>
+                )}
+                {visibleCustomers.length < shown.length && (
+                  <div ref={moreRows}>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        setWindowState((state) => ({
+                          ...state,
+                          limit: state.limit + 150,
+                        }))
+                      }
+                    >
+                      {it.customerWorkspace.showMore}
+                    </Button>
                   </div>
                 )}
               </section>

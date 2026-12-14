@@ -471,6 +471,7 @@ export const it = {
     projectsCount: "{count} interventi",
   },
   customerWorkspace: {
+    showMore: "Mostra altri clienti",
     allCustomers: "Tutti i clienti",
     otherInitial: "Altri",
     initialNavigation: "Iniziale cliente",
