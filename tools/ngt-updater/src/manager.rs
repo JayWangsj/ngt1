@@ -1021,6 +1021,7 @@ fn copy_release(
     fs::create_dir_all(destination)
         .map_err(|error| format!("Unable to create candidate release: {error}"))?;
     let mut copied_bytes = 0u64;
+    let mut buffer = vec![0u8; 1024 * 1024];
     for (index, (relative, expected_hash)) in manifest.files.iter().enumerate() {
         if index % 32 == 0 {
             progress.check_cancel()?;
@@ -1041,6 +1042,7 @@ fn copy_release(
             progress,
             index,
             copied_bytes,
+            &mut buffer,
         )?;
         copied_bytes = copied_bytes.saturating_add(copied);
         progress.set_current_metrics(Some((index + 1) as u32), Some(copied_bytes));
@@ -1116,6 +1118,7 @@ fn copy_release_file(
     progress: &InstallProgress,
     index: usize,
     previously_copied: u64,
+    buffer: &mut [u8],
 ) -> Result<u64, String> {
     let mut input = File::open(source)
         .map_err(|error| format!("Unable to open release file {relative}: {error}"))?;
@@ -1126,11 +1129,10 @@ fn copy_release_file(
         .map_err(|error| format!("Unable to deploy {relative}: {error}"))?;
     let mut hash = Sha256::new();
     let mut copied = 0u64;
-    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         progress.check_cancel()?;
         let count = input
-            .read(&mut buffer)
+            .read(buffer)
             .map_err(|error| format!("Unable to read release file {relative}: {error}"))?;
         if count == 0 {
             break;
@@ -12833,6 +12835,7 @@ mod tests {
         fs::write(&source, &contents).unwrap();
         let expected = format!("{:x}", Sha256::digest(&contents));
         let progress = InstallProgress::new("stream-copy-test");
+        let mut buffer = vec![0u8; 1024 * 1024];
 
         assert_eq!(
             copy_release_file(
@@ -12843,6 +12846,7 @@ mod tests {
                 &progress,
                 0,
                 0,
+                &mut buffer,
             )
             .unwrap(),
             contents.len() as u64
@@ -12858,6 +12862,7 @@ mod tests {
             &progress,
             0,
             0,
+            &mut buffer,
         )
         .unwrap_err()
         .contains("changed while it was being deployed"));

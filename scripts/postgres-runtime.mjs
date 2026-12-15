@@ -54,7 +54,15 @@ export async function resolvePostgresRuntime(onTiming = () => {}) {
     ? runtimeFiles.map(([path]) => path.slice("runtime/postgres/".length))
     : ["bin/postgres.exe", "bin/pg_ctl.exe", "bin/initdb.exe"];
   const verifyRuntimeFiles = async (runtimePath) => {
-    for (const path of filesToVerify) await access(join(runtimePath, path));
+    // Keep filesystem work bounded when the bundle includes many DLLs or locale files.
+    const batchSize = 16;
+    for (let offset = 0; offset < filesToVerify.length; offset += batchSize) {
+      await Promise.all(
+        filesToVerify
+          .slice(offset, offset + batchSize)
+          .map((path) => access(join(runtimePath, path))),
+      );
+    }
   };
 
   const cache = join(
