@@ -370,6 +370,7 @@ export const zh: typeof it = {
     projectsCount: "{count} 项",
   },
   customerWorkspace: {
+    showMore: "显示更多客户",
     allCustomers: "全部客户",
     otherInitial: "其他",
     initialNavigation: "客户首字母",

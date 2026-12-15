@@ -34,7 +34,15 @@ describe.skipIf(process.platform !== "win32")(
       child = spawn(
         process.execPath,
         [
-          ...(mode ? ["--require", join(root, "refuse.cjs")] : []),
+          ...(mode
+            ? [
+                "--require",
+                join(
+                  root,
+                  mode === "stall-query" ? "stall-query.cjs" : "refuse.cjs",
+                ),
+              ]
+            : []),
           resolve("scripts/windows-db.mjs"),
         ],
         {
@@ -139,6 +147,26 @@ describe.skipIf(process.platform !== "win32")(
         `const Module=require('node:module');const original=Module._load;const start=performance.now();if(process.env.STARTUP_TEST_MODE==='always'){let tick=0;Date.now=()=>++tick%2?0:9000000000000;}Module._load=function(name,...args){const result=original.call(this,name,...args);if(name==='pg'){const Base=result.Client;return {...result,Client:class extends Base{async connect(){const mode=process.env.STARTUP_TEST_MODE;if(mode==='fatal'||mode==='always'||mode==='unknown-temporary'&&performance.now()-start<1500||performance.now()-start<25000&&mode==='temporary'){const e=new Error('injected startup refusal');if(mode!=='unknown-temporary')e.code=mode==='fatal'?'28P01':'57P03';throw e;}return super.connect();}}};}return result;};`,
       );
       await writeFile(
+        join(root, "stall-query.cjs"),
+        `const Module = require('node:module');
+const load = Module._load;
+let injected = false;
+Module._load = function (name, ...args) {
+  const result = load.call(this, name, ...args);
+  if (name !== 'pg') return result;
+  return { ...result, Client: class extends result.Client {
+    query(sql, ...params) {
+      if (!injected && typeof sql === 'string' && sql.includes('pg_database')) {
+        injected = true;
+        console.log('TEST: readiness query stalled');
+        return super.query('SELECT pg_sleep(30)', ...params);
+      }
+      return super.query(sql, ...params);
+    }
+  } };
+};`,
+      );
+      await writeFile(
         join(root, "studio-release.json"),
         JSON.stringify({
           files: { "runtime/postgres/bin/postgres.exe": "a".repeat(64) },
@@ -185,6 +213,20 @@ describe.skipIf(process.platform !== "win32")(
         await ready();
         expect(performance.now() - started).toBeGreaterThanOrEqual(1500);
         expect(child!.exitCode).toBeNull();
+        expect(output).not.toContain('"eventCode":"database.readiness.failed"');
+        expect(
+          (await probe("SELECT value FROM startup_probe WHERE id=1")).rows,
+        ).toEqual([{ value: "preserved" }]);
+      } finally {
+        await stop();
+      }
+    }, 15000);
+
+    it("retries a stalled authenticated readiness query with the original database", async () => {
+      try {
+        await start("stall-query", true);
+        await ready();
+        expect(output).toContain("TEST: readiness query stalled");
         expect(output).not.toContain('"eventCode":"database.readiness.failed"');
         expect(
           (await probe("SELECT value FROM startup_probe WHERE id=1")).rows,

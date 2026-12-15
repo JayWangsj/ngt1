@@ -9,30 +9,32 @@ import { getMessages } from "@/lib/i18n-server";
 export default async function Customers() {
   const it = await getMessages();
   const actor = await requireActor();
-  const metrics = await getCustomerMetrics(canViewReceiptData(actor.role));
-  const customers = await db.customer.findMany({
-    where: { deletedAt: null },
-    select: {
-      id: true,
-      name: true,
-      phone: true,
-      phones: { select: { phone: true } },
-      devices: {
-        where: { deletedAt: null },
-        select: {
-          brand: true,
-          model: true,
-          orders: {
-            orderBy: { createdAt: "desc" },
-            take: 1,
-            select: { createdAt: true },
+  const [metrics, customers] = await Promise.all([
+    getCustomerMetrics(canViewReceiptData(actor.role)),
+    db.customer.findMany({
+      where: { deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        phones: { select: { phone: true } },
+        devices: {
+          where: { deletedAt: null },
+          select: {
+            brand: true,
+            model: true,
+            orders: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { createdAt: true },
+            },
           },
         },
+        _count: { select: { devices: { where: { deletedAt: null } } } },
       },
-      _count: { select: { devices: { where: { deletedAt: null } } } },
-    },
-    orderBy: { name: "asc" },
-  });
+      orderBy: { name: "asc" },
+    }),
+  ]);
   return (
     <div className="workspace-list-page customers-page">
       <CustomerList

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Ellipsis } from "lucide-react";
 import {
+  type CSSProperties,
   useEffect,
   useId,
   useLayoutEffect,
@@ -21,7 +22,8 @@ import {
   readOrderMotionSettings,
   readOrderViewportFollow,
 } from "@/lib/order-motion";
-import { useMessages } from "./language";
+import { prefersReducedMotion } from "@/lib/motion-preference";
+import { useLanguage, useMessages } from "./language";
 import {
   StatusDropdown,
   type PrimaryStatusAction,
@@ -49,6 +51,108 @@ export type OrderListRow = {
   afterSalesOpen: boolean;
   type: "REPAIR" | "QUICK_SERVICE";
 };
+
+function OrderTextCell({
+  text,
+  href,
+  projects,
+  compact,
+}: {
+  text: string;
+  href?: string;
+  projects?: string;
+  compact?: boolean;
+}) {
+  const { locale } = useLanguage();
+  const viewport = useRef<HTMLSpanElement>(null);
+  const label = useRef<HTMLSpanElement>(null);
+  const fullText = useRef<HTMLSpanElement>(null);
+  const popoverId = useId();
+  const [overflow, setOverflow] = useState(0);
+
+  useLayoutEffect(() => {
+    const frame = viewport.current;
+    const content = label.current;
+    if (!frame || !content) return;
+    const measure = () => {
+      const pixels =
+        content.getBoundingClientRect().width -
+        frame.getBoundingClientRect().width;
+      setOverflow(pixels > 1 ? Math.ceil(pixels) : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [text]);
+
+  const line = (
+    <span className="order-text-viewport" ref={viewport}>
+      <span className="order-text-label" ref={label}>
+        {text}
+      </span>
+    </span>
+  );
+
+  return (
+    <td
+      className="order-text-cell"
+      data-overflow={overflow > 0 ? "true" : undefined}
+      style={{ "--order-text-overflow": `${overflow}px` } as CSSProperties}
+      onFocus={(event) => {
+        if (
+          overflow &&
+          event.target.matches("a:focus-visible, strong:focus-visible") &&
+          prefersReducedMotion()
+        ) {
+          fullText.current?.showPopover();
+        }
+      }}
+    >
+      <div className="order-text-line">
+        {href ? (
+          <Link
+            className="order-link order-customer-link"
+            href={href}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {line}
+            <ChevronRight size={15} aria-hidden="true" />
+          </Link>
+        ) : (
+          <strong tabIndex={overflow ? 0 : undefined}>{line}</strong>
+        )}
+        <button
+          className="order-text-reveal"
+          type="button"
+          aria-label={
+            locale === "zh" ? "查看完整文字" : "Mostra il testo completo"
+          }
+          disabled={!overflow}
+          popoverTarget={popoverId}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Ellipsis size={16} aria-hidden="true" />
+        </button>
+        <span
+          className="order-text-popover"
+          id={popoverId}
+          popover="auto"
+          ref={fullText}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {text}
+        </span>
+      </div>
+      {projects !== undefined && (
+        <small className={compact ? "order-project-summary" : undefined}>
+          {projects}
+        </small>
+      )}
+    </td>
+  );
+}
 
 function StatusControl({
   row,
@@ -585,6 +689,7 @@ export function OrderListBody({
         clone.querySelectorAll<HTMLTableCellElement>("td"),
       );
       clone.removeAttribute("data-order-id");
+      clone.inert = true;
       clone.classList.add("order-row-floating");
       clone
         .querySelectorAll<HTMLElement>("[id]")
@@ -849,54 +954,45 @@ export function OrderListBody({
               requestAnimationFrame(() => setActiveId(""));
             }}
           >
-            <td className="order-type-cell">
-              <span
-                className={`order-type-tag order-type-${row.type.toLowerCase().replace("_", "-")}`}
-              >
-                {it.orderTypes[row.type]}
-              </span>
-            </td>
-            <td>
-              <Link
-                className="order-link order-code-link"
-                href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}#top`}
-                onNavigate={() => {
-                  if (location.pathname !== "/orders") return;
-                  try {
-                    sessionStorage.setItem(
-                      `order-list-position:${returnTo}`,
-                      JSON.stringify({ returnTo, x: scrollX, y: scrollY }),
-                    );
-                  } catch {
-                    /* Storage may be unavailable in private sessions. */
-                  }
-                }}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <span>{row.code}</span>
-                <ChevronRight size={15} aria-hidden="true" />
-              </Link>
-            </td>
-            {!hideCustomer && (
-              <td>
+            <td className="order-identity-cell">
+              <div className="order-identity">
+                <span
+                  className={`order-type-tag order-type-${row.type.toLowerCase().replace("_", "-")}`}
+                >
+                  {it.orderTypes[row.type]}
+                </span>
                 <Link
-                  className="order-link order-customer-link"
-                  href={`/customers/${row.customerId}`}
+                  className="order-link order-code-link"
+                  href={`/orders/${row.id}?returnTo=${encodeURIComponent(returnTo)}#top`}
+                  onNavigate={() => {
+                    if (location.pathname !== "/orders") return;
+                    try {
+                      sessionStorage.setItem(
+                        `order-list-position:${returnTo}`,
+                        JSON.stringify({ returnTo, x: scrollX, y: scrollY }),
+                      );
+                    } catch {
+                      /* Storage may be unavailable in private sessions. */
+                    }
+                  }}
                   onClick={(event) => event.stopPropagation()}
                 >
-                  <span>{row.customerName}</span>
+                  <span>{row.code}</span>
                   <ChevronRight size={15} aria-hidden="true" />
                 </Link>
-              </td>
-            )}
-            <td>
-              <strong>
-                {row.brand} {row.model}
-              </strong>
-              <small className={compact ? "order-project-summary" : undefined}>
-                {row.projects}
-              </small>
+              </div>
             </td>
+            {!hideCustomer && (
+              <OrderTextCell
+                text={row.customerName}
+                href={`/customers/${row.customerId}`}
+              />
+            )}
+            <OrderTextCell
+              text={`${row.brand} ${row.model}`}
+              projects={row.projects}
+              compact={compact}
+            />
             <td className="order-inline-edit-cell order-status-cell">
               <StatusControl
                 row={row}

@@ -30,7 +30,12 @@ describe.skipIf(process.platform !== "win32")("PostgreSQL runtime", () => {
     let cache: string | undefined;
     try {
       await mkdir(join(fixture, "runtime/postgres/bin"), { recursive: true });
-      const files = ["postgres.exe", "pg_ctl.exe", "initdb.exe"];
+      const files = [
+        "postgres.exe",
+        "pg_ctl.exe",
+        "initdb.exe",
+        ...Array.from({ length: 32 }, (_, index) => `runtime-${index}.dll`),
+      ];
       for (const name of files)
         await writeFile(
           join(fixture, "runtime/postgres/bin", name),
@@ -56,7 +61,7 @@ describe.skipIf(process.platform !== "win32")("PostgreSQL runtime", () => {
       ) => {
         phases.push(phase);
         expect(metrics.elapsedMs).toBeGreaterThanOrEqual(0);
-        expect(metrics.phaseItemCount).toBe(3);
+        expect(metrics.phaseItemCount).toBe(files.length);
       };
       const first = await resolvePostgresRuntime(observe);
       cache = first.cache;
@@ -69,12 +74,12 @@ describe.skipIf(process.platform !== "win32")("PostgreSQL runtime", () => {
       phases.length = 0;
       await resolvePostgresRuntime(observe);
       expect(phases).toEqual(["runtime_manifest", "runtime_cache"]);
-      await rm(join(first.runtime, "bin/pg_ctl.exe"));
+      await rm(join(first.runtime, "bin/runtime-31.dll"));
       phases.length = 0;
       await resolvePostgresRuntime(observe);
       expect(phases).toContain("runtime_copy");
       expect(
-        await readFile(join(first.runtime, "bin/pg_ctl.exe"), "utf8"),
+        await readFile(join(first.runtime, "bin/runtime-31.dll"), "utf8"),
       ).toBe("test runtime");
       phases.length = 0;
       await writeFile(

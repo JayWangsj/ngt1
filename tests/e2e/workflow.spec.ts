@@ -5031,6 +5031,128 @@ test("filters inventory by compatible device and exposes compatibility", async (
   ).toBe(true);
 });
 
+test("order identities share one column and long customer and device text scroll on demand", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const db = new PrismaClient();
+  const name = "Alessandro " + "Bianchi".repeat(10);
+  const model = "Galaxy " + "Ultra".repeat(15);
+  try {
+    const device = await db.device.create({
+      data: {
+        brand: "Samsung",
+        model,
+        customer: { create: { name, phone: "+393339999978" } },
+      },
+    });
+    await db.workOrder.createMany({
+      data: [
+        { deviceId: device.id, fault: "Display", code: "R-20261211082" },
+        {
+          deviceId: device.id,
+          fault: "Display",
+          code: "S-20261211001",
+          type: "QUICK_SERVICE",
+        },
+      ],
+    });
+  } finally {
+    await db.$disconnect();
+  }
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/orders?month=all");
+  const order = page.getByRole("link", { name: "R-20261211082", exact: true });
+  const row = order.locator("xpath=ancestor::tr");
+  await expect(row.locator(".order-identity > :first-child")).toHaveText(
+    "Riparazione",
+  );
+  await expect(
+    page
+      .getByRole("link", { name: "S-20261211001", exact: true })
+      .locator("..")
+      .locator(".order-type-tag"),
+  ).toHaveText("Servizio rapido");
+  expect(await row.locator("td").count()).toBe(
+    await page.locator("thead th").count(),
+  );
+  const codeViewport = await order.locator("span").boundingBox();
+  const codeCell = await row.locator(".order-identity-cell").boundingBox();
+  expect(codeViewport!.x + codeViewport!.width).toBeLessThan(
+    codeCell!.x + codeCell!.width,
+  );
+  for (const cell of await row.locator(".order-text-cell").all()) {
+    const label = cell.locator(".order-text-label");
+    await expect(label).toHaveCSS("transform", "none");
+    await cell.hover();
+    await expect
+      .poll(() =>
+        cell.evaluate((el) => {
+          const label = el
+            .querySelector(".order-text-label")!
+            .getBoundingClientRect();
+          const viewport = el
+            .querySelector(".order-text-viewport")!
+            .getBoundingClientRect();
+          return Math.abs(label.right - viewport.right) <= 1;
+        }),
+      )
+      .toBe(true);
+    await page.mouse.move(0, 0);
+    await expect(label).toHaveCSS("transform", "none");
+  }
+  const customer = row.getByRole("link", { name, exact: true });
+  await page.keyboard.press("Tab");
+  await customer.focus();
+  await expect(row.locator(".order-text-label").first()).not.toHaveCSS(
+    "transform",
+    "none",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await order.focus();
+  await customer.focus();
+  await expect(row.locator(".order-text-label").first()).toHaveCSS(
+    "transform",
+    "none",
+  );
+  await expect(row.locator(".order-text-popover:popover-open")).toHaveText(
+    name,
+  );
+  await page.keyboard.press("Escape");
+  await customer.click();
+  await expect(page).toHaveURL(/\/customers\//);
+
+  const touch = await browser.newContext({
+    baseURL,
+    hasTouch: true,
+    viewport: { width: 1280, height: 850 },
+  });
+  try {
+    await touch.addCookies([
+      { name: "ngt-locale", value: "zh", url: baseURL! },
+    ]);
+    const touchPage = await touch.newPage();
+    await touchPage.goto("/orders?month=all");
+    const touchRow = touchPage
+      .getByRole("link", { name: "R-20261211082", exact: true })
+      .locator("xpath=ancestor::tr");
+    await expect(touchRow.locator(".order-type-tag")).toHaveText("维修服务");
+    await expect(
+      touchPage
+        .getByRole("link", { name: "S-20261211001", exact: true })
+        .locator("..")
+        .locator(".order-type-tag"),
+    ).toHaveText("快速服务");
+    await touchRow.getByRole("button", { name: "查看完整文字" }).last().tap();
+    await expect(
+      touchRow.locator(".order-text-popover:popover-open"),
+    ).toHaveText(`Samsung ${model}`);
+  } finally {
+    await touch.close();
+  }
+});
+
 test("repair list exposes month, status, due-date and payment controls", async ({
   page,
 }) => {
@@ -5098,12 +5220,16 @@ test("repair list exposes month, status, due-date and payment controls", async (
     (url) => url.searchParams.get("attention") === "unpaid",
   );
   const row = page.locator("tbody tr").first();
-  await expect(row.locator("td").first()).toHaveClass(/order-type-cell/);
-  await expect(row.locator("td").first()).toHaveText("Riparazione");
+  await expect(row.locator("td").first()).toHaveClass(/order-identity-cell/);
+  await expect(row.locator(".order-identity > :first-child")).toHaveText(
+    "Riparazione",
+  );
   await expect(row.locator(".order-code-link")).not.toContainText(
     "Riparazione",
   );
-  await expect(page.locator("thead th").first()).toHaveText("");
+  await expect(page.locator("thead th").first()).toHaveClass(
+    /order-identity-cell/,
+  );
   await row.hover();
   await expect(row).toHaveCSS("background-color", "rgb(255, 249, 232)");
   await expect(row).toHaveCSS("transform", /matrix\(1, 0, 0, 1, 0, -1\)/);
@@ -5127,7 +5253,7 @@ test("repair list exposes month, status, due-date and payment controls", async (
   await expect(row).not.toHaveClass(/order-row-active/);
 
   const customerLink = row.locator(".order-customer-link");
-  const customerUnderline = customerLink.locator("span");
+  const customerUnderline = customerLink.locator(".order-text-viewport");
   await expect(customerUnderline).toHaveCSS("overflow-x", "clip");
   await expect(customerUnderline).toHaveCSS("overflow-y", "visible");
   expect(
@@ -11402,7 +11528,7 @@ test("test tools generate linked data and persist repair motion tuning", async (
     rowTexts.push(...(await generatedRows.allTextContents()));
     customerNames.push(
       ...(await generatedRows
-        .locator(".order-customer-link span")
+        .locator(".order-customer-link .order-text-label")
         .allTextContents()),
     );
     const pagination = page.getByRole("navigation", {

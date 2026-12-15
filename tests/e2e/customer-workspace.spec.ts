@@ -23,6 +23,33 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+test("large customer lists render progressively while search still covers every customer", async ({
+  page,
+}) => {
+  await db.customer.createMany({
+    data: Array.from({ length: 170 }, (_, i) => ({
+      name: `Zeta fixture ${String(i).padStart(3, "0")}`,
+      phone: `+39335${String(i).padStart(7, "0")}`,
+    })),
+  });
+  await page.goto("/customers");
+  await expect(page.locator("tr[data-customer]")).toHaveCount(150);
+  const search = page.locator('input[type="search"]');
+  await search.fill("Zeta fixture 169");
+  await expect(page.locator("tr[data-customer]")).toHaveCount(1);
+  await expect(
+    page.getByRole("link", { name: "Zeta fixture 169" }),
+  ).toBeVisible();
+  await search.fill("");
+  await expect(page.locator("tr[data-customer]")).toHaveCount(150);
+  await page
+    .getByRole("button", { name: "Mostra altri clienti" })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await expect(
+    page.getByRole("link", { name: "Zeta fixture 169" }),
+  ).toBeAttached();
+});
+
 test("customer phones copy without selecting rows and compact details keep one scroll owner", async ({
   page,
 }) => {

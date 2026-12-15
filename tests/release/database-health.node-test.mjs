@@ -49,6 +49,7 @@ test("probe destroys a stalled socket within the total budget without replaying 
   }
   const result = await probeDatabase(Client, "not-logged", 20);
   assert.equal(result.errorCode, "DB_PROBE_TIMEOUT");
+  assert.equal(result.step, "connect");
   assert.equal(destroyed, 1);
   assert.equal(queries, 0);
 });
@@ -72,7 +73,21 @@ test("probe only executes SELECT 1 and preserves safe connection errors", async 
     ok: false,
     errorCode: "28P01",
     retryable: false,
+    step: "connect",
   });
+});
+
+test("reports a stalled query separately from connection failure", async () => {
+  class Client {
+    async connect() {}
+    query() {
+      return new Promise(() => {});
+    }
+    async end() {}
+  }
+  const result = await probeDatabase(Client, "not-logged", 20);
+  assert.equal(result.step, "query");
+  assert.equal(result.errorCode, "DB_PROBE_TIMEOUT");
 });
 
 test("pg internal timeouts and administrative disconnects remain recoverable", async () => {

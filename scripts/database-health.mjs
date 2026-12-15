@@ -40,10 +40,12 @@ export async function probeDatabase(Client, connectionString, budget = 3000) {
     application_name: "ngt-health-probe",
   });
   let timer;
+  let step = "connect";
   try {
     await Promise.race([
       (async () => {
         await client.connect();
+        step = "query";
         await client.query("SELECT 1");
       })(),
       new Promise((_, reject) => {
@@ -61,7 +63,7 @@ export async function probeDatabase(Client, connectionString, budget = 3000) {
     return { ok: true, errorCode: "none", retryable: false };
   } catch (error) {
     const errorCode = connectionCode(error);
-    return { ok: false, errorCode, retryable: transient.has(errorCode) };
+    return { ok: false, errorCode, retryable: transient.has(errorCode), step };
   } finally {
     clearTimeout(timer);
     // Never let a stalled socket keep the probe or the next iteration alive.
@@ -164,7 +166,11 @@ export function startDatabaseHealth({
         result.status === "healthy"
           ? "database.connection.recovered"
           : "database.connection.failed",
-        "runtime-probe",
+        result.step === "connect"
+          ? "probe-connect"
+          : result.step === "query"
+            ? "probe-query"
+            : "runtime-probe",
         result.errorCode,
         {
           severity: result.status === "healthy" ? "info" : "error",

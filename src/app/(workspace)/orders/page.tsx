@@ -5,6 +5,7 @@ import { PageHeader, OrderTable } from "@/components/common";
 import { OrderFilters } from "@/components/order-filters";
 import { balance, romeDay, statuses, type OrderStatus } from "@/lib/domain";
 import { requireActor } from "@/lib/session";
+import { optimizedOrderPage } from "@/lib/order-list-query";
 import {
   getBusinessDay,
   romeDateRange,
@@ -119,7 +120,9 @@ export default async function Orders({
         { inspectionResult: { contains: q, mode: "insensitive" } },
         { notes: { contains: q, mode: "insensitive" } },
         { code: { contains: q, mode: "insensitive" } },
-        ...(/^\d+$/.test(q) ? [{ number: Number(q) }] : []),
+        ...(/^\d+$/.test(q) && Number(q) <= 2147483647
+          ? [{ number: Number(q) }]
+          : []),
       ],
     });
   if (view === "active")
@@ -160,27 +163,62 @@ export default async function Orders({
     filters.push({ status: { notIn: [...closedStatuses] } });
   const where: Prisma.WorkOrderWhereInput =
     filters.length > 0 ? { AND: filters } : {};
-  const findOrders = (pagination: { skip?: number; take?: number } = {}) =>
-    db.workOrder.findMany({
-      where,
+  const findOrders = (
+    pagination: { skip?: number; take?: number } = {},
+    client: Prisma.TransactionClient = db,
+    ids?: string[],
+  ) =>
+    client.workOrder.findMany({
+      where: ids ? { id: { in: ids } } : where,
       include: {
         device: { include: { customer: true } },
         items: true,
         products: true,
         payments: true,
       },
-      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       ...pagination,
     });
   const requestedPage = Math.max(
     1,
-    Number.parseInt(query.page ?? "1", 10) || 1,
+    Math.min(2147483647, Number.parseInt(query.page ?? "1", 10) || 1),
   );
   let page: number;
   let pageCount: number;
   let totalCount: number;
   let orders: Awaited<ReturnType<typeof findOrders>> = [];
-  if (attention === "unpaid") {
+  const optimized =
+    attention === "unpaid" || /[\p{L}\p{N}]{3}/u.test(q)
+      ? await optimizedOrderPage(
+          {
+            q,
+            view,
+            status,
+            type,
+            attention,
+            range: month
+              ? romeDateRange(`${month}-01`, nextMonth(month))
+              : undefined,
+            today,
+          },
+          requestedPage,
+          pageSize,
+          (tx, ids) => findOrders({}, tx, ids),
+        ).catch((error: unknown) => {
+          // Prisma error messages can include the search text or connection details.
+          console.warn(
+            "[order-list] optimized read failed",
+            error instanceof Error ? error.name : "UnknownError",
+          );
+          return null;
+        })
+      : null;
+  if (optimized) {
+    totalCount = optimized.totalCount;
+    pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
+    page = Math.min(requestedPage, pageCount);
+    orders = optimized.orders;
+  } else if (attention === "unpaid") {
     const candidates = await findOrders();
     const unpaid = candidates.filter(
       (order) => balance(order.items, order.payments, order) > 0,

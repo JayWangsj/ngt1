@@ -24,6 +24,7 @@ pub struct Policy {
     stable_since: Option<Instant>,
     failures: u32,
     successes: u32,
+    confirming_recovery: bool,
     pub attempts: u32,
 }
 
@@ -35,6 +36,7 @@ impl Policy {
             stable_since: None,
             failures: 0,
             successes: 0,
+            confirming_recovery: false,
             attempts: 0,
         }
     }
@@ -52,6 +54,7 @@ impl Policy {
             if self.successes >= 2 {
                 self.failures = 0;
                 self.failure_since = None;
+                self.confirming_recovery = false;
             }
             if now.duration_since(self.stable_since.unwrap()) >= Duration::from_secs(600) {
                 self.attempts = 0;
@@ -81,13 +84,14 @@ impl Policy {
         self.stable_since = None;
         self.failures = 0;
         self.successes = 0;
+        self.confirming_recovery = true;
     }
     pub fn status(&self, value: &Observation) -> &'static str {
         if value.blocked || self.attempts >= 3 && self.failures > 0 {
             "blocked"
         } else if self.failures >= 2 {
             "reconnecting"
-        } else if self.failures > 0 {
+        } else if self.failures > 0 || self.confirming_recovery {
             "checking"
         } else {
             "healthy"
@@ -143,6 +147,22 @@ mod tests {
             Recovery::Blocked
         );
     }
+    #[test]
+    fn keeps_recovery_fenced_until_two_healthy_observations() {
+        let now = Instant::now();
+        let mut policy = Policy::new(now);
+        policy.recovered(now);
+        let healthy = Observation {
+            database: true,
+            application: true,
+            ..Default::default()
+        };
+        policy.observe(&healthy, now);
+        assert_eq!(policy.status(&healthy), "checking");
+        policy.observe(&healthy, now + Duration::from_secs(5));
+        assert_eq!(policy.status(&healthy), "healthy");
+    }
+
     #[test]
     fn caps_recovery_and_resets_only_after_ten_healthy_minutes() {
         let now = Instant::now();

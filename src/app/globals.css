@@ -1419,11 +1419,16 @@ td small {
 .order-table-compact {
   min-width: 900px;
 }
-.order-table th:first-child {
-  width: 92px;
+.order-table .order-identity-cell {
+  width: 226px;
 }
-.order-table th:nth-child(2) {
-  width: 125px;
+.order-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.order-identity > * {
+  flex-shrink: 0;
 }
 .badge {
   display: inline-flex;
@@ -4234,9 +4239,6 @@ html[data-sidebar-collapsed="true"] .sidebar-update-entry:focus-visible::after {
 .order-type-quick-service {
   color: #17634f;
   background: #dff5ec;
-}
-.order-type-cell {
-  width: 105px;
 }
 details.secondary-actions {
   position: relative;
@@ -7124,7 +7126,7 @@ summary.record-icon::-webkit-details-marker {
   text-overflow: ellipsis;
 }
 .order-due-cell {
-  width: 230px;
+  width: 125px;
 }
 .order-updated-cell {
   width: 125px;
@@ -7150,14 +7152,76 @@ summary.record-icon::-webkit-details-marker {
 .order-list-body .order-link {
   max-width: 100%;
 }
-.order-list-body .order-link > span,
-.order-list-body td > strong {
+.order-list-body .order-link > span {
   min-width: 0;
-  overflow: clip visible;
-  text-overflow: ellipsis;
 }
-.order-list-body td > strong {
+.order-text-line {
+  display: flex;
+  align-items: center;
+}
+.order-text-line > .order-link,
+.order-text-line > strong {
+  min-width: 0;
+}
+.order-text-viewport {
   display: block;
+  overflow: clip visible;
+}
+.order-text-label {
+  display: inline-block;
+}
+.order-text-cell[data-overflow]:has(:focus-visible) .order-text-label {
+  transform: translateX(calc(-1 * var(--order-text-overflow)));
+  transition: transform 650ms linear;
+}
+@media (hover: hover) {
+  .order-text-cell[data-overflow]:hover .order-text-label {
+    transform: translateX(calc(-1 * var(--order-text-overflow)));
+    transition: transform 650ms linear;
+  }
+}
+.order-text-reveal {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.order-text-reveal:disabled {
+  visibility: hidden;
+}
+.order-text-popover {
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
+}
+@media (any-pointer: coarse) {
+  .order-text-reveal {
+    display: inline-flex;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="always"])
+    .order-text-cell[data-overflow]
+    .order-text-label {
+    transform: none;
+    transition: none;
+  }
+  html:not([data-motion="always"]) .order-text-reveal {
+    display: inline-flex;
+  }
 }
 .order-list-body .order-link > span,
 .order-detail-card .order-customer-link > span,

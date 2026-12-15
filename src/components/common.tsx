@@ -135,8 +135,7 @@ export async function OrderTable({
       <table className={`order-table${compact ? " order-table-compact" : ""}`}>
         <thead>
           <tr>
-            <th aria-label={it.serviceType} />
-            <th>{it.order}</th>
+            <th className="order-identity-cell">{it.order}</th>
             {!hideCustomer && <th>{it.customer}</th>}
             <th>{it.device}</th>
             <th className="order-status-cell">{it.statusLabel}</th>

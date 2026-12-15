@@ -309,6 +309,7 @@ fn run_update_mutex_hold() -> Option<ExitCode> {
 }
 
 fn run(args: &Args) -> Result<()> {
+    let update_started = Instant::now();
     let log_path = update_log_path(&args.install_root, &args.update_id);
     append_log(&log_path, "Updater process started.")?;
 
@@ -364,6 +365,30 @@ fn run(args: &Args) -> Result<()> {
         }),
     )?;
     check_install_space(args, &context, installer_asset.size)?;
+    let checksum_started = Instant::now();
+    let checksum_path = download_root.join(format!("{}-{}", args.update_id, checksum_name));
+    let checksum_partial = checksum_path.with_extension("sha256.partial");
+    let expected_hash = (|| -> Result<String> {
+        download_small_asset(
+            &client,
+            args,
+            checksum_asset,
+            token.as_deref(),
+            &checksum_partial,
+        )?;
+        let checksum_text = fs::read_to_string(&checksum_partial)?;
+        let expected = verified_checksum(
+            &checksum_text,
+            &installer_name,
+            installer_asset.digest.as_deref(),
+        )?;
+        fs::rename(&checksum_partial, &checksum_path)?;
+        Ok(expected)
+    })()
+    .inspect_err(|_| {
+        let _ = fs::remove_file(&checksum_partial);
+    })?;
+    log_update_timing(&log_path, "checksum_metadata", checksum_started);
     append_log(
         &log_path,
         &format!(
@@ -372,6 +397,7 @@ fn run(args: &Args) -> Result<()> {
         ),
     )?;
 
+    let download_started = Instant::now();
     let result = download_asset(
         &client,
         args,
@@ -384,12 +410,13 @@ fn run(args: &Args) -> Result<()> {
         Ok(hash) => hash,
         Err(error) => {
             let _ = fs::remove_file(&partial_path);
+            let _ = fs::remove_file(&checksum_path);
             return Err(error);
         }
     };
-    fs::rename(&partial_path, &installer_path)
-        .map_err(|error| UpdateError::new("downloading", error.to_string()))?;
+    log_update_timing(&log_path, "installer_download", download_started);
 
+    let verification_started = Instant::now();
     write_progress(
         args,
         "verifying",
@@ -400,30 +427,17 @@ fn run(args: &Args) -> Result<()> {
             "progressKnown": true,
         }),
     )?;
-    let checksum_path = download_root.join(format!("{}-{}", args.update_id, checksum_name));
-    let checksum_partial = checksum_path.with_extension("sha256.partial");
-    download_small_asset(
-        &client,
-        args,
-        checksum_asset,
-        token.as_deref(),
-        &checksum_partial,
-    )?;
-    let checksum_text = fs::read_to_string(&checksum_partial)?;
-    fs::rename(&checksum_partial, &checksum_path)?;
-    let expected_hash = parse_checksum(&checksum_text, &installer_name)?;
-    if !digest_matches(&downloaded_hash, &expected_hash)
-        || installer_asset.digest.as_deref().is_some_and(|digest| {
-            !digest.eq_ignore_ascii_case(&format!("sha256:{}", expected_hash))
-        })
-    {
-        let _ = fs::remove_file(&installer_path);
+    if !digest_matches(&downloaded_hash, &expected_hash) {
+        let _ = fs::remove_file(&partial_path);
         let _ = fs::remove_file(&checksum_path);
         return Err(UpdateError::new(
             "verifying",
             "The installer checksum does not match the verified Release metadata.",
         ));
     }
+    fs::rename(&partial_path, &installer_path)
+        .map_err(|error| UpdateError::new("verifying", error.to_string()))?;
+    log_update_timing(&log_path, "installer_verification", verification_started);
     append_log(&log_path, "Installer size and SHA-256 verified.")?;
 
     write_progress(
@@ -436,7 +450,9 @@ fn run(args: &Args) -> Result<()> {
             "progressKnown": true,
         }),
     )?;
+    let installation_started = Instant::now();
     let setup_result = run_installer(args, &installer_path, &log_path)?;
+    log_update_timing(&log_path, "installer_execution", installation_started);
     if let Err(error) = ensure_installer_succeeded(args, &setup_result) {
         let _ = append_log(
             &log_path,
@@ -453,14 +469,19 @@ fn run(args: &Args) -> Result<()> {
     )?;
 
     write_progress(args, "validating", "validating", json!({}))?;
+    let health_started = Instant::now();
     let build_commit = verify_installed_release(args, &client, &log_path)?;
+    log_update_timing(&log_path, "installed_runtime_health", health_started);
     append_log(
         &log_path,
         "Installed release and application health verified.",
     )?;
+    let cleanup_started = Instant::now();
     let cleanup_warning = remove_owned_downloads(&args.install_root, &args.update_id)
         .err()
         .map(|error| redact(&format!("{}: {}", error.stage, error.message)));
+    log_update_timing(&log_path, "download_cleanup", cleanup_started);
+    log_update_timing(&log_path, "before_complete_status", update_started);
     write_progress(
         args,
         "complete",
@@ -1823,6 +1844,27 @@ fn update_mutex_name(install_root: &Path) -> Result<String> {
         .map_err(|error| UpdateError::new("running", error))
 }
 
+fn log_update_timing(path: &Path, phase: &str, started: Instant) {
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let _ = append_log(
+        path,
+        &format!("Update timing: phase={phase}; elapsedMs={elapsed_ms}."),
+    );
+    if let Some(logger) = updater_diagnostics() {
+        logger.record_with_metrics(
+            DiagnosticComponent::Updater,
+            "info",
+            "updater.phase.completed",
+            phase,
+            "none",
+            ngt_updater::diagnostics::EventMetrics {
+                elapsed_ms: Some(elapsed_ms),
+                ..Default::default()
+            },
+        );
+    }
+}
+
 fn append_log(path: &Path, message: &str) -> Result<()> {
     let line = format!("{} {}\n", now(), redact(message));
     if append_bounded_update_log(path, line.as_bytes()).is_err() {
@@ -1960,6 +2002,19 @@ fn now() -> String {
 
 fn hex_digest(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{:02x}", byte)).collect()
+}
+
+fn verified_checksum(text: &str, filename: &str, release_digest: Option<&str>) -> Result<String> {
+    let expected = parse_checksum(text, filename)?;
+    if release_digest
+        .is_some_and(|digest| !digest.eq_ignore_ascii_case(&format!("sha256:{expected}")))
+    {
+        return Err(UpdateError::new(
+            "verifying",
+            "The installer checksum does not match the verified Release metadata.",
+        ));
+    }
+    Ok(expected)
 }
 
 fn digest_matches(actual: &str, expected: &str) -> bool {
@@ -2402,6 +2457,26 @@ mod tests {
             "update.exe"
         )
         .is_err());
+    }
+
+    #[test]
+    fn validates_checksum_metadata_before_downloading_the_installer() {
+        let hash = "a".repeat(64);
+        let text = format!("{hash}  update.exe");
+        assert_eq!(verified_checksum(&text, "update.exe", None).unwrap(), hash);
+        assert!(verified_checksum(
+            &text,
+            "update.exe",
+            Some(&format!("sha256:{}", hash.to_uppercase()))
+        )
+        .is_ok());
+        assert!(verified_checksum(
+            &text,
+            "update.exe",
+            Some(&format!("sha256:{}", "b".repeat(64)))
+        )
+        .is_err());
+        assert!(verified_checksum(&text, "other.exe", None).is_err());
     }
 
     #[test]
