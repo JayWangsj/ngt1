@@ -1040,8 +1040,7 @@ fn copy_release(
             relative,
             expected_hash,
             progress,
-            index,
-            copied_bytes,
+            (index, copied_bytes),
             &mut buffer,
         )?;
         copied_bytes = copied_bytes.saturating_add(copied);
@@ -1116,8 +1115,7 @@ fn copy_release_file(
     relative: &str,
     expected_hash: &str,
     progress: &InstallProgress,
-    index: usize,
-    previously_copied: u64,
+    (index, previously_copied): (usize, u64),
     buffer: &mut [u8],
 ) -> Result<u64, String> {
     let mut input = File::open(source)
@@ -12844,8 +12842,7 @@ mod tests {
                 "source.bin",
                 &expected,
                 &progress,
-                0,
-                0,
+                (0, 0),
                 &mut buffer,
             )
             .unwrap(),
@@ -12860,8 +12857,7 @@ mod tests {
             "source.bin",
             &"0".repeat(64),
             &progress,
-            0,
-            0,
+            (0, 0),
             &mut buffer,
         )
         .unwrap_err()
