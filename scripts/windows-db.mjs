@@ -14,7 +14,7 @@ import { dirname, resolve, join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { resolvePostgresRuntime } from "./postgres-runtime.mjs";
-import { startDatabaseHealth } from "./database-health.mjs";
+import { connectionCode, startDatabaseHealth } from "./database-health.mjs";
 
 const scriptStarted = performance.now();
 const workspace = resolve(process.env.NGT_RUNTIME_STATE ?? ".local");
@@ -24,7 +24,11 @@ let stopping = false;
 let shutdownFromManager = false;
 let postgresProcess;
 let stopHealth = () => {};
+let readinessClient;
 let controlInput = "";
+function cancelReadiness() {
+  readinessClient?.connection?.stream?.destroy();
+}
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   controlInput = `${controlInput}${chunk}`.slice(-128);
@@ -36,6 +40,8 @@ process.stdin.on("data", (chunk) => {
   shutdownFromManager = true;
   stopping = true;
   stopHealth();
+  cancelReadiness();
+  process.stdin.pause();
   void unlink(readyFile).catch(() => {});
   if (!postgresProcess) process.exit(0);
 });
@@ -43,6 +49,7 @@ async function stopFromSignal() {
   if (stopping) return;
   stopping = true;
   stopHealth();
+  cancelReadiness();
   await unlink(readyFile).catch(() => {});
   if (!postgresProcess) process.exit(0);
   try {
@@ -376,6 +383,8 @@ postgres.stderr.on("data", (chunk) => {
 });
 postgres.on("exit", (code, signal) => {
   if (shutdownFromManager) {
+    cancelReadiness();
+    process.stdin.pause();
     if (code === 0) {
       process.exitCode = 0;
       return;
@@ -395,6 +404,7 @@ postgres.on("exit", (code, signal) => {
     code === 0 ? "POSTGRES_EXIT_0" : `POSTGRES_EXIT_${code ?? "UNKNOWN"}`;
   if (!ready) {
     earlyExitCode = errorCode;
+    cancelReadiness();
     return;
   }
   emitDiagnostic("database.postgres.exited", "runtime", errorCode, {
@@ -415,12 +425,13 @@ const connection = `postgresql://ngt:${secrets.password}@127.0.0.1:${databasePor
 const readinessStarted = performance.now();
 const supervisedReadiness =
   managerManaged && process.env.NGT_DATABASE_MANAGED_READINESS === "1";
-const readinessDeadline = supervisedReadiness
-  ? Infinity
-  : scriptStarted + 90_000;
+// Keep the launcher bounded as well as the manager. A stalled authenticated
+// socket must still leave a readiness diagnostic and respond to shutdown.
+const readinessDeadline = scriptStarted + 90_000;
 
 let readinessAttempts = 0;
 let lastConnectionCode = "DB_READY_TIMEOUT";
+let readinessStep = "connect";
 while (performance.now() < readinessDeadline) {
   if (earlyExitCode || stopping) break;
   readinessAttempts += 1;
@@ -428,20 +439,37 @@ while (performance.now() < readinessDeadline) {
   const client = new Client({
     connectionString: `${connection}postgres`,
     connectionTimeoutMillis: Math.max(1, Math.min(500, remaining)),
-    query_timeout: supervisedReadiness ? 0 : Math.max(1, remaining),
+    query_timeout: Math.max(1, Math.min(3000, remaining)),
+    statement_timeout: Math.max(1, Math.min(3000, remaining)),
   });
+  client.on("error", () => {});
+  readinessClient = client;
+  let probeTimedOut = false;
+  const timer = setTimeout(
+    () => {
+      probeTimedOut = true;
+      cancelReadiness();
+    },
+    Math.max(1, Math.min(3500, remaining)),
+  );
   try {
+    readinessStep = "connect";
     await client.connect();
+    readinessStep = "query";
     const found = await client.query(
       "SELECT 1 FROM pg_database WHERE datname = 'ngt'",
     );
+    if (stopping || earlyExitCode) break;
     if (!found.rowCount) await client.query("CREATE DATABASE ngt");
     await client.end();
     ready = true;
     break;
   } catch (error) {
-    lastConnectionCode = safeErrorCode(error);
-    await client.end().catch(() => {});
+    lastConnectionCode = probeTimedOut
+      ? "DB_PROBE_TIMEOUT"
+      : connectionCode(error);
+    if (lastConnectionCode === "DB_PROBE_FAILED")
+      lastConnectionCode = "UNKNOWN";
     if (
       earlyExitCode ||
       stopping ||
@@ -451,6 +479,8 @@ while (performance.now() < readinessDeadline) {
         "ECONNRESET",
         "ETIMEDOUT",
         "08006",
+        "57014",
+        "DB_PROBE_TIMEOUT",
         "UNKNOWN",
       ].includes(lastConnectionCode)
     )
@@ -461,6 +491,11 @@ while (performance.now() < readinessDeadline) {
         Math.max(0, Math.min(250, readinessDeadline - performance.now())),
       ),
     );
+  } finally {
+    clearTimeout(timer);
+    client.connection?.stream?.destroy();
+    void client.end().catch(() => {});
+    readinessClient = undefined;
   }
 }
 if (!ready) {
@@ -488,7 +523,7 @@ if (!ready) {
   );
   await new Promise((resolve) =>
     process.stderr.write(
-      `Database readiness failed; attempts=${readinessAttempts}; elapsedMs=${elapsedMs}; errorCode=${errorCode}; lastConnectionCode=${lastConnectionCode}.\n${postgresError.trim()}\n`,
+      `Database readiness failed; step=${readinessStep}; attempts=${readinessAttempts}; elapsedMs=${elapsedMs}; errorCode=${errorCode}; lastConnectionCode=${lastConnectionCode}.\n${postgresError.trim()}\n`,
       resolve,
     ),
   );

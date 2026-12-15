@@ -1785,10 +1785,22 @@ pub fn export_diagnostics_with_installer_log(
             let recovery = grouped_events.iter().rev().find(|candidate| {
                 event.operation_id != "none"
                     && candidate.operation_id == event.operation_id
-                    && candidate.event_code == "installer.recovery.stage"
+                    && (candidate.event_code == "installer.recovery.stage"
+                        || (candidate.utc_time >= event.utc_time
+                            && matches!(
+                                candidate.event_code.as_str(),
+                                "runtime.recovery.completed"
+                                    | "runtime.recovery.failed"
+                                    | "runtime.recovery.cancelled"
+                            )))
             });
             let recovery = recovery
-                .map(|event| event.phase.as_str())
+                .map(|event| match event.event_code.as_str() {
+                    "runtime.recovery.completed" => "runtime restored",
+                    "runtime.recovery.failed" => "runtime recovery blocked",
+                    "runtime.recovery.cancelled" => "runtime recovery cancelled",
+                    _ => event.phase.as_str(),
+                })
                 .unwrap_or("unknown (not recorded for this operation)");
             let explanation = format!("diagnosticId={} operationId={}\nfailure step: {}\nerror code: {}\nrecovery result: {}\nreason: {}\n\n",
                 event.diagnostic_id, event.operation_id, event.phase, event.error_code, recovery,
@@ -2608,9 +2620,11 @@ fn is_desktop_lifecycle_event(event: &DiagnosticEvent) -> bool {
             || event.event_code.starts_with("manager.startup.")
             || event.event_code == "manager.build"
             || event.event_code.starts_with("runtime.startup.")
-            || event.event_code.starts_with("runtime.shutdown."))
+            || event.event_code.starts_with("runtime.shutdown.")
+            || event.event_code.starts_with("runtime.recovery."))
         || (event.component == Component::Database
             && event.event_code.starts_with("database.startup."))
+        || (event.component == Component::Updater && event.event_code == "updater.phase.completed")
 }
 
 fn same_event_group(first: &DiagnosticEvent, next: &DiagnosticEvent) -> bool {
@@ -3047,6 +3061,41 @@ mod tests {
         assert!(report.contains("no retained matching structured event"));
         assert!(!report.contains("user@example.com"));
         assert!(!report.contains("do-not-export"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_reports_the_terminal_outcome_of_runtime_recovery() {
+        let root = temp_root("runtime-recovery-report");
+        let output = root.join("diagnostic.txt");
+        let logs =
+            LogSession::start(&root, "recovery-attempt", "2.0.38", LogOwner::Manager).unwrap();
+        let id = logs.record(
+            Component::Manager,
+            "error",
+            "runtime.startup.database.failed",
+            "database-ready",
+            "DATABASE_READY_TIMEOUT",
+        );
+        logs.record(
+            Component::Manager,
+            "error",
+            "runtime.recovery.failed",
+            "blocked",
+            "RECOVERY_REQUIRES_REVIEW",
+        );
+        logs.set_operation_id("another-attempt");
+        logs.record(
+            Component::Manager,
+            "info",
+            "runtime.recovery.completed",
+            "database",
+            "none",
+        );
+        logs.finish();
+        export_diagnostics(&root, &output).unwrap();
+        let report = fs::read_to_string(output).unwrap();
+        assert!(report.contains(&format!("diagnosticId={id} operationId=recovery-attempt\nfailure step: database-ready\nerror code: DATABASE_READY_TIMEOUT\nrecovery result: runtime recovery blocked")));
         fs::remove_dir_all(root).unwrap();
     }
 

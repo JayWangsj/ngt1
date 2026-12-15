@@ -66,6 +66,10 @@ static RUNTIME_UI_PHASE_STARTED_TICK: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 static RUNTIME_HEALTHY: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
+static RECOVERY_RETRY_AVAILABLE: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static RECOVERY_RETRY_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static RUNTIME_UI_HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static TRAY_EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -3569,6 +3573,14 @@ unsafe extern "system" fn session_end_window_proc(
                 let diagnostics =
                     runtime_ui_text("导出诊断报告", "Esporta diagnostica", "Export diagnostics");
                 AppendMenuW(menu, MF_STRING, 3, diagnostics.as_ptr());
+                if RECOVERY_RETRY_AVAILABLE.load(Ordering::SeqCst) {
+                    let retry = runtime_ui_text(
+                        "重试数据库恢复",
+                        "Riprova il ripristino del database",
+                        "Retry database recovery",
+                    );
+                    AppendMenuW(menu, MF_STRING, 4, retry.as_ptr());
+                }
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
                 AppendMenuW(menu, MF_STRING, 2, exit.as_ptr());
                 let mut point: POINT = std::mem::zeroed();
@@ -3590,6 +3602,9 @@ unsafe extern "system" fn session_end_window_proc(
                         let _ = thread::Builder::new()
                             .name("ngt-native-diagnostics".into())
                             .spawn(export_native_diagnostics);
+                    }
+                    4 => {
+                        RECOVERY_RETRY_REQUESTED.store(true, Ordering::SeqCst);
                     }
                     2 => {
                         TRAY_EXIT_REQUESTED.store(true, Ordering::SeqCst);
@@ -5689,7 +5704,7 @@ fn stop_database_launcher(
                 false
             }
         };
-        if is_running {
+        if is_running && postgres_marker_belongs_to_job(job, &data) {
             let stop_args = vec![
                 std::ffi::OsString::from("-D"),
                 data.as_os_str().to_owned(),
@@ -5711,6 +5726,9 @@ fn stop_database_launcher(
             if !matches!(status, Ok(Some(ref status)) if status.success()) {
                 error_code.get_or_insert("DATABASE_FAST_STOP_FAILED");
             }
+        } else if is_running && fs::symlink_metadata(data.join("postmaster.pid")).is_ok() {
+            // The marker is not authority to stop a process outside this job.
+            error_code.get_or_insert("DATABASE_PROCESS_OWNERSHIP_UNVERIFIED");
         }
     } else if job.active_processes().unwrap_or(0) > 0 {
         error_code = Some("DATABASE_CONTROL_DATA_MISSING");
@@ -5727,7 +5745,7 @@ fn stop_database_launcher(
                 .and_then(|status| status.code());
             let graceful = error_code.is_none() && exit_code == Some(0);
             return StopOutcome {
-                confirmed: true,
+                confirmed: error_code != Some("DATABASE_PROCESS_OWNERSHIP_UNVERIFIED"),
                 error_code: if graceful {
                     None
                 } else {
@@ -5744,13 +5762,59 @@ fn stop_database_launcher(
         thread::sleep(Duration::from_millis(100));
     }
     let terminated = job.terminate_and_wait().is_ok();
-    let exit_code = database.wait().ok().and_then(|status| status.code());
+    let exit_code = database
+        .try_wait()
+        .ok()
+        .flatten()
+        .and_then(|status| status.code());
     StopOutcome {
-        confirmed: terminated && job.active_processes().ok() == Some(0),
+        confirmed: terminated
+            && job.active_processes().ok() == Some(0)
+            && error_code != Some("DATABASE_PROCESS_OWNERSHIP_UNVERIFIED"),
         error_code: error_code.or(Some("DATABASE_SHUTDOWN_TIMEOUT")),
         exit_code,
         elapsed_ms: started.elapsed().as_millis() as u64,
     }
+}
+
+#[cfg(windows)]
+fn postgres_marker_belongs_to_job(job: &RuntimeJob, data: &Path) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let marker = data.join("postmaster.pid");
+    let Ok(metadata) = fs::symlink_metadata(&marker) else {
+        return false;
+    };
+    if !metadata.is_file() || is_reparse(&metadata) || metadata.len() > 4096 {
+        return false;
+    }
+    let Ok(contents) = fs::read_to_string(marker) else {
+        return false;
+    };
+    let mut lines = contents.lines();
+    let Some(pid) = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u32>().ok())
+    else {
+        return false;
+    };
+    let Some(directory) = lines.next() else {
+        return false;
+    };
+    if !matches!((fs::canonicalize(directory), fs::canonicalize(data)), (Ok(recorded), Ok(expected)) if recorded == expected)
+    {
+        return false;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let mut owned = 0;
+    let checked = unsafe { IsProcessInJob(handle, job.0, &mut owned) };
+    unsafe { CloseHandle(handle) };
+    checked != 0 && owned != 0
 }
 
 #[cfg(windows)]
@@ -8978,6 +9042,7 @@ fn monitor_runtime(
             let mut last_sequence = 0;
             let mut changed = Instant::now();
             while !cancel.load(Ordering::SeqCst) {
+                let mut repeated_success = false;
                 let snapshot = fs::read(root.join("state/runtime/database-health.json"))
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
@@ -8986,11 +9051,24 @@ fn monitor_runtime(
                     snapshot.filter(|v| v["runId"] == run_id && v["pid"] == database_pid)
                 {
                     let sequence = value["sequence"].as_u64().unwrap_or(0);
+                    repeated_success =
+                        sequence != 0 && sequence == last_sequence && value["ok"] == true;
                     if sequence > last_sequence {
                         last_sequence = sequence;
                         changed = Instant::now();
                     }
-                    if changed.elapsed() <= Duration::from_secs(15) {
+                    if sequence != 0
+                        && changed.elapsed() <= Duration::from_secs(15)
+                        && value["updatedAt"]
+                            .as_str()
+                            .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
+                            .is_some_and(|date| {
+                                (chrono::Utc::now() - date.with_timezone(&chrono::Utc))
+                                    .num_milliseconds()
+                                    .unsigned_abs()
+                                    <= 15_000
+                            })
+                    {
                         observation.database = value["ok"] == true;
                         observation.blocked = value["status"] == "blocked";
                         observation.error_code = value["errorCode"]
@@ -9000,9 +9078,10 @@ fn monitor_runtime(
                     }
                 }
                 if observation.error_code.is_empty() {
+                    repeated_success = false;
                     if let Some(value) = independent_database_probe(&probe_config) {
                         observation.database = value["ok"] == true;
-                        observation.blocked = value["retryable"] != true;
+                        observation.blocked = !observation.database && value["retryable"] != true;
                         observation.error_code = if observation.database {
                             "DATABASE_MONITOR_STALE".into()
                         } else {
@@ -9060,7 +9139,13 @@ fn monitor_runtime(
                 if cancel.load(Ordering::SeqCst) {
                     break;
                 }
-                let _ = sender.try_send(observation);
+                if !(repeated_success
+                    && observation.database
+                    && observation.application
+                    && !observation.blocked)
+                {
+                    let _ = sender.try_send(observation);
+                }
                 for _ in 0..50 {
                     if cancel.load(Ordering::SeqCst) {
                         return;
@@ -9078,21 +9163,12 @@ fn recovery_fence(root: &Path, run_id: &str, status: &str) -> Result<(), String>
 }
 
 #[cfg(windows)]
-fn drain_runtime_writes(root: &Path, run_id: &str, stop: &StopEvent) {
+fn drain_runtime_writes(root: &Path, run_id: &str, stop: &StopEvent) -> bool {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline && !stop.is_signaled() {
-        let pending = fs::read_dir(root.join("state/runtime/writes"))
-            .map(|entries| {
-                entries.filter_map(Result::ok).any(|entry| {
-                    fs::read(entry.path())
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                        .is_none_or(|value| value["runId"] == run_id)
-                })
-            })
-            .unwrap_or(false);
+        let pending = runtime_writes_pending(&root.join("state/runtime/writes"), run_id);
         if !pending {
-            return;
+            return true;
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -9104,14 +9180,35 @@ fn drain_runtime_writes(root: &Path, run_id: &str, stop: &StopEvent) {
         "WRITE_RESULT_UNCERTAIN",
         30000,
     );
+    false
+}
+
+#[cfg(windows)]
+fn runtime_writes_pending(directory: &Path, run_id: &str) -> bool {
+    match fs::read_dir(directory) {
+        Ok(mut entries) => entries.any(|entry| {
+            entry
+                .ok()
+                .and_then(|entry| match fs::read(entry.path()) {
+                    Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                        .ok()
+                        .and_then(|value| value["runId"].as_str().map(|id| id == run_id)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+                    Err(_) => None,
+                })
+                .unwrap_or(true)
+        }),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 #[cfg(windows)]
 fn wait_after_failed_recovery(
-    root: &Path,
+    config: &ManagerConfig,
     run_id: &str,
     stop: &StopEvent,
-) -> Result<String, String> {
+) -> Result<bool, String> {
+    let root = &config.install_root;
     recovery_fence(root, run_id, "blocked")?;
     log_shutdown_phase(
         root,
@@ -9121,10 +9218,29 @@ fn wait_after_failed_recovery(
         "RECOVERY_REQUIRES_REVIEW",
         0,
     );
+    RECOVERY_RETRY_REQUESTED.store(false, Ordering::SeqCst);
+    RECOVERY_RETRY_AVAILABLE.store(true, Ordering::SeqCst);
     while !stop.is_signaled() {
+        if RECOVERY_RETRY_REQUESTED.swap(false, Ordering::SeqCst) {
+            if let Some(_operation) = acquire_runtime_recovery(config, run_id, stop) {
+                if recovery_startup_is_clear(config) {
+                    RECOVERY_RETRY_AVAILABLE.store(false, Ordering::SeqCst);
+                    return Ok(true);
+                }
+            }
+            log_shutdown_phase(
+                root,
+                "warning",
+                "runtime.recovery.blocked",
+                "ownership",
+                "RUNTIME_OWNERSHIP_UNVERIFIED",
+                0,
+            );
+        }
         thread::sleep(Duration::from_millis(100));
     }
-    Ok("NGTManager stopped after recovery was blocked.".into())
+    RECOVERY_RETRY_AVAILABLE.store(false, Ordering::SeqCst);
+    Ok(false)
 }
 
 #[cfg(windows)]
@@ -9137,6 +9253,20 @@ fn runtime_recovery_allowed(config: &ManagerConfig, stop: &StopEvent) -> Result<
         && !root.join("state/update-maintenance.json").exists()
         && !root.join("state/update.lock").exists()
         && read_transaction_if_exists(root)?.is_none_or(|t| terminal(&t.stage)))
+}
+
+#[cfg(windows)]
+fn recovery_startup_is_clear(config: &ManagerConfig) -> bool {
+    let root = &config.install_root;
+    let database = root.join("data/postgres");
+    // A confirmed process-job exit alone says nothing about an unrelated
+    // listener or a PostgreSQL process outside that job.
+    config.data_root == root.join("data")
+        && inspect_postgres_directory(&database).ok() == Some(PostgresDirectoryState::Initialized)
+        && fs::symlink_metadata(database.join("postmaster.pid"))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && ensure_port_available(DATABASE_PORT).is_ok()
+        && ensure_port_available(APPLICATION_PORT).is_ok()
 }
 
 #[cfg(windows)]
@@ -9305,6 +9435,9 @@ fn run_supervisor(
     }
     let mut memory_sampler = memory_sample::MemorySamplingSupervisor::new(&root);
     let mut policy = crate::runtime_health::Policy::new(Instant::now());
+    let mut startup_retry_used = false;
+    let mut recovery_confirmation = None;
+    let mut recovery_operation_id = None;
     let mut should_open_browser = open_browser_after_health;
     loop {
         if stop.is_signaled() {
@@ -9327,11 +9460,30 @@ fn run_supervisor(
         };
         let startup_started = Instant::now();
         let mut run_state = RuntimeRunRecord::new(unique_id(), "supervised-runtime");
+        set_operation_id(
+            &root,
+            recovery_operation_id
+                .as_deref()
+                .unwrap_or(&run_state.run_id),
+        );
         write_runtime_run(&root, &run_state)?;
+        if startup_operation.is_some() {
+            recovery_fence(&root, &run_state.run_id, "recovering")?;
+        }
         let (job, mut children) = match start_supervised_runtime(&config, &mut run_state, &stop) {
             Ok(runtime) => runtime,
             Err(error) => {
                 if stop.is_signaled() && run_state.phase == "completed" {
+                    if policy.attempts > 0 {
+                        log_shutdown_phase(
+                            &root,
+                            "info",
+                            "runtime.recovery.cancelled",
+                            "startup",
+                            "RUNTIME_STOP_REQUESTED",
+                            0,
+                        );
+                    }
                     return Ok("NGTManager stopped during startup.".to_owned());
                 }
                 if run_state.ended_at_utc.is_none() {
@@ -9341,8 +9493,30 @@ fn run_supervisor(
                 }
                 if policy.attempts > 0 {
                     log_line(&root, &format!("Runtime recovery startup failed: {error}"));
+                    if !startup_retry_used
+                        && run_state.phase == "startup-failed"
+                        && run_state.database_elapsed_ms.is_some()
+                        && runtime_recovery_allowed(&config, &stop)?
+                        && recovery_startup_is_clear(&config)
+                    {
+                        startup_retry_used = true;
+                        log_shutdown_phase(
+                            &root,
+                            "warning",
+                            "runtime.recovery.retrying",
+                            "database",
+                            "DATABASE_START_RETRY",
+                            0,
+                        );
+                        continue;
+                    }
                     drop(startup_operation);
-                    return wait_after_failed_recovery(&root, &run_state.run_id, &stop);
+                    if wait_after_failed_recovery(&config, &run_state.run_id, &stop)? {
+                        recovery_operation_id = Some(unique_id());
+                        startup_retry_used = true;
+                        continue;
+                    }
+                    return Ok("NGTManager stopped after recovery was blocked.".into());
                 }
                 return Err(error);
             }
@@ -9350,15 +9524,8 @@ fn run_supervisor(
         run_state.phase = "running".to_owned();
         write_runtime_run(&root, &run_state)?;
         log_line(&root, "NGTManager runtime is healthy.");
-        if policy.attempts > 0 {
-            log_shutdown_phase(
-                &root,
-                "info",
-                "runtime.recovery.completed",
-                "database-and-application",
-                "none",
-                0,
-            );
+        if startup_operation.is_some() {
+            recovery_confirmation = Some("database-and-application");
         }
         if let Err(error) = reconcile_previous_update(&root) {
             log_line(
@@ -9397,16 +9564,17 @@ fn run_supervisor(
                 "none",
             );
         }
-        RUNTIME_HEALTHY.store(true, Ordering::SeqCst);
+        RUNTIME_HEALTHY.store(recovery_confirmation.is_none(), Ordering::SeqCst);
+        if recovery_confirmation.is_none() {
+            let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+        }
         drop(startup_operation);
-        // A confirmed new runtime is the only authority allowed to clear an old fence.
-        let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
         let mut monitor = monitor_runtime(&config, &run_state.run_id, children.database.id());
         let mut last_health_status = String::new();
         if should_open_browser {
             queue_browser_open(open_lock.take());
             should_open_browser = false;
-        } else if complete_and_hide_runtime_ui() {
+        } else if recovery_confirmation.is_none() && complete_and_hide_runtime_ui() {
             recover_hidden_browser();
         }
 
@@ -9440,7 +9608,20 @@ fn run_supervisor(
             }
             if let Ok(observation) = monitor.results.try_recv() {
                 let decision = policy.observe(&observation, Instant::now());
-                let status = policy.status(&observation);
+                let mut status = policy.status(&observation);
+                if status == "healthy" {
+                    match fs::remove_file(root.join("state/runtime/recovery-gate.json")) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            log_line(
+                                &root,
+                                &format!("Recovery write fence could not be cleared: {error}"),
+                            );
+                            status = "checking";
+                        }
+                    }
+                }
                 let value = serde_json::json!({"formatVersion":1,"runId":run_state.run_id,"updatedAt":iso_timestamp(),"status":status,"database":observation.database,"application":observation.application,"errorCode":observation.error_code,"attempts":policy.attempts});
                 if let Err(error) = atomic_write(
                     &root.join("state/runtime/health.json"),
@@ -9468,7 +9649,20 @@ fn run_supervisor(
                 }
                 RUNTIME_HEALTHY.store(status == "healthy", Ordering::SeqCst);
                 if status == "healthy" {
-                    let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                    if let Some(phase) = recovery_confirmation.take() {
+                        log_shutdown_phase(
+                            &root,
+                            "info",
+                            "runtime.recovery.completed",
+                            phase,
+                            "none",
+                            0,
+                        );
+                        set_operation_id(&root, &run_state.run_id);
+                        if complete_and_hide_runtime_ui() {
+                            recover_hidden_browser();
+                        }
+                    }
                 }
                 if status == "blocked" {
                     let _ = recovery_fence(&root, &run_state.run_id, status);
@@ -9486,6 +9680,8 @@ fn run_supervisor(
                             log_line(&root, &format!("Recovery was deferred because writes could not be fenced: {error}"));
                             continue;
                         }
+                        recovery_operation_id = Some(unique_id());
+                        set_operation_id(&root, recovery_operation_id.as_deref().unwrap());
                         log_shutdown_phase(
                             &root,
                             "warning",
@@ -9494,30 +9690,38 @@ fn run_supervisor(
                             &observation.error_code,
                             0,
                         );
-                        drain_runtime_writes(&root, &run_state.run_id, &stop);
+                        let drained = drain_runtime_writes(&root, &run_state.run_id, &stop);
                         if stop.is_signaled() {
                             continue;
+                        }
+                        if !drained {
+                            drop(_operation);
+                            return wait_with_blocked_runtime(
+                                &config,
+                                &job,
+                                &mut children,
+                                &mut run_state,
+                                &stop,
+                            );
                         }
                         memory_sampler.interrupt_for_shutdown();
                         monitor.stopped.store(true, Ordering::SeqCst);
                         policy.recovered(Instant::now());
+                        startup_retry_used = false;
                         if decision == crate::runtime_health::Recovery::Application {
-                            if recover_application(&mut children, &config, &stop).is_ok() {
-                                let _ =
-                                    fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                            let database = independent_database_probe(&config);
+                            if database.is_some_and(|probe| probe["ok"] == true)
+                                && recover_application(&mut children, &config, &stop).is_ok()
+                            {
+                                recovery_confirmation = Some("application");
                                 monitor = monitor_runtime(
                                     &config,
                                     &run_state.run_id,
                                     children.database.id(),
                                 );
-                                log_shutdown_phase(
-                                    &root,
-                                    "info",
-                                    "runtime.recovery.completed",
-                                    "application",
-                                    "none",
-                                    0,
-                                );
+                                continue;
+                            }
+                            if stop.is_signaled() {
                                 continue;
                             }
                             drop(_operation);
@@ -9643,24 +9847,39 @@ fn run_supervisor(
                         &stop,
                     );
                 }
-                drain_runtime_writes(&root, &run_state.run_id, &stop);
+                recovery_operation_id = Some(unique_id());
+                set_operation_id(&root, recovery_operation_id.as_deref().unwrap());
+                log_shutdown_phase(
+                    &root,
+                    "warning",
+                    "runtime.recovery.started",
+                    "write-drain",
+                    "RUNTIME_CHILD_EXITED",
+                    0,
+                );
+                let drained = drain_runtime_writes(&root, &run_state.run_id, &stop);
                 if stop.is_signaled() {
                     continue;
                 }
+                if !drained {
+                    drop(operation);
+                    return wait_with_blocked_runtime(
+                        &config,
+                        &job,
+                        &mut children,
+                        &mut run_state,
+                        &stop,
+                    );
+                }
                 policy.recovered(Instant::now());
+                startup_retry_used = false;
                 if database_exit.is_none() {
-                    if recover_application(&mut children, &config, &stop).is_ok() {
-                        let _ = fs::remove_file(root.join("state/runtime/recovery-gate.json"));
+                    if independent_database_probe(&config).is_some_and(|probe| probe["ok"] == true)
+                        && recover_application(&mut children, &config, &stop).is_ok()
+                    {
+                        recovery_confirmation = Some("application");
                         monitor =
                             monitor_runtime(&config, &run_state.run_id, children.database.id());
-                        log_shutdown_phase(
-                            &root,
-                            "info",
-                            "runtime.recovery.completed",
-                            "application",
-                            "none",
-                            0,
-                        );
                         continue;
                     }
                     drop(operation);
@@ -14515,10 +14734,27 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn write_drain_requires_readable_leases_before_restarting() {
+        let root = std::env::temp_dir().join(format!("ngt-write-drain-{}", unique_id()));
+        assert!(!runtime_writes_pending(&root, "current"));
+        fs::create_dir(&root).unwrap();
+        let lease = root.join("lease.json");
+        fs::write(&lease, br#"{"runId":"old"}"#).unwrap();
+        assert!(!runtime_writes_pending(&root, "current"));
+        fs::write(&lease, br#"{"runId":"current"}"#).unwrap();
+        assert!(runtime_writes_pending(&root, "current"));
+        fs::write(&lease, "{").unwrap();
+        assert!(runtime_writes_pending(&root, "current"));
+        fs::remove_file(&lease).unwrap();
+        fs::remove_dir(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn runtime_health_recovery_requires_current_configuration_and_no_maintenance() {
         use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
         let root = std::env::temp_dir().join(format!("ngt-health-ownership-{}", unique_id()));
-        fs::create_dir_all(root.join("state")).unwrap();
+        fs::create_dir_all(root.join("state/runtime")).unwrap();
         let config = ManagerConfig {
             format_version: 1,
             install_root: root.clone(),
